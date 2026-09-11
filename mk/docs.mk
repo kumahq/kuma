@@ -15,7 +15,7 @@ helm-docs: ## Dev: Runs helm-docs generator
 	$(HELM_DOCS) -s="file" --chart-search-root=./deployments/charts
 
 .PHONY: docs/generated/raw
-docs/generated/raw: docs/generated/raw/rbac.yaml
+docs/generated/raw: docs/generated/raw/rbac.yaml $(if $(strip $(DOCS_PROTOS)),dev/protos/deps)
 	mkdir -p $@
 	cp $(DOCS_CP_CONFIG) $@/kuma-cp.yaml
 	cp $(HELM_VALUES_FILE) $@/helm-values.yaml
