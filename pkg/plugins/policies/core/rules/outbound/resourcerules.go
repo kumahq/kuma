@@ -210,10 +210,10 @@ func buildRules[T interface {
 	for _, i := range resolvedItems {
 		indexed[i.rs.Identifier()] = i.rs.Resource
 	}
-	// A single target needs no index: every resolved item is a candidate.
+	// Small target sets do not amortize the cost of building an index.
 	var byMesh map[string][]int
 	var byResource map[kri.Identifier][]int
-	if len(indexed) > 1 {
+	if len(indexed) > 2 {
 		byMesh = map[string][]int{}
 		byResource = map[kri.Identifier][]int{}
 		for pos, i := range resolvedItems {
@@ -229,7 +229,7 @@ func buildRules[T interface {
 	// that are part of the policy to reduce the size of the ResourceRules
 	for uri, resource := range indexed {
 		var relevant []T
-		if len(indexed) == 1 {
+		if len(indexed) <= 2 {
 			for _, policyItem := range resolvedItems {
 				if policyItem.isRelevant(resource, uri.SectionName) {
 					relevant = append(relevant, policyItem.entry)

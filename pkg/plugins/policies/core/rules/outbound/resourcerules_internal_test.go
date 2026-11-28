@@ -6,6 +6,7 @@ import (
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
+	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/common"
@@ -20,8 +21,8 @@ var _ = Describe("Relevant policy entries", func() {
 		// AppendStrings makes duplicate entries observable, unlike timeout merging.
 		type conf struct{ AppendStrings []string }
 		mesh := builders.Mesh().WithName("default").Build()
-		service := builders.MeshService().WithName("backend").Build()
-		resources := ruleResources{mesh, service}
+		service := builders.MeshService().WithName("backend").AddIntPortWithName(80, 80, core_meta.ProtocolHTTP, "http").Build()
+		resources := ruleResources{mesh, service, builders.MeshService().WithName("other-backend").AddIntPortWithName(80, 80, core_meta.ProtocolHTTP, "http").Build()}
 		var entries []common.WithPolicyAttributes[ToEntry]
 		for _, item := range []struct {
 			name, origin string
@@ -29,6 +30,7 @@ var _ = Describe("Relevant policy entries", func() {
 		}{
 			{"zone-mesh", "zone", builders.TargetRefMesh()},
 			{"global-service", "global", common_api.TargetRef{Kind: common_api.MeshService, Labels: pointer.To(map[string]string{})}},
+			{"global-section", "global", common_api.TargetRef{Kind: common_api.MeshService, Labels: pointer.To(map[string]string{}), SectionName: pointer.To("http")}},
 			{"global-mesh", "global", builders.TargetRefMesh()},
 		} {
 			entries = append(entries, common.WithPolicyAttributes[ToEntry]{
@@ -45,6 +47,9 @@ var _ = Describe("Relevant policy entries", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(rules[kri.From(service)].Conf).To(Equal([]any{conf{
 			AppendStrings: []string{"global-mesh", "global-service", "zone-mesh"},
+		}}))
+		Expect(rules[kri.WithSectionName(kri.From(service), "http")].Conf).To(Equal([]any{conf{
+			AppendStrings: []string{"global-mesh", "global-service", "global-section", "zone-mesh"},
 		}}))
 	})
 })
