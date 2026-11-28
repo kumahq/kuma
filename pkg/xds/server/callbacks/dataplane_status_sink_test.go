@@ -267,6 +267,18 @@ var _ = Describe("DataplaneInsightSink", func() {
 			Expect(latestOperation.DataplaneInsight_MTLS.LastCertificateRegeneration).ToNot(BeNil())
 			Expect(latestOperation.DataplaneInsight_MTLS.SupportedBackends).To(ContainElements(kri.From(meshTrust).String()))
 
+			// when - tick without changes
+			ticks <- t0.Add(3 * time.Second)
+			// then - no update
+			select {
+			case <-recorder.Creates:
+				Fail("unchanged mTLS status should not trigger update")
+			case <-recorder.Updates:
+				Fail("unchanged mTLS status should not trigger update")
+			case <-time.After(100 * time.Millisecond):
+				// no update is good
+			}
+
 			// when identity removed
 			eventBus.Send(events.WorkloadIdentityChangedEvent{
 				ResourceKey: key,
