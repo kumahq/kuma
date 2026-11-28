@@ -204,17 +204,37 @@ func buildRules[T interface {
 	}
 
 	indexed := map[kri.Identifier]core_model.Resource{}
-	for _, i := range resolvedItems {
+	// Positions in resolvedItems of the items that can be relevant to a resource:
+	// Mesh items by mesh name, all others by the resource they resolved to.
+	byMesh := map[string][]int{}
+	byResource := map[kri.Identifier][]int{}
+	for pos, i := range resolvedItems {
 		indexed[i.rs.Identifier()] = i.rs.Resource
+		if i.rs.Resource.Descriptor().Name == core_mesh.MeshType {
+			byMesh[i.rs.Resource.GetMeta().GetName()] = append(byMesh[i.rs.Resource.GetMeta().GetName()], pos)
+		} else {
+			byResource[kri.From(i.rs.Resource)] = append(byResource[kri.From(i.rs.Resource)], pos)
+		}
 	}
 
 	// we could've built ResourceRule for all resources in the cluster, but we only need to build rules for resources
 	// that are part of the policy to reduce the size of the ResourceRules
 	for uri, resource := range indexed {
-		// take only policy items that have isRelevant conf for the resource
+		mesh := resource.GetMeta().GetMesh()
+		if resource.Descriptor().Name == core_mesh.MeshType {
+			mesh = resource.GetMeta().GetName()
+		}
+		// Take relevant policy items in policy order.
 		var relevant []T
-		for _, policyItem := range resolvedItems {
-			if policyItem.isRelevant(resource, uri.SectionName) {
+		meshItems, resourceItems := byMesh[mesh], byResource[kri.From(resource)]
+		for len(meshItems) > 0 || len(resourceItems) > 0 {
+			var pos int
+			if len(resourceItems) == 0 || len(meshItems) > 0 && meshItems[0] < resourceItems[0] {
+				pos, meshItems = meshItems[0], meshItems[1:]
+			} else {
+				pos, resourceItems = resourceItems[0], resourceItems[1:]
+			}
+			if policyItem := resolvedItems[pos]; policyItem.isRelevant(resource, uri.SectionName) {
 				relevant = append(relevant, policyItem.entry)
 			}
 		}
