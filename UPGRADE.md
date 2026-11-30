@@ -112,7 +112,7 @@ If you rotate control plane certificates, issue them from a CA and point proxies
 A zone token now has one job: authenticating a zone control plane to the global control plane over KDS.
 
 - **Not accepted from zone proxies.** Zone proxies authenticate with a dataplane token, and the DP server no longer accepts zone tokens.
-- **No scopes.** `kumactl generate zone-token` no longer accepts `--scope ingress` or `--scope egress`, and `POST /tokens/zone` no longer requires a `scope`. The token carries only the zone name.
+- **Only the `cp` scope.** `kumactl generate zone-token` no longer accepts `--scope ingress` or `--scope egress`; `--scope` still defaults to `cp`. `POST /tokens/zone` no longer validates `scope`, but KDS still rejects a token without `cp`, so a request without `scope: ["cp"]` mints a token a zone control plane cannot use.
 - **Validated on global only.** The global control plane stops sending `zone-token-revocations` over KDS and stops deriving `zone-token-signing-public-key-*` from `zone-token-signing-key-*` for the zones. The copies zones already have are deleted on the first KDS sync after the upgrade.
 - **Configuration moved.** The issuance settings move from `dpServer.authn.zoneProxy` to the KDS auth configuration, and `dpServer.authn.zoneProxy` is removed.
 
@@ -127,6 +127,7 @@ A zone token now has one job: authenticating a zone control plane to the global 
 
 - If you set `enableIssuer` to `false` to mint zone tokens offline, move it to `multizone.global.kds.auth.zoneToken.enableIssuer` on the global control plane. The removed setting is ignored, so the issuer is enabled again until you do. The other removed settings had no effect.
 - Drop `--scope ingress`/`--scope egress` from scripts calling `kumactl generate zone-token`.
+- Pass `scope: ["cp"]` when calling `POST /tokens/zone` directly.
 - Give zone proxies a dataplane token, see [Standalone `ZoneIngress` and `ZoneEgress` are not supported](#standalone-zoneingress-and-zoneegress-are-not-supported).
 
 #### The control plane and hook containers drop all Linux capabilities
@@ -1253,14 +1254,13 @@ These changes apply to east-west (GAMMA) `HTTPRoute`s that Kuma translates to `M
 
 **Cross-namespace `backendRefs` require a `ReferenceGrant`.** A backend reference that points across namespaces, to a core `Service` or a `MeshService`, is programmed into the generated `MeshHTTPRoute` only when a matching `ReferenceGrant` exists in the backend namespace. Otherwise the route reports `ResolvedRefs=False` with reason `RefNotPermitted`.
 
-**Producer routes are created in the `HTTPRoute`'s namespace.** A `MeshHTTPRoute` generated from an `HTTPRoute` whose parent (a `Service` or `MeshService`) lives in the `HTTPRoute`'s own namespace is now created in that namespace instead of the Kuma system namespace. That gives it `kuma.io/policy-role: producer`, the same role as a hand-written `MeshHTTPRoute` targeting the same `Mesh` and `to` entry, so the two now tie where the hand-written route used to always win. Its `k8s.kuma.io/namespace` label changes to match, it syncs across zones like any other namespaced policy, and it applies to dataplanes in remote zones. A generated route whose parent is in a different namespace (a consumer route) still lands in the system namespace with its `system` role. The control plane moves each existing generated route the next time its `HTTPRoute` is reconciled.
+**Producer routes are created in the `HTTPRoute`'s namespace.** A `MeshHTTPRoute` generated from an `HTTPRoute` whose parent (a `Service` or `MeshService`) lives in the `HTTPRoute`'s own namespace is now created in that namespace instead of the Kuma system namespace. That gives it `kuma.io/policy-role: producer`, the same role as a hand-written `MeshHTTPRoute` targeting the same `Mesh` and `to` entry. The hand-written route still wins over it, see the `creationTimestamp` tie-break below. Its `k8s.kuma.io/namespace` label changes to match, it syncs across zones like any other namespaced policy, and it applies to dataplanes in remote zones. A generated route whose parent is in a different namespace (a consumer route) still lands in the system namespace with its `system` role. The control plane moves each existing generated route the next time its `HTTPRoute` is reconciled.
 
 **Conflicts on the same parent resolve by `creationTimestamp`.** When two `HTTPRoute`s attach to the same parent with equally specific matches, the generated `MeshHTTPRoute`s used to tie-break by name. Each now carries its owning `HTTPRoute`'s `creationTimestamp` as a label, which breaks the tie in favor of the older `HTTPRoute`; name order is used only when the timestamps also match. A hand-written `MeshHTTPRoute` has no such label, so it still takes precedence over any generated route it ties with on an exact conflict. Existing generated routes get the label the next time their `HTTPRoute` is reconciled.
 
 **Action required**
 
 - Create a `ReferenceGrant` in the backend namespace for every cross-namespace `HTTPRoute` backend that should remain valid after upgrading.
-- If a mesh has both a generated producer route and a hand-written `MeshHTTPRoute` targeting the same `Mesh` and `to` entry, check which one you expect to win: after the upgrade the two tie and the outcome falls back to resource name.
 - Update any policy that selects a generated route by `k8s.kuma.io/namespace: <system namespace>` to the `HTTPRoute`'s namespace.
 - If two `HTTPRoute`s previously tied and were resolved by name, check whether the `creationTimestamp` outcome matches what you expect.
 - If you manage RBAC yourself, see [Control plane RBAC changes on Kubernetes](#control-plane-rbac-changes-on-kubernetes).
