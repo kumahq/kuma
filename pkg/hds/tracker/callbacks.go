@@ -150,13 +150,12 @@ func (t *tracker) newWatchdog(dataplaneKey core_model.ResourceKey, node *envoy_c
 		},
 		OnStop: func() {
 			t.Lock()
-            defer t.Unlock()
-            // The Dataplane may have reconnected before this watchdog stopped. The new stream
-            // started its own watchdog, so its snapshot and status must stay in the cache.
-            if _, reconnected := t.dpStreams[dataplaneKey]; reconnected {
-            	return
-            }
-            t.reconciler.Clear(node)
+			defer t.Unlock()
+			// DP reconnected before this watchdog stopped; the new stream's watchdog owns the cache entry.
+			if _, reconnected := t.dpStreams[dataplaneKey]; reconnected {
+				return
+			}
+			t.reconciler.Clear(node)
 		},
 	}
 }
