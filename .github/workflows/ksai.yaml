@@ -91,7 +91,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' &&
       (inputs.pr != '' || inputs.issue_number != '' || inputs.work_ref != '')) ||
       needs.authorize.outputs.writes == 'true')
-    uses: Kong/ksai-public/.github/workflows/ksai.yml@3ecfcc60e12a2d5f664f17c90b0a7e76233e717d # v5.0.3
+    uses: Kong/ksai-public/.github/workflows/ksai.yml@d9e32d87b8127f8088bcaf015ecf55f35e877f6e # v5.0.5
     permissions:
       contents: write      # checked out by every command, and pushed by one that changes code
       issues: write        # every command answers with a comment, and reacts to the one that asked
@@ -139,7 +139,7 @@ jobs:
       (github.event_name == 'pull_request' &&
       contains(fromJSON('["opened", "ready_for_review"]'), github.event.action) &&
       github.event.pull_request.head.repo.full_name == github.repository)
-    uses: Kong/ksai-public/.github/workflows/ksai-request.yml@3ecfcc60e12a2d5f664f17c90b0a7e76233e717d # v5.0.3
+    uses: Kong/ksai-public/.github/workflows/ksai-request.yml@d9e32d87b8127f8088bcaf015ecf55f35e877f6e # v5.0.5
     permissions:
       actions: write # dispatch this workflow onto the default branch
       contents: read # download the actions this call runs, which live in a private repository
@@ -164,7 +164,7 @@ jobs:
       (github.event_name == 'pull_request_review' &&
       github.event.sender.type != 'Bot' &&
       github.event.review.state != 'commented'))
-    uses: Kong/ksai-public/.github/workflows/ksai-hold.yml@3ecfcc60e12a2d5f664f17c90b0a7e76233e717d # v5.0.3
+    uses: Kong/ksai-public/.github/workflows/ksai-hold.yml@d9e32d87b8127f8088bcaf015ecf55f35e877f6e # v5.0.5
     permissions:
       contents: read       # download the action this call runs, which lives in a private repository
       pull-requests: write # dismiss an approval from somebody who contributed to the pull request
