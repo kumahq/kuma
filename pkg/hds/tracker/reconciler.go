@@ -34,10 +34,8 @@ func (r *reconciler) Reconcile(ctx context.Context, node *envoy_config_core_v3.N
 	return r.cache.SetSnapshot(ctx, id, snap)
 }
 
-// Clear removes the snapshot and the status entry (which holds the full Envoy Node) of a Dataplane.
-// It must only be called once the Dataplane has no active HDS streams, so there is no Envoy
-// to push an empty configuration to. Nothing else removes the status entry: cancelling a watch
-// only drops the watch, so without this every Dataplane ever connected stays in the cache.
+// Clear must only be called once the Dataplane has no HDS streams. ClearSnapshot is the only
+// thing that drops the status entry (holding the full Node); it would also drop any live watch.
 func (r *reconciler) Clear(node *envoy_config_core_v3.Node) {
-       r.cache.ClearSnapshot(r.hasher.ID(node))
+	r.cache.ClearSnapshot(r.hasher.ID(node))
 }
