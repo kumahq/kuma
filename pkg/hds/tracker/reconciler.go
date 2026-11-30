@@ -5,7 +5,6 @@ import (
 
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoy_cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
-	
 	util_xds_v3 "github.com/kumahq/kuma/v3/pkg/util/xds/v3"
 )
 
