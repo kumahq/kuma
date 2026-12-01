@@ -20,25 +20,37 @@ import (
 	"github.com/kumahq/kuma/v3/test/framework/api"
 	framework_client "github.com/kumahq/kuma/v3/test/framework/client"
 	"github.com/kumahq/kuma/v3/test/framework/deployments/testserver"
+	"github.com/kumahq/kuma/v3/test/framework/deployments/zoneproxy"
 	"github.com/kumahq/kuma/v3/test/framework/envs/multizone"
 )
 
 func ProducerPolicyFlow() {
 	const mesh = "producer-policy-flow"
 	const k8sZoneNamespace = "producer-policy-flow-ns"
+	const identityName = "producer-policy-flow-identity"
+
+	zoneIngress := func() InstallFunc {
+		return zoneproxy.Install(
+			zoneproxy.WithMesh(mesh),
+			zoneproxy.WithNamespace(k8sZoneNamespace),
+			zoneproxy.WithIngress(),
+		)
+	}
+
+	var zones []Cluster
 
 	BeforeAll(func() {
+		zones = []Cluster{multizone.KubeZone1, multizone.KubeZone2}
 		// Global
 		Expect(NewClusterSetup().
 			Install(
 				Yaml(
 					builders.Mesh().
-						WithName(mesh).
-						WithoutInitialPolicies().
-						WithBuiltinMTLSBackend("ca-1").WithEnabledMTLSBackend("ca-1"),
+						WithName(mesh),
 				),
 			).
-			Install(MeshTrafficPermissionAllowAllUniversal(mesh)).
+			Install(MeshIdentityBundled(mesh, identityName)).
+			Install(MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(mesh, MeshIdentityTrustDomains(mesh, zones...)...)).
 			Setup(multizone.Global)).To(Succeed())
 		Expect(WaitForMesh(mesh, multizone.Zones())).To(Succeed())
 
@@ -46,23 +58,31 @@ func ProducerPolicyFlow() {
 		// Kube Zone 1
 		NewClusterSetup().
 			Install(NamespaceWithSidecarInjection(k8sZoneNamespace)).
-			Install(testserver.Install(
-				testserver.WithName("test-client"),
-				testserver.WithMesh(mesh),
-				testserver.WithNamespace(k8sZoneNamespace),
+			Install(Parallel(
+				testserver.Install(
+					testserver.WithName("test-client"),
+					testserver.WithMesh(mesh),
+					testserver.WithNamespace(k8sZoneNamespace),
+				),
+				zoneIngress(),
 			)).
 			SetupInGroup(multizone.KubeZone1, &group)
 
 		NewClusterSetup().
 			Install(NamespaceWithSidecarInjection(k8sZoneNamespace)).
-			Install(testserver.Install(
-				testserver.WithName("test-server"),
-				testserver.WithMesh(mesh),
-				testserver.WithNamespace(k8sZoneNamespace),
-				testserver.WithEchoArgs("echo", "--instance", "kube-test-server-2"),
+			Install(Parallel(
+				testserver.Install(
+					testserver.WithName("test-server"),
+					testserver.WithMesh(mesh),
+					testserver.WithNamespace(k8sZoneNamespace),
+					testserver.WithEchoArgs("echo", "--instance", "kube-test-server-2"),
+				),
+				zoneIngress(),
 			)).
 			SetupInGroup(multizone.KubeZone2, &group)
 		Expect(group.Wait()).To(Succeed())
+
+		Expect(DistributeMeshTrusts(multizone.Global, mesh, identityName, zones...)).To(Succeed())
 	})
 
 	AfterEachFailure(func() {
@@ -102,11 +122,14 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
+          kuma.io/zone: %s
       default:
         http:
           requestTimeout: 2s
-`, k8sZoneNamespace, mesh))(multizone.KubeZone2)).To(Succeed())
+`, k8sZoneNamespace, mesh, k8sZoneNamespace, Kuma2))(multizone.KubeZone2)).To(Succeed())
 
 		Eventually(func(g Gomega) {
 			out, err := k8s.RunKubectlAndGetOutputContextE(
@@ -149,8 +172,9 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
-        namespace: random-ns-name
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: random-ns-name
       default:
         http:
           requestTimeout: 2s
@@ -187,7 +211,10 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
+          kuma.io/zone: %s
       rules:
         - matches:
             - path:
@@ -200,7 +227,7 @@ spec:
                   add:
                     - name: x-set-response-delay-ms
                       value: "3000"
-`, k8sZoneNamespace, mesh))(multizone.KubeZone2)).To(Succeed())
+`, k8sZoneNamespace, mesh, k8sZoneNamespace, Kuma2))(multizone.KubeZone2)).To(Succeed())
 
 		// check that MeshHTTPRoute 'add-response-delay-header' makes response time more than 3s
 		Eventually(func(g Gomega) {
@@ -225,11 +252,14 @@ spec:
   to:
     - targetRef:
         kind: MeshHTTPRoute
-        name: add-response-delay-header
+        labels:
+          kuma.io/display-name: add-response-delay-header
+          k8s.kuma.io/namespace: %s
+          kuma.io/zone: %s
       default:
         http:
           requestTimeout: 2s
-`, k8sZoneNamespace, mesh))(multizone.KubeZone2)).To(Succeed())
+`, k8sZoneNamespace, mesh, k8sZoneNamespace, Kuma2))(multizone.KubeZone2)).To(Succeed())
 
 		// check 'timeout-on-http-route' synced to test-client's zone
 		Eventually(func(g Gomega) {
@@ -266,7 +296,10 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
+          kuma.io/zone: %s
       rules:
         - matches:
             - path:
@@ -275,9 +308,39 @@ spec:
           default:
             backendRefs:
               - kind: MeshService
-                name: test-server
+                labels:
+                  kuma.io/display-name: test-server
                 port: 80
-`, k8sZoneNamespace, mesh))(multizone.KubeZone2)).To(Succeed())
+`, k8sZoneNamespace, mesh, k8sZoneNamespace, Kuma2))(multizone.KubeZone2)).To(Succeed())
+
+		Expect(YamlK8s(fmt.Sprintf(`
+apiVersion: kuma.io/v1alpha1
+kind: MeshHTTPRoute
+metadata:
+  name: catch-all-test-server
+  namespace: %s
+  labels:
+    kuma.io/mesh: %s
+spec:
+  to:
+    - targetRef:
+        kind: MeshService
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
+          kuma.io/zone: %s
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /
+          default:
+            backendRefs:
+              - kind: MeshService
+                labels:
+                  kuma.io/display-name: test-server
+                port: 80
+`, k8sZoneNamespace, mesh, k8sZoneNamespace, Kuma2))(multizone.KubeZone2)).To(Succeed())
 
 		Expect(YamlK8s(fmt.Sprintf(`
 apiVersion: kuma.io/v1alpha1
@@ -291,13 +354,16 @@ spec:
   to:
     - targetRef:
         kind: MeshHTTPRoute
-        name: to-test-server
+        labels:
+          kuma.io/display-name: to-test-server
+          k8s.kuma.io/namespace: %s
+          kuma.io/zone: %s
       default:
         http:
           numRetries: 5
           retryOn:
             - "503"
-`, k8sZoneNamespace, mesh))(multizone.KubeZone2)).To(Succeed())
+`, k8sZoneNamespace, mesh, k8sZoneNamespace, Kuma2))(multizone.KubeZone2)).To(Succeed())
 
 		lastId := 0
 		generateNewId := func() string {

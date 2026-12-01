@@ -12,14 +12,24 @@ networking:
   inbound:
     - port: 8080
       name: main-port
+      protocol: http
       tags:
-        kuma.io/service: foo
+        kuma.io/display-name: foo
         kuma.io/protocol: http
     - port: 8081
       name: secondary-port
+      protocol: tcp
       tags:
-        kuma.io/service: foo
+        kuma.io/display-name: foo
         kuma.io/protocol: tcp
+  transparentProxying:
+    redirectPortInbound: 15006
+    redirectPortOutbound: 15001
+    reachableBackends:
+      refs:
+        - kind: MeshService
+          labels:
+            kuma.io/zone: test-zone
 ---
 type: MeshService
 name: test-server-1
@@ -30,12 +40,15 @@ labels:
 spec:
   selector:
     dataplaneTags:
-      kuma.io/service: test-server
+      kuma.io/display-name: test-server
   ports:
     - port: 80
       targetPort: 80
       appProtocol: http
       name: main-port
+status:
+  vips:
+    - ip: 240.0.0.1
 ---
 type: MeshService
 name: test-server-2
@@ -46,12 +59,15 @@ labels:
 spec:
   selector:
     dataplaneTags:
-      kuma.io/service: test-server
+      kuma.io/display-name: test-server
   ports:
     - port: 80
       targetPort: 80
       appProtocol: http
       name: main-port
+status:
+  vips:
+    - ip: 240.0.0.2
 ---
 type: MeshService
 name: test-server-3
@@ -62,9 +78,12 @@ labels:
 spec:
   selector:
     dataplaneTags:
-      kuma.io/service: test-server
+      kuma.io/display-name: test-server
   ports:
     - port: 80
       targetPort: 80
       appProtocol: http
       name: main-port
+status:
+  vips:
+    - ip: 240.0.0.3

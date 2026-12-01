@@ -13,18 +13,15 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	"github.com/kumahq/kuma/v3/pkg/core/naming"
-	unified_naming "github.com/kumahq/kuma/v3/pkg/core/naming/unified-naming"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/matchers"
+	policies_defaults "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/defaults"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	rules_inbound "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/inbound"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/merge"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/outbound"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/api/v1alpha1"
 	plugin_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/plugin/xds"
@@ -32,7 +29,7 @@ import (
 	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	listeners_v3 "github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners/v3"
-	envoy_names "github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
+	generator_metadata "github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
 var _ core_plugins.PolicyPlugin = &plugin{}
@@ -45,10 +42,6 @@ func NewPlugin() core_plugins.Plugin {
 	return &plugin{}
 }
 
-func (p plugin) MatchedPolicies(dataplane *core_mesh.DataplaneResource, resources xds_context.Resources, opts ...core_plugins.MatchedPoliciesOption) (core_xds.TypedMatchingPolicies, error) {
-	return matchers.MatchedPolicies(api.MeshTimeoutType, dataplane, resources, opts...)
-}
-
 func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *core_xds.Proxy) error {
 	policies, ok := proxy.Policies.Dynamic[api.MeshTimeoutType]
 	if !ok {
@@ -58,31 +51,17 @@ func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *
 	listeners := xds.GatherListeners(rs)
 	clusters := xds.GatherClusters(rs)
 
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, ctx.Mesh.Resource)
-	if err := applyToInbounds(policies.FromRules, listeners.Inbound, clusters.Inbound, proxy.Dataplane, unifiedNaming); err != nil {
-		return err
-	}
-	if err := applyToZoneProxyListeners(policies, listeners, clusters, proxy); err != nil {
-		return err
-	}
-	if err := applyToOutbounds(policies.ToRules, listeners.Outbound, proxy.Outbounds, proxy.Dataplane, ctx.Mesh); err != nil {
+	if err := applyToInbounds(policies.FromRules, listeners.Inbound, clusters.Inbound, proxy.Dataplane); err != nil {
 		return err
 	}
 
-	for serviceName, cluster := range clusters.Outbound {
-		if err := applyToClusters(policies.ToRules.Rules, serviceName, ctx.Mesh.GetServiceProtocol(serviceName), cluster); err != nil {
-			return err
-		}
-	}
-	for serviceName, clusters := range clusters.OutboundSplit {
-		if err := applyToClusters(policies.ToRules.Rules, serviceName, ctx.Mesh.GetServiceProtocol(serviceName), clusters...); err != nil {
-			return err
-		}
+	if err := applyToZoneProxyListeners(policies, listeners, clusters, proxy); err != nil {
+		return err
 	}
 
 	rctx := outbound.RootContext[api.Conf](ctx.Mesh.Resource, policies.ToRules.ResourceRules)
 
-	for _, r := range util_slices.Filter(rs.List(), core_xds.HasAssociatedServiceResource) {
+	for _, r := range util_slices.Filter(rs.List(), isOutboundServiceResource) {
 		svcCtx := rctx.
 			WithID(kri.NoSectionName(r.ResourceOrigin)).
 			WithID(r.ResourceOrigin)
@@ -93,98 +72,50 @@ func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *
 	return nil
 }
 
-func applyToInbounds(fromRules core_rules.FromRules, inboundListeners map[core_rules.InboundListener]*envoy_listener.Listener, inboundClusters map[string]*envoy_cluster.Cluster, dataplane *core_mesh.DataplaneResource, unifiedNaming bool) error {
-	getName := naming.GetNameOrFallbackFunc(unifiedNaming)
-	for _, inbound := range dataplane.Spec.Networking.GetInbound() {
-		iface := dataplane.Spec.Networking.ToInboundInterface(inbound)
+// Zone proxies take timeouts only from rules, spec.to[] is a no-op there (MADR 103).
+func isOutboundServiceResource(r *core_xds.Resource) bool {
+	if r.Origin == generator_metadata.OriginEgress || r.Origin == generator_metadata.OriginIngress {
+		return false
+	}
+	return core_xds.HasAssociatedServiceResource(r)
+}
 
-		listenerKey := core_rules.InboundListener{
-			Address: iface.DataplaneIP,
-			Port:    iface.DataplanePort,
-		}
-
-		listener, ok := inboundListeners[listenerKey]
+func applyToInbounds(fromRules core_rules.FromRules, inboundListeners map[core_rules.InboundListener]*envoy_listener.Listener, inboundClusters map[string]*envoy_cluster.Cluster, dataplane *core_mesh.DataplaneResource) error {
+	return xds.ForEachInbound[api.Conf](dataplane, fromRules, func(m xds.InboundMatch[api.Conf]) error {
+		listener, ok := inboundListeners[m.Listener]
 		if !ok {
-			continue
+			return nil
 		}
 
-		protocol := core_meta.ParseProtocol(inbound.GetProtocolFallback())
+		protocol := core_meta.ParseProtocol(m.Inbound.GetProtocol())
 
-		inboundRules := fromRules.InboundRules[listenerKey]
-		conf := rules_inbound.MatchesAllIncomingTraffic[api.Conf](inboundRules)
-		applyCommonConf := len(inboundRules) == 0 || hasCatchAllInboundRule(inboundRules)
+		applyCommonConf := len(m.Rules) == 0 || hasCatchAllInboundRule(m.Rules)
 		configurer := plugin_xds.ListenerConfigurer{
-			Conf:             conf,
-			Rules:            inboundRules,
+			Conf:             m.Conf,
+			Rules:            m.Rules,
 			SkipCommonConfig: !applyCommonConf,
+			Defaults:         policies_defaults.InboundTimeouts,
 		}
 
 		if err := configurer.ConfigureListener(listener); err != nil {
 			return err
 		}
 
-		legacyClusterName := envoy_names.GetInboundClusterName(inbound.ServicePort, listenerKey.Port)
-		clusterName := getName(naming.MustContextualInboundName(dataplane, iface.InboundName), legacyClusterName)
+		clusterName := naming.MustContextualInboundName(dataplane, m.Interface.InboundName)
 		cluster, ok := inboundClusters[clusterName]
 		if !ok {
-			continue
+			return nil
 		}
 
 		if applyCommonConf {
-			clusterConfigurer := plugin_xds.ClusterConfigurerFromConf(conf, protocol)
+			clusterConfigurer := plugin_xds.ClusterConfigurerFromConf(m.Conf, protocol, policies_defaults.InboundTimeouts)
 			if err := clusterConfigurer.Configure(cluster); err != nil {
 				return err
 			}
 		}
-	}
 
-	return nil
-}
-
-func applyToOutbounds(
-	rules core_rules.ToRules,
-	outboundListeners map[mesh_proto.OutboundInterface]*envoy_listener.Listener,
-	outbounds xds_types.Outbounds,
-	dataplane *core_mesh.DataplaneResource,
-	meshCtx xds_context.MeshContext,
-) error {
-	for _, outbound := range outbounds.Filter(xds_types.NonBackendRefFilter) {
-		oface := dataplane.Spec.Networking.ToOutboundInterface(outbound.LegacyOutbound)
-
-		listener, ok := outboundListeners[oface]
-		if !ok {
-			continue
-		}
-
-		serviceName := outbound.LegacyOutbound.GetService()
-		configurer := plugin_xds.DeprecatedListenerConfigurer{
-			Rules:    rules.Rules,
-			Protocol: meshCtx.GetServiceProtocol(serviceName),
-			Element:  subsetutils.KumaServiceTagElement(serviceName),
-		}
-
-		if err := configurer.ConfigureListener(listener); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func applyToClusters(
-	rules core_rules.Rules,
-	serviceName string,
-	protocol core_meta.Protocol,
-	clusters ...*envoy_cluster.Cluster,
-) error {
-	conf, _ := getConf(rules, subsetutils.KumaServiceTagElement(serviceName))
-	configurer := plugin_xds.ClusterConfigurerFromConf(conf, protocol)
-	for _, cluster := range clusters {
-		if err := configurer.Configure(cluster); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func applyToZoneProxyListeners(
@@ -244,7 +175,7 @@ func applyToZoneProxyListener(
 		cluster := filterChainTargets[filterChain]
 		protocol := xds.FilterChainProtocol(filterChain)
 		if applyCommonConf {
-			if err := plugin_xds.ConfigureFilterChain(commonConf, filterChain); err != nil {
+			if err := plugin_xds.ConfigureFilterChain(commonConf, policies_defaults.OutboundTimeouts, filterChain); err != nil {
 				return err
 			}
 			if err := applyZoneProxyClusterConf(cluster, protocol, commonConf); err != nil {
@@ -256,7 +187,7 @@ func applyToZoneProxyListener(
 		if conf, ok, err := mergeZoneProxyRuleConfs(matchedRules); err != nil {
 			return err
 		} else if ok {
-			if err := plugin_xds.ConfigureFilterChain(conf, filterChain); err != nil {
+			if err := plugin_xds.ConfigureFilterChain(conf, policies_defaults.OutboundTimeouts, filterChain); err != nil {
 				return err
 			}
 			if err := applyZoneProxyClusterConf(cluster, protocol, conf); err != nil {
@@ -280,7 +211,7 @@ func applyZoneProxyClusterConf(
 	if cluster == nil {
 		return nil
 	}
-	configurer := plugin_xds.ClusterConfigurerFromConf(conf, protocol)
+	configurer := plugin_xds.ClusterConfigurerFromConf(conf, protocol, policies_defaults.OutboundTimeouts)
 	return configurer.Configure(cluster)
 }
 
@@ -377,20 +308,10 @@ func buildListenerScopedInboundRules(
 	return rules_inbound.BuildRules(filtered)
 }
 
-func getConf(
-	rules core_rules.Rules,
-	element subsetutils.Element,
-) (api.Conf, bool) {
-	if computed := rules.Compute(element); computed != nil {
-		return computed.Conf.(api.Conf), true
-	}
-	return api.Conf{}, false
-}
-
 func applyToRealResource(rctx *outbound.ResourceContext[api.Conf], r *core_xds.Resource) error {
 	switch envoyResource := r.Resource.(type) {
 	case *envoy_listener.Listener:
-		configurer := plugin_xds.ListenerConfigurer{Conf: rctx.Conf()}
+		configurer := plugin_xds.ListenerConfigurer{Conf: rctx.Conf(), Defaults: policies_defaults.OutboundTimeouts}
 		if err := configurer.ConfigureListener(envoyResource); err != nil {
 			return err
 		}
@@ -416,6 +337,7 @@ func applyToRealResource(rctx *outbound.ResourceContext[api.Conf], r *core_xds.R
 							route.GetRoute(),
 							pointer.Deref(routeCtx.Conf().Http).RequestTimeout,
 							pointer.Deref(routeCtx.Conf().Http).StreamIdleTimeout,
+							policies_defaults.OutboundTimeouts,
 						)
 					}
 				}
@@ -426,7 +348,7 @@ func applyToRealResource(rctx *outbound.ResourceContext[api.Conf], r *core_xds.R
 		}
 
 	case *envoy_cluster.Cluster:
-		configurer := plugin_xds.ClusterConfigurerFromConf(rctx.Conf(), r.Protocol)
+		configurer := plugin_xds.ClusterConfigurerFromConf(rctx.Conf(), r.Protocol, policies_defaults.OutboundTimeouts)
 		if err := configurer.Configure(envoyResource); err != nil {
 			return err
 		}

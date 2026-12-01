@@ -14,12 +14,13 @@ import (
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	"github.com/kumahq/kuma/v3/pkg/core/datasource"
 	"github.com/kumahq/kuma/v3/pkg/core/dns/lookup"
-	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
-	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/core/destinationname"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
+	meshexternalservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshexternalservice/api/v1alpha1"
 	meshidentity_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/api/v1alpha1"
+	meshmzservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshmultizoneservice/api/v1alpha1"
 	meshservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshservice/api/v1alpha1"
 	meshtrust_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshtrust/api/v1alpha1"
+	meshzoneaddress_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshzoneaddress/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/system"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
@@ -28,8 +29,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/xds"
 	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	"github.com/kumahq/kuma/v3/pkg/log"
-	"github.com/kumahq/kuma/v3/pkg/util/maps"
-	"github.com/kumahq/kuma/v3/pkg/xds/secrets"
 	xds_topology "github.com/kumahq/kuma/v3/pkg/xds/topology"
 )
 
@@ -38,8 +37,9 @@ type meshContextBuilder struct {
 	typeSet                map[core_model.ResourceType]struct{}
 	ipFunc                 lookup.LookupIPFunc
 	zone                   string
-	caProvider             secrets.CaProvider
 	withPolicyMatchingHash bool
+	restrictOutbound       bool
+	skipAddressResolution  bool
 }
 
 // MeshContextBuilderOption configures optional behavior of the MeshContextBuilder.
@@ -50,6 +50,22 @@ type MeshContextBuilderOption func(*meshContextBuilder)
 func WithPolicyMatchingHash() MeshContextBuilderOption {
 	return func(m *meshContextBuilder) {
 		m.withPolicyMatchingHash = true
+	}
+}
+
+// WithRestrictOutbound makes a data plane proxy without reachableBackends reach no destination in the mesh.
+func WithRestrictOutbound(restrict bool) MeshContextBuilderOption {
+	return func(m *meshContextBuilder) {
+		m.restrictOutbound = restrict
+	}
+}
+
+// WithoutAddressResolution keeps Dataplane and MeshZoneAddress addresses as stored instead of resolving
+// DNS names to IPs. A global control plane serves no proxies and the names belong to zones, so looking
+// them up only logs errors for zone-owned hostnames it cannot or should not resolve.
+func WithoutAddressResolution() MeshContextBuilderOption {
+	return func(m *meshContextBuilder) {
+		m.skipAddressResolution = true
 	}
 }
 
@@ -77,7 +93,6 @@ func NewMeshContextBuilder(
 	types []core_model.ResourceType, // types that should be taken into account when MeshContext is built.
 	ipFunc lookup.LookupIPFunc,
 	zone string,
-	caProvider secrets.CaProvider,
 	opts ...MeshContextBuilderOption,
 ) MeshContextBuilder {
 	typeSet := map[core_model.ResourceType]struct{}{}
@@ -86,11 +101,11 @@ func NewMeshContextBuilder(
 	}
 
 	builder := &meshContextBuilder{
-		rm:         rm,
-		typeSet:    typeSet,
-		ipFunc:     ipFunc,
-		zone:       zone,
-		caProvider: caProvider,
+		rm:               rm,
+		typeSet:          typeSet,
+		ipFunc:           ipFunc,
+		zone:             zone,
+		restrictOutbound: true,
 	}
 	for _, opt := range opts {
 		opt(builder)
@@ -107,11 +122,17 @@ func (m *meshContextBuilder) Build(ctx context.Context, meshName string) (MeshCo
 }
 
 func (m *meshContextBuilder) BuildIfChanged(ctx context.Context, meshName string, latestMeshCtx *MeshContext) (*MeshContext, error) {
-	globalContext, err := m.BuildGlobalContextIfChanged(ctx, nil)
+	var latestGlobal *GlobalContext
+	var latestBase *BaseMeshContext
+	if latestMeshCtx != nil {
+		latestGlobal = latestMeshCtx.globalContext
+		latestBase = latestMeshCtx.BaseMeshContext
+	}
+	globalContext, err := m.BuildGlobalContextIfChanged(ctx, latestGlobal)
 	if err != nil {
 		return nil, err
 	}
-	baseMeshContext, err := m.BuildBaseMeshContextIfChanged(ctx, meshName, nil)
+	baseMeshContext, err := m.BuildBaseMeshContextIfChanged(ctx, meshName, latestBase)
 	if err != nil {
 		return nil, err
 	}
@@ -138,151 +159,112 @@ func (m *meshContextBuilder) BuildIfChanged(ctx context.Context, meshName string
 		}
 	}
 
-	dataplanes := resources.Dataplanes().Items
-	dataplanesByName := make(map[string]*core_mesh.DataplaneResource, len(dataplanes))
-	for _, dp := range dataplanes {
-		dataplanesByName[dp.Meta.GetName()] = dp
-	}
-
-	var domains []xds_types.VIPDomains
-	var outbounds []*xds_types.Outbound
-	// This base64 encoding seems superfluous but keeping it for backward compatibility
-	newHash := base64.StdEncoding.EncodeToString(m.hash(globalContext, baseMeshContext, managedTypes, resources))
+	slices.Sort(managedTypes)
+	managedTypeHashes := resources.MeshLocalResources.typeHashes(managedTypes)
+	newHash := base64.StdEncoding.EncodeToString(m.hash(globalContext, baseMeshContext, managedTypeHashes))
 	if latestMeshCtx != nil && newHash == latestMeshCtx.Hash {
 		return latestMeshCtx, nil
 	}
 
 	var policyMatchingHash string
 	if m.withPolicyMatchingHash {
-		policyMatchingHash = base64.StdEncoding.EncodeToString(m.computePolicyMatchingHash(globalContext, baseMeshContext, managedTypes, resources))
+		policyMatchingHash = base64.StdEncoding.EncodeToString(m.computePolicyMatchingHash(globalContext, baseMeshContext, managedTypeHashes))
 	}
-
-	meshServices := resources.MeshServices().Items
-	meshExternalServices := resources.MeshExternalServices().Items
-	meshMultiZoneServices := resources.MeshMultiZoneServices().Items
-
-	outbounds = append(outbounds, xds_topology.Outbounds(meshServices)...)
-	outbounds = append(outbounds, xds_topology.Outbounds(meshExternalServices)...)
-	outbounds = append(outbounds, xds_topology.Outbounds(meshMultiZoneServices)...)
-
-	domains = append(domains, xds_topology.Domains(meshServices)...)
-	domains = append(domains, xds_topology.Domains(meshExternalServices)...)
-	domains = append(domains, xds_topology.Domains(meshMultiZoneServices)...)
 
 	loader := datasource.NewStaticLoader(resources.Secrets().Items)
-	mesh := baseMeshContext.Mesh
-	casByTrustDomain := getCAsByTrustDomain(resources.MeshTrusts().Items)
-	// add a mesh mTLS CA
-	if len(casByTrustDomain) > 0 && mesh.MTLSEnabled() {
-		cas, _, err := m.caProvider.Get(ctx, mesh)
-		if err != nil {
-			return nil, errors.Wrap(err, "could not fetch mesh CA")
-		}
-		for _, ca := range cas.PemCerts {
-			casByTrustDomain[meshName] = append(casByTrustDomain[meshName], ca)
-		}
-	}
-	zoneIngresses := resources.ZoneIngresses().Items
-	zoneEgresses := resources.ZoneEgresses().Items
-	zoneEgressList := resolveZoneEgresses(dataplanes, resources.MeshIdentities().Items, m.zone)
-	if len(zoneEgressList) == 0 {
-		// Do not mix legacy zone egresses with dataplane listeners in one pool because
-		// they may carry different TLS identities and break SAN validation.
-		// Fallback to legacy only when no dataplane-based instances were resolved.
-		zoneEgressList = resolveLegacyZoneEgresses(zoneEgresses)
-	}
-	endpointMap := xds_topology.BuildEdsEndpointMap(
-		ctx,
-		mesh,
-		m.zone,
-		meshServices,
-		meshMultiZoneServices,
-		meshExternalServices,
-		dataplanes,
-		zoneIngresses,
-		resources.MeshZoneAddresses().Items,
-		zoneEgresses,
-		loader,
-		mtlsEnabled(mesh, resources.MeshIdentities()),
-		zoneEgressList,
-	)
-	ingressEndpointMap := xds_topology.BuildIngressEndpointMap(
-		ctx,
-		mesh,
-		m.zone,
-		meshServices,
-		meshMultiZoneServices,
-		meshExternalServices,
-		dataplanes,
-		zoneEgresses,
-		zoneEgressList,
-		loader,
-		mtlsEnabled(mesh, resources.MeshIdentities()),
-	)
-
-	crossMeshEndpointMap := map[string]xds.EndpointMap{}
-	for _, otherMesh := range resources.OtherMeshes(meshName).Items {
-		crossMeshEndpointMap[otherMesh.GetMeta().GetName()] = xds_topology.BuildCrossMeshEndpointMap(
-			mesh,
-			otherMesh,
-			m.zone,
-			zoneIngresses,
-			zoneEgresses,
-		)
-	}
-
-	dpZoneIngressEndpointMap := xds_topology.BuildDataplaneZoneIngressEndpointMap(
-		mesh,
-		m.zone,
-		meshServices,
-		meshMultiZoneServices,
-		dataplanes,
-	)
-	dpZoneEgressEndpointMap := xds_topology.BuildDataplaneZoneEgressEndpointMap(
-		ctx,
-		mesh,
-		meshExternalServices,
-		loader,
-	)
-
-	zonesWithMeshScopedProxy := map[string]bool{}
-	for _, mza := range resources.MeshZoneAddresses().Items {
-		if zone := core_model.ZoneOfResource(mza); zone != "" {
-			zonesWithMeshScopedProxy[zone] = true
-		}
-	}
+	topology := m.topologyContextIfChanged(ctx, latestMeshCtx, baseMeshContext, managedTypeHashes, resources, loader)
 
 	return &MeshContext{
+		globalContext:                   globalContext,
+		topology:                        topology,
 		Hash:                            newHash,
 		PolicyMatchingHash:              policyMatchingHash,
-		Resource:                        mesh,
+		Resource:                        baseMeshContext.Mesh,
 		Resources:                       resources,
 		BaseMeshContext:                 baseMeshContext,
+		DataplanesByName:                topology.DataplanesByName,
+		EndpointMap:                     topology.EndpointMap,
+		VIPDomains:                      baseMeshContext.VIPDomains,
+		DataSourceLoader:                loader,
+		CAsByTrustDomain:                getCAsByTrustDomain(resources.MeshTrusts().Items),
+		ZoneEgresses:                    topology.ZoneEgresses,
+		DataplaneZoneIngressEndpointMap: topology.DataplaneZoneIngressEndpointMap,
+		DataplaneZoneEgressEndpointMap:  topology.DataplaneZoneEgressEndpointMap,
+	}, nil
+}
+
+// topologyInputTypes are the types a TopologyContext is built from. Its hash covers only these,
+// so a change to anything else, like a policy, keeps the endpoint maps of the previous context.
+var topologyInputTypes = map[core_model.ResourceType]bool{
+	core_mesh.DataplaneType:                         true,
+	meshzoneaddress_api.MeshZoneAddressType:         true,
+	system.SecretType:                               true,
+	meshidentity_api.MeshIdentityType:               true,
+	meshservice_api.MeshServiceType:                 true,
+	meshexternalservice_api.MeshExternalServiceType: true,
+	meshmzservice_api.MeshMultiZoneServiceType:      true,
+}
+
+func (m *meshContextBuilder) topologyContextIfChanged(
+	ctx context.Context,
+	latestMeshCtx *MeshContext,
+	baseMeshContext *BaseMeshContext,
+	managedTypeHashes []typeHash,
+	resources Resources,
+	loader datasource.Loader,
+) *TopologyContext {
+	hasher := fnv.New128a()
+	for _, hashes := range [][]typeHash{baseMeshContext.typeHashes, managedTypeHashes} {
+		for _, th := range hashes {
+			if topologyInputTypes[th.resourceType] {
+				_, _ = hasher.Write(th.hash)
+			}
+		}
+	}
+	hash := hasher.Sum(nil)
+	if latestMeshCtx != nil && latestMeshCtx.topology != nil && bytes.Equal(latestMeshCtx.topology.hash, hash) {
+		return latestMeshCtx.topology
+	}
+
+	dataplanes := resources.Dataplanes().Items
+	dataplanesByName := make(map[string]*core_mesh.DataplaneResource, len(dataplanes))
+	for _, dp := range dataplanes {
+		dataplanesByName[dp.Meta.GetName()] = dp
+	}
+	meshServices := resources.MeshServices().Items
+	meshExternalServices := resources.MeshExternalServices().Items
+	identities := resources.MeshIdentities().Items
+	zoneEgresses := resolveZoneEgresses(dataplanes, identities, m.zone)
+	endpointMap, zoneIngressEndpointMap := xds_topology.BuildDataplaneEndpointMaps(
+		ctx,
+		m.zone,
+		meshServices,
+		resources.MeshMultiZoneServices().Items,
+		meshExternalServices,
+		dataplanes,
+		resources.MeshZoneAddresses().Items,
+		loader,
+		len(identities) > 0,
+		zoneEgresses,
+	)
+	return &TopologyContext{
 		DataplanesByName:                dataplanesByName,
 		EndpointMap:                     endpointMap,
-		IngressEndpointMap:              ingressEndpointMap,
-		CrossMeshEndpoints:              crossMeshEndpointMap,
-		VIPDomains:                      domains,
-		VIPOutbounds:                    outbounds,
-		ServicesInformation:             m.generateServicesInformation(mesh, meshServices, endpointMap),
-		DataSourceLoader:                loader,
-		CAsByTrustDomain:                casByTrustDomain,
-		ZoneEgresses:                    zoneEgressList,
-		DataplaneZoneIngressEndpointMap: dpZoneIngressEndpointMap,
-		DataplaneZoneEgressEndpointMap:  dpZoneEgressEndpointMap,
-		ZonesWithMeshScopedProxy:        zonesWithMeshScopedProxy,
-	}, nil
+		ZoneEgresses:                    zoneEgresses,
+		DataplaneZoneIngressEndpointMap: zoneIngressEndpointMap,
+		DataplaneZoneEgressEndpointMap:  xds_topology.BuildDataplaneZoneEgressEndpointMap(ctx, baseMeshContext.Mesh, meshExternalServices, loader),
+		hash:                            hash,
+	}
 }
 
 func (m *meshContextBuilder) BuildGlobalContextIfChanged(ctx context.Context, latest *GlobalContext) (*GlobalContext, error) {
 	rmap := ResourceMap{}
-	// Only pick the global stuff
 	for t := range m.typeSet {
 		desc, err := registry.Global().DescriptorFor(t)
 		if err != nil {
 			return nil, err
 		}
-		if desc.Scope == core_model.ScopeGlobal && desc.Name != system.ConfigType { // For config we ignore them atm and prefer to rely on more specific filters.
+		if desc.Scope == core_model.ScopeGlobal && !meshScopedGlobalTypes[desc.Name] {
 			rmap[t], err = m.fetchResourceList(ctx, t, nil)
 			if err != nil {
 				return nil, errors.Wrap(err, "failed to build global context")
@@ -290,14 +272,24 @@ func (m *meshContextBuilder) BuildGlobalContextIfChanged(ctx context.Context, la
 		}
 	}
 
-	newHash := rmap.Hash()
+	typeHashes := rmap.hashByType()
+	newHash := combineTypeHashes(typeHashes)
 	if latest != nil && bytes.Equal(newHash, latest.hash) {
 		return latest, nil
 	}
 	return &GlobalContext{
 		hash:        newHash,
+		typeHashes:  typeHashes,
 		ResourceMap: rmap,
 	}, nil
+}
+
+// meshScopedGlobalTypes are global types that never go to the global context. Config is left to
+// more specific filters, and each mesh only needs its own Mesh, which the base mesh context holds,
+// so a change to one Mesh does not invalidate every other mesh.
+var meshScopedGlobalTypes = map[core_model.ResourceType]bool{
+	system.ConfigType:  true,
+	core_mesh.MeshType: true,
 }
 
 func (m *meshContextBuilder) BuildBaseMeshContextIfChanged(ctx context.Context, meshName string, latest *BaseMeshContext) (*BaseMeshContext, error) {
@@ -320,27 +312,49 @@ func (m *meshContextBuilder) BuildBaseMeshContextIfChanged(ctx context.Context, 
 		switch {
 		case desc.IsDestination:
 			rmap[t], err = m.fetchResourceList(ctx, t, mesh)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to build base mesh context")
+			}
 			destinations = append(destinations, rmap[t].GetItems())
 		case desc.IsPolicy:
 			rmap[t], err = m.fetchResourceList(ctx, t, mesh)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to build base mesh context")
+			}
 		default:
 			// DO nothing we're not interested in this type
 		}
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to build base mesh context")
-		}
 	}
-	newHash := rmap.Hash()
+	typeHashes := rmap.hashByType()
+	newHash := combineTypeHashes(typeHashes)
 	if latest != nil && bytes.Equal(newHash, latest.hash) {
 		return latest, nil
 	}
 
+	destinationResources := Resources{MeshLocalResources: rmap}
 	return &BaseMeshContext{
 		hash:             newHash,
+		typeHashes:       typeHashes,
 		Mesh:             mesh,
 		ResourceMap:      rmap,
-		DestinationIndex: NewDestinationIndex(destinations...),
+		DestinationIndex: NewDestinationIndex(destinations...).WithRestrictOutbound(m.restrictOutbound),
+		VIPDomains:       vipDomains(destinationResources),
+		VIPOutbounds:     vipOutbounds(destinationResources),
 	}, nil
+}
+
+func vipOutbounds(resources Resources) xds_types.Outbounds {
+	var outbounds xds_types.Outbounds
+	outbounds = append(outbounds, xds_topology.Outbounds(resources.MeshServices().Items)...)
+	outbounds = append(outbounds, xds_topology.Outbounds(resources.MeshExternalServices().Items)...)
+	return append(outbounds, xds_topology.Outbounds(resources.MeshMultiZoneServices().Items)...)
+}
+
+func vipDomains(resources Resources) []xds_types.VIPDomains {
+	var domains []xds_types.VIPDomains
+	domains = append(domains, xds_topology.Domains(resources.MeshServices().Items)...)
+	domains = append(domains, xds_topology.Domains(resources.MeshExternalServices().Items)...)
+	return append(domains, xds_topology.Domains(resources.MeshMultiZoneServices().Items)...)
 }
 
 // fetch all resources of a type with potential filters etc
@@ -360,54 +374,41 @@ func (m *meshContextBuilder) fetchResourceList(ctx context.Context, resType core
 	default:
 		return nil, fmt.Errorf("unknown resource scope:%s", desc.Scope)
 	}
-	// For some resources we apply extra filters
-	if resType == core_mesh.ServiceInsightType {
-		if mesh == nil {
-			return desc.NewList(), nil
-		}
-		// ServiceInsights in XDS generation are only used to check whether the destination is ready to receive mTLS traffic.
-		// This information is only useful when mTLS is enabled with PERMISSIVE mode.
-		// Not including this into mesh hash for other cases saves us unnecessary XDS config generations.
-		if backend := mesh.GetEnabledCertificateAuthorityBackend(); backend == nil || backend.Mode == mesh_proto.CertificateAuthorityBackend_STRICT {
-			return desc.NewList(), nil
-		}
-	}
 	listOptsFunc = append(listOptsFunc, core_store.ListOrdered())
 	list := desc.NewList()
 	if err := m.rm.List(ctx, list, listOptsFunc...); err != nil {
 		return nil, err
 	}
-	if resType != core_mesh.ZoneIngressType && resType != core_mesh.DataplaneType {
+	if m.skipAddressResolution || (resType != core_mesh.DataplaneType && resType != meshzoneaddress_api.MeshZoneAddressType) {
 		// No post processing stuff so return the list as is
 		return list, nil
 	}
 	list, err = modifyAllEntries(list, func(resource core_model.Resource) (core_model.Resource, error) {
 		switch resType {
-		case core_mesh.ZoneIngressType:
-			zi, ok := resource.(*core_mesh.ZoneIngressResource)
+		case meshzoneaddress_api.MeshZoneAddressType:
+			mza, ok := resource.(*meshzoneaddress_api.MeshZoneAddressResource)
 			if !ok {
-				return nil, errors.New("entry is not a zoneIngress this shouldn't happen")
+				return nil, errors.New("entry is not a meshZoneAddress this shouldn't happen")
 			}
 
-			resolvedZoneIngress, err := xds_topology.ResolveZoneIngressPublicAddress(m.ipFunc, zi)
+			resolvedMeshZoneAddress, err := xds_topology.ResolveMeshZoneAddressPublicAddress(m.ipFunc, mza)
 			if err != nil {
-				l.Error(err, "failed to resolve zoneIngress's domain name, ignoring zoneIngress", "name", zi.GetMeta().GetName())
+				l.Error(err, "failed to resolve meshZoneAddress's domain name, ignoring meshZoneAddress", "mesh", mza.GetMeta().GetMesh(), "name", mza.GetMeta().GetName())
 				return nil, nil
 			}
-			return resolvedZoneIngress, nil
+			return resolvedMeshZoneAddress, nil
 		case core_mesh.DataplaneType:
-			list, err = modifyAllEntries(list, func(resource core_model.Resource) (core_model.Resource, error) {
-				dp, ok := resource.(*core_mesh.DataplaneResource)
-				if !ok {
-					return nil, errors.New("entry is not a dataplane this shouldn't happen")
-				}
-				zi, err := xds_topology.ResolveDataplaneAddress(m.ipFunc, dp)
-				if err != nil {
-					l.Error(err, "failed to resolve dataplane's domain name, ignoring dataplane", "mesh", dp.GetMeta().GetMesh(), "name", dp.GetMeta().GetName())
-					return nil, nil
-				}
-				return zi, nil
-			})
+			dp, ok := resource.(*core_mesh.DataplaneResource)
+			if !ok {
+				return nil, errors.New("entry is not a dataplane this shouldn't happen")
+			}
+
+			resolvedDataplane, err := xds_topology.ResolveDataplaneAddress(m.ipFunc, dp)
+			if err != nil {
+				l.Error(err, "failed to resolve dataplane's domain name, ignoring dataplane", "mesh", dp.GetMeta().GetMesh(), "name", dp.GetMeta().GetName())
+				return nil, nil
+			}
+			return resolvedDataplane, nil
 		}
 		return resource, nil
 	})
@@ -415,14 +416,6 @@ func (m *meshContextBuilder) fetchResourceList(ctx context.Context, resType core
 		return nil, err
 	}
 	return list, nil
-}
-
-// if we have identities or mtlsEnabled let's assume mTLS is enabled
-func mtlsEnabled(mesh *core_mesh.MeshResource, identities *meshidentity_api.MeshIdentityResourceList) bool {
-	if mesh.MTLSEnabled() || len(identities.Items) > 0 {
-		return true
-	}
-	return false
 }
 
 // takes a resourceList and modify it as needed
@@ -444,72 +437,12 @@ func modifyAllEntries(list core_model.ResourceList, fn func(resource core_model.
 	return newList, nil
 }
 
-func (m *meshContextBuilder) generateServicesInformation(
-	mesh *core_mesh.MeshResource,
-	meshServices []*meshservice_api.MeshServiceResource,
-	endpointMap xds.EndpointMap,
-) map[string]*ServiceInformation {
-	servicesInformation := map[string]*ServiceInformation{}
-	m.resolveProtocol(endpointMap, servicesInformation)
-	m.resolveTLSReadiness(mesh, meshServices, servicesInformation)
-	return servicesInformation
-}
-
-func (m *meshContextBuilder) resolveProtocol(
-	endpointMap xds.EndpointMap,
-	servicesInformation map[string]*ServiceInformation,
-) {
-	for svc, endpoints := range endpointMap {
-		serviceInfo := getServiceInformation(servicesInformation, svc)
-		serviceInfo.Protocol = inferServiceProtocol(endpoints)
-		serviceInfo.IsExternalService = isExternalService(endpoints)
-		servicesInformation[svc] = serviceInfo
-	}
-}
-
-func (m *meshContextBuilder) resolveTLSReadiness(
-	mesh *core_mesh.MeshResource,
-	meshServices []*meshservice_api.MeshServiceResource,
-	servicesInformation map[string]*ServiceInformation,
-) {
-	backend := mesh.GetEnabledCertificateAuthorityBackend()
-	// TLS readiness is irrelevant unless we are using PERMISSIVE TLS, so skip
-	// checking MeshServices if we aren't.
-	if backend == nil || backend.Mode != mesh_proto.CertificateAuthorityBackend_PERMISSIVE {
-		return
-	}
-
-	// External services are always considered TLS ready: traffic to them never
-	// goes through mTLS issued by this mesh's CA.
-	for svc, info := range servicesInformation {
-		if info.IsExternalService {
-			info.TLSReadiness = true
-			servicesInformation[svc] = info
-		}
-	}
-
-	for _, ms := range meshServices {
-		for _, port := range ms.Spec.Ports {
-			svc := destinationname.MustResolve(false, ms, port)
-			serviceInfo := getServiceInformation(servicesInformation, svc)
-			serviceInfo.TLSReadiness = ms.Status.TLS.Status == meshservice_api.TLSReady
-			servicesInformation[svc] = serviceInfo
-		}
-	}
-}
-
-func (m *meshContextBuilder) hash(globalContext *GlobalContext, baseMeshContext *BaseMeshContext, managedTypes []core_model.ResourceType, resources Resources) []byte {
-	slices.Sort(managedTypes)
+func (m *meshContextBuilder) hash(globalContext *GlobalContext, baseMeshContext *BaseMeshContext, managedTypeHashes []typeHash) []byte {
 	hasher := fnv.New128a()
 	_, _ = hasher.Write(globalContext.hash)
 	_, _ = hasher.Write(baseMeshContext.hash)
-	for _, resType := range managedTypes {
-		_, _ = hasher.Write(resourceListXDSHash(resources.MeshLocalResources[resType]))
-	}
-
-	for _, m := range maps.SortedKeys(resources.CrossMeshResources) {
-		_, _ = hasher.Write([]byte(m))
-		_, _ = hasher.Write(resources.CrossMeshResources[m].Hash())
+	for _, th := range managedTypeHashes {
+		_, _ = hasher.Write(th.hash)
 	}
 	return hasher.Sum(nil)
 }
@@ -525,67 +458,16 @@ func affectsPolicyMatching(resType core_model.ResourceType) bool {
 	return descriptor.AffectsPolicyMatching
 }
 
-func (m *meshContextBuilder) computePolicyMatchingHash(globalContext *GlobalContext, baseMeshContext *BaseMeshContext, managedTypes []core_model.ResourceType, resources Resources) []byte {
+func (m *meshContextBuilder) computePolicyMatchingHash(globalContext *GlobalContext, baseMeshContext *BaseMeshContext, managedTypeHashes []typeHash) []byte {
 	hasher := fnv.New128a()
-	for _, resType := range maps.SortedKeys(globalContext.ResourceMap) {
-		if affectsPolicyMatching(resType) {
-			_, _ = hasher.Write(resourceListXDSHash(globalContext.ResourceMap[resType]))
-		}
-	}
-	for _, resType := range maps.SortedKeys(baseMeshContext.ResourceMap) {
-		if affectsPolicyMatching(resType) {
-			_, _ = hasher.Write(resourceListXDSHash(baseMeshContext.ResourceMap[resType]))
-		}
-	}
-	for _, resType := range managedTypes {
-		if affectsPolicyMatching(resType) {
-			_, _ = hasher.Write(resourceListXDSHash(resources.MeshLocalResources[resType]))
-		}
-	}
-	for _, meshName := range maps.SortedKeys(resources.CrossMeshResources) {
-		_, _ = hasher.Write([]byte(meshName))
-		crossMesh := resources.CrossMeshResources[meshName]
-		for _, resType := range maps.SortedKeys(crossMesh) {
-			if affectsPolicyMatching(resType) {
-				_, _ = hasher.Write(resourceListXDSHash(crossMesh[resType]))
+	for _, hashes := range [][]typeHash{globalContext.typeHashes, baseMeshContext.typeHashes, managedTypeHashes} {
+		for _, th := range hashes {
+			if affectsPolicyMatching(th.resourceType) {
+				_, _ = hasher.Write(policyMatchingListHash(th))
 			}
 		}
 	}
 	return hasher.Sum(nil)
-}
-
-func getServiceInformation(servicesInformation map[string]*ServiceInformation, serviceName string) *ServiceInformation {
-	if info, found := servicesInformation[serviceName]; found {
-		return info
-	}
-	return &ServiceInformation{
-		Protocol: core_meta.ProtocolUnknown,
-	}
-}
-
-func isExternalService(endpoints []xds.Endpoint) bool {
-	for _, endpoint := range endpoints {
-		return endpoint.IsExternalService()
-	}
-	return false
-}
-
-func inferServiceProtocol(endpoints []xds.Endpoint) core_meta.Protocol {
-	if len(endpoints) == 0 {
-		return core_meta.ProtocolUnknown
-	}
-	serviceProtocol := core_meta.ParseProtocol(endpoints[0].Tags[mesh_proto.ProtocolTag])
-	if endpoints[0].ExternalService != nil && endpoints[0].ExternalService.Protocol != "" {
-		serviceProtocol = endpoints[0].ExternalService.Protocol
-	}
-	for _, endpoint := range endpoints[1:] {
-		endpointProtocol := core_meta.ParseProtocol(endpoint.Tags[mesh_proto.ProtocolTag])
-		if endpoint.ExternalService != nil && endpoint.ExternalService.Protocol != "" {
-			endpointProtocol = endpoint.ExternalService.Protocol
-		}
-		serviceProtocol = core_meta.GetCommonProtocol(serviceProtocol, endpointProtocol)
-	}
-	return serviceProtocol
 }
 
 func resolveZoneEgresses(
@@ -599,34 +481,33 @@ func resolveZoneEgresses(
 		if len(listeners) == 0 {
 			continue
 		}
-		var san string
-		if identity, ok := meshidentity_api.BestMatched(dp.GetMeta().GetLabels(), identities); ok {
-			env := config_core.UniversalEnvironment
-			if _, isK8s := dp.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag]; isK8s {
-				env = config_core.KubernetesEnvironment
-			}
-			if trustDomain, err := identity.Spec.GetTrustDomain(identity.GetMeta(), zone); err != nil {
-				logger.Error(err, "failed to compute trust domain for zone egress", "dataplane", dp.GetMeta().GetName())
-			} else if spiffeID, err := identity.Spec.GetSpiffeID(trustDomain, dp.GetMeta(), env); err != nil {
-				logger.Error(err, "failed to compute SPIFFE ID for zone egress", "dataplane", dp.GetMeta().GetName())
-			} else {
-				san = spiffeID
-			}
+		// Mirrors IdentityProviderManager.GetWorkloadIdentity: without a certificate the egress gets
+		// no listener, so advertising it would point every proxy in the mesh at a port nothing serves.
+		identity, ok := meshidentity_api.BestMatched(dp.GetMeta().GetLabels(), identities)
+		if !ok || !identity.Status.IsInitialized() {
+			logger.V(1).Info("zone egress is not advertised: no initialized MeshIdentity matches it",
+				"dataplane", dp.GetMeta().GetName(), "mesh", dp.GetMeta().GetMesh())
+			continue
+		}
+		env := config_core.UniversalEnvironment
+		if _, isK8s := dp.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag]; isK8s {
+			env = config_core.KubernetesEnvironment
+		}
+		trustDomain, err := identity.GetTrustDomain(zone)
+		if err != nil {
+			logger.Error(err, "failed to compute trust domain for zone egress", "dataplane", dp.GetMeta().GetName())
+			continue
+		}
+		san, err := identity.Spec.GetSpiffeID(trustDomain, dp.GetMeta(), env)
+		if err != nil {
+			logger.Error(err, "failed to compute SPIFFE ID for zone egress", "dataplane", dp.GetMeta().GetName())
+			continue
 		}
 		for _, l := range listeners {
 			dpEgresses = append(dpEgresses, xds.ZoneEgressInstance{Address: l.GetAddress(), Port: l.GetPort(), SAN: san})
 		}
 	}
 	return dpEgresses
-}
-
-func resolveLegacyZoneEgresses(zoneEgresses []*core_mesh.ZoneEgressResource) []xds.ZoneEgressInstance {
-	var legacyEgresses []xds.ZoneEgressInstance
-	for _, ze := range zoneEgresses {
-		n := ze.Spec.GetNetworking()
-		legacyEgresses = append(legacyEgresses, xds.ZoneEgressInstance{Address: n.GetAddress(), Port: n.GetPort()})
-	}
-	return legacyEgresses
 }
 
 func getCAsByTrustDomain(trusts []*meshtrust_api.MeshTrustResource) map[string][]PEMBytes {

@@ -53,17 +53,7 @@ var _ = Describe("printer", func() {
 					CreationTime:     t1,
 					ModificationTime: t2,
 				},
-				Spec: &mesh_proto.Mesh{
-					Mtls: &mesh_proto.Mesh_Mtls{
-						EnabledBackend: "builtin-1",
-						Backends: []*mesh_proto.CertificateAuthorityBackend{
-							{
-								Name: "builtin-1",
-								Type: "builtin",
-							},
-						},
-					},
-				},
+				Spec: &mesh_proto.Mesh{},
 			},
 			goldenFile: "mesh.golden.yaml",
 		}),

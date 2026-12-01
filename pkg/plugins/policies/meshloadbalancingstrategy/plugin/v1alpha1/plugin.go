@@ -7,39 +7,28 @@ import (
 	envoy_endpoint "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoy_listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	envoy_route "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
-	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	k8s "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
-	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
-	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/core/destinationname"
-	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
-	meshexternalservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshexternalservice/api/v1alpha1"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	"github.com/kumahq/kuma/v3/pkg/core/xds/origin"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	bldrs_clusters "github.com/kumahq/kuma/v3/pkg/envoy/builders/cluster"
 	. "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
 	bldrs_endpoint "github.com/kumahq/kuma/v3/pkg/envoy/builders/endpoint"
 	bldrs_listener "github.com/kumahq/kuma/v3/pkg/envoy/builders/listener"
 	bldrs_route "github.com/kumahq/kuma/v3/pkg/envoy/builders/route"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/matchers"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	rules_outbound "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/outbound"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	policies_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshloadbalancingstrategy/api/v1alpha1"
-	util_maps "github.com/kumahq/kuma/v3/pkg/util/maps"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
-	envoy_names "github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
 	generator_metadata "github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
-var _ core_plugins.EgressPolicyPlugin = &plugin{}
+var _ core_plugins.PolicyPlugin = &plugin{}
 
 type plugin struct{}
 
@@ -49,34 +38,18 @@ func NewPlugin() core_plugins.Plugin {
 	return &plugin{}
 }
 
-func (p plugin) MatchedPolicies(dataplane *core_mesh.DataplaneResource, resources xds_context.Resources, opts ...core_plugins.MatchedPoliciesOption) (core_xds.TypedMatchingPolicies, error) {
-	return matchers.MatchedPolicies(api.MeshLoadBalancingStrategyType, dataplane, resources, opts...)
-}
-
-func (p plugin) EgressMatchedPolicies(tags map[string]string, resources xds_context.Resources, opts ...core_plugins.MatchedPoliciesOption) (core_xds.TypedMatchingPolicies, error) {
-	return matchers.EgressMatchedPolicies(api.MeshLoadBalancingStrategyType, tags, resources, opts...)
-}
-
 func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *core_xds.Proxy) error {
-	if proxy.ZoneEgressProxy != nil {
-		return p.configureEgress(rs, proxy)
-	}
-
 	policies, ok := proxy.Policies.Dynamic[api.MeshLoadBalancingStrategyType]
 	if !ok {
 		return nil
 	}
 
 	listeners := policies_xds.GatherListeners(rs)
-	clusters := policies_xds.GatherClusters(rs)
-	endpoints := policies_xds.GatherOutboundEndpoints(rs)
 
 	return p.configureDPP(
 		proxy,
 		policies.ToRules,
 		listeners,
-		clusters,
-		endpoints,
 		rs,
 		ctx.Mesh,
 	)
@@ -86,99 +59,75 @@ func (p plugin) configureDPP(
 	proxy *core_xds.Proxy,
 	toRules core_rules.ToRules,
 	listeners policies_xds.Listeners,
-	clusters policies_xds.Clusters,
-	endpoints policies_xds.EndpointMap,
 	rs *core_xds.ResourceSet,
 	meshCtx xds_context.MeshContext,
 ) error {
-	if proxy.Dataplane.Spec.IsBuiltinGateway() {
-		return nil
-	}
-	serviceConfs := map[string]api.Conf{}
-
-	for _, outbound := range proxy.Outbounds.Filter(xds_types.NonBackendRefFilter) {
-		oface := proxy.Dataplane.Spec.Networking.ToOutboundInterface(outbound.LegacyOutbound)
-		serviceName := outbound.LegacyOutbound.GetService()
-
-		computed := toRules.Rules.Compute(subsetutils.KumaServiceTagElement(serviceName))
-		if computed == nil {
-			continue
-		}
-
-		conf := computed.Conf.(api.Conf)
-
-		if listener, ok := listeners.Outbound[oface]; ok {
-			if err := NewModifier(listener).Configure(listenerConfigurer(rules_outbound.AsResourceContext(conf))).Modify(); err != nil {
-				return err
-			}
-		}
-
-		serviceConfs[serviceName] = conf
-	}
-
-	clusterModifier := func(cluster *envoy_cluster.Cluster, conf api.Conf) error {
-		return NewModifier(cluster).
-			Configure(clusterConfigurer(conf)).
-			Configure(If(cluster.LoadAssignment != nil, staticCLAConfigurer(conf, proxy.Dataplane.Spec.TagSet(), proxy.Dataplane.GetMeta().GetLabels(), proxy.Zone, meshCtx.Resource.ZoneEgressEnabled(), generator_metadata.OriginOutbound))).
-			Modify()
-	}
-
-	// when VIPs are enabled 2 listeners are pointing to the same cluster, that's why
-	// we configure clusters in a separate loop to avoid configuring the same cluster twice
-	for serviceName, conf := range serviceConfs {
-		if cluster, ok := clusters.Outbound[serviceName]; ok {
-			if err := clusterModifier(cluster, conf); err != nil {
-				return err
-			}
-		}
-		for _, cluster := range clusters.OutboundSplit[serviceName] {
-			if err := clusterModifier(cluster, conf); err != nil {
-				return err
-			}
-		}
-		for _, cla := range endpoints[serviceName] {
-			if err := NewModifier(cla).Configure(claConfigurer(conf, proxy.Dataplane.Spec.TagSet(), proxy.Dataplane.GetMeta().GetLabels(), proxy.Zone, meshCtx.Resource.ZoneEgressEnabled(), generator_metadata.OriginOutbound)).Modify(); err != nil {
-				return err
-			}
-		}
-	}
+	affinityLabels := proxy.Dataplane.GetMeta().GetLabels()
 
 	rctx := rules_outbound.RootContext[api.Conf](meshCtx.Resource, toRules.ResourceRules)
 	for _, r := range util_slices.Filter(rs.List(), core_xds.HasAssociatedServiceResource) {
 		svcCtx := rctx.
 			WithID(kri.NoSectionName(r.ResourceOrigin)).
 			WithID(r.ResourceOrigin)
-		if err := p.applyToRealResource(svcCtx, r, proxy); err != nil {
+		if err := p.applyToRealResource(svcCtx, r, proxy, affinityLabels); err != nil {
 			return err
+		}
+	}
+
+	// A zone proxy egress listener holds one filter chain per MeshExternalService,
+	// so the listener resource carries no ResourceOrigin and is skipped by the loop
+	// above. Route level hash policies still have to be programmed, so match the
+	// filter chains by their KRI name instead.
+	for _, listener := range listeners.ZoneEgress {
+		for _, fc := range listener.FilterChains {
+			id, err := kri.FromString(fc.Name)
+			if err != nil {
+				continue
+			}
+			fcCtx := rctx.
+				WithID(kri.NoSectionName(id)).
+				WithID(id)
+			if err := NewModifier(fc).Configure(filterChainConfigurer(fcCtx)).Modify(); err != nil {
+				return err
+			}
 		}
 	}
 
 	return nil
 }
 
-func (p plugin) applyToRealResource(rctx *rules_outbound.ResourceContext[api.Conf], r *core_xds.Resource, proxy *core_xds.Proxy) error {
+func (p plugin) applyToRealResource(rctx *rules_outbound.ResourceContext[api.Conf], r *core_xds.Resource, proxy *core_xds.Proxy, affinityLabels map[string]string) error {
 	switch envoyResource := r.Resource.(type) {
 	case *envoy_listener.Listener:
 		return NewModifier(envoyResource).
 			Configure(listenerConfigurer(rctx)).
 			Modify()
 	case *envoy_cluster.Cluster:
+		conf := rctx.Conf()
+		// Clusters of the zone proxy egress listener are STATIC and their endpoints
+		// are the real external addresses: their Locality carries an empty Zone
+		// Locality awareness matches nothing there, so it would demote or drop
+		// every endpoint and leave the cluster with an empty load assignment.
+		isEgress := r.Origin == generator_metadata.OriginEgress
+		if isEgress {
+			conf.LocalityAwareness = nil
+		}
 		return NewModifier(envoyResource).
-			Configure(clusterConfigurer(rctx.Conf())).
-			Configure(If(envoyResource.LoadAssignment != nil, staticCLAConfigurer(rctx.Conf(), proxy.Dataplane.Spec.TagSet(), proxy.Dataplane.GetMeta().GetLabels(), proxy.Zone, false, generator_metadata.OriginOutbound))).
+			Configure(clusterConfigurer(conf)).
+			Configure(If(!isEgress && envoyResource.LoadAssignment != nil, staticCLAConfigurer(conf, affinityLabels, proxy.Zone))).
 			Modify()
 	case *envoy_endpoint.ClusterLoadAssignment:
 		return NewModifier(envoyResource).
-			Configure(claConfigurer(rctx.Conf(), proxy.Dataplane.Spec.TagSet(), proxy.Dataplane.GetMeta().GetLabels(), proxy.Zone, false, generator_metadata.OriginOutbound)).
+			Configure(claConfigurer(rctx.Conf(), affinityLabels, proxy.Zone)).
 			Modify()
 	}
 	return nil
 }
 
-func staticCLAConfigurer(conf api.Conf, tags mesh_proto.MultiValueTagSet, podLabels map[string]string, localZone string, egressEnabled bool, origin origin.Origin) Configurer[envoy_cluster.Cluster] {
+func staticCLAConfigurer(conf api.Conf, podLabels map[string]string, localZone string) Configurer[envoy_cluster.Cluster] {
 	return func(c *envoy_cluster.Cluster) error {
 		return NewModifier(c.LoadAssignment).
-			Configure(claConfigurer(conf, tags, podLabels, localZone, egressEnabled, origin)).
+			Configure(claConfigurer(conf, podLabels, localZone)).
 			Modify()
 	}
 }
@@ -216,13 +165,13 @@ func clusterConfigurer(conf api.Conf) Configurer[envoy_cluster.Cluster] {
 	}
 }
 
-func claConfigurer(conf api.Conf, tags mesh_proto.MultiValueTagSet, podLabels map[string]string, localZone string, egressEnabled bool, origin origin.Origin) Configurer[envoy_endpoint.ClusterLoadAssignment] {
+func claConfigurer(conf api.Conf, podLabels map[string]string, localZone string) Configurer[envoy_endpoint.ClusterLoadAssignment] {
 	return func(cla *envoy_endpoint.ClusterLoadAssignment) error {
 		atLeastOneLocalityGroup := conf.LocalityAwareness != nil && (conf.LocalityAwareness.LocalZone != nil || conf.LocalityAwareness.CrossZone != nil)
 		isLocalityAware := conf.LocalityAwareness == nil || !pointer.Deref(conf.LocalityAwareness.Disabled)
 		return NewModifier(cla).
 			Configure(bldrs_endpoint.NonLocalPriority(isLocalityAware, localZone)).
-			Configure(If(atLeastOneLocalityGroup, bldrs_endpoint.Endpoints(NewEndpoints(cla.Endpoints, tags, podLabels, pointer.To(conf), localZone, egressEnabled, origin)))).
+			Configure(If(atLeastOneLocalityGroup, bldrs_endpoint.Endpoints(NewEndpoints(cla.Endpoints, podLabels, pointer.To(conf), localZone)))).
 			Configure(If(atLeastOneLocalityGroup, bldrs_endpoint.OverprovisioningFactor(overprovisioningFactor(conf)))).
 			Modify()
 	}
@@ -328,89 +277,6 @@ func overprovisioningFactor(conf api.Conf) uint32 {
 		return defaultOverprovisioningFactor
 	}
 	return uint32(100/val.InexactFloat64()) * 100
-}
-
-func (p plugin) configureEgress(rs *core_xds.ResourceSet, proxy *core_xds.Proxy) error {
-	indexed := rs.IndexByOrigin()
-	endpoints := policies_xds.GatherEgressEndpoints(rs)
-	listeners := policies_xds.GatherListeners(rs)
-	if listeners.Egress == nil {
-		return nil
-	}
-	for _, meshResources := range proxy.ZoneEgressProxy.MeshResourcesList {
-		for serviceName, dynamic := range meshResources.Dynamic {
-			meshName := meshResources.Mesh.GetMeta().GetName()
-			policies, ok := dynamic[api.MeshLoadBalancingStrategyType]
-			if !ok {
-				continue
-			}
-
-			rule := p.computeFrom(policies.FromRules)
-			if rule == nil {
-				continue
-			}
-			conf := rule.Conf.(api.Conf)
-
-			clusterName := envoy_names.GetMeshClusterName(meshName, serviceName)
-			for _, cla := range endpoints[clusterName] {
-				if err := NewModifier(cla).Configure(claConfigurer(conf, mesh_proto.MultiValueTagSet{}, nil, proxy.Zone, true, generator_metadata.OriginEgress)).Modify(); err != nil {
-					return err
-				}
-			}
-		}
-
-		meshExternalServices := meshResources.ListOrEmpty(meshexternalservice_api.MeshExternalServiceType)
-		for _, mes := range meshExternalServices.GetItems() {
-			meshExtSvc := mes.(*meshexternalservice_api.MeshExternalServiceResource)
-			destinationName := destinationname.MustResolve(false, meshExtSvc, meshExtSvc.Spec.Match)
-			policies, ok := meshResources.Dynamic[destinationName]
-			if !ok {
-				continue
-			}
-			mlbs, ok := policies[api.MeshLoadBalancingStrategyType]
-			if !ok {
-				continue
-			}
-			for mesID, typedResources := range indexed {
-				conf := mlbs.ToRules.ResourceRules.Compute(mesID, meshResources)
-				if conf == nil {
-					continue
-				}
-
-				for typ, resources := range typedResources {
-					if typ == envoy_resource.ClusterType {
-						for _, cluster := range resources {
-							if err := NewModifier(cluster.Resource.(*envoy_cluster.Cluster)).Configure(clusterConfigurer(conf.Conf[0].(api.Conf))).Modify(); err != nil {
-								return err
-							}
-						}
-					}
-				}
-
-				for _, fc := range listeners.Egress.FilterChains {
-					if fc.Name == destinationName {
-						if err := NewModifier(fc).Configure(filterChainConfigurer(rules_outbound.AsResourceContext(conf.Conf[0].(api.Conf)))).Modify(); err != nil {
-							return err
-						}
-					}
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
-// Zone egress is a single point for multiple clients. At this moment we don't support different
-// configurations based on the client. That's why we are computing rules for MeshSubset
-//
-//nolint:staticcheck // SA1019 Zone egress uses old Rule format, per function comment
-func (p plugin) computeFrom(fr core_rules.FromRules) *core_rules.Rule {
-	rules := util_maps.AllValues(fr.Rules)
-	if len(rules) == 0 {
-		return nil
-	}
-	return rules[0].Compute(subsetutils.MeshElement())
 }
 
 func shouldUseLocalityWeightedLb(config api.Conf) bool {

@@ -2,27 +2,18 @@ package v1alpha1
 
 import (
 	"encoding/json"
-	"fmt"
-	"maps"
 	"net/url"
 	"strings"
 	"time"
 
-	envoy_cluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
-	envoy_listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
-	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	k8s "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core"
-	unified_naming "github.com/kumahq/kuma/v3/pkg/core/naming/unified-naming"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_system_names "github.com/kumahq/kuma/v3/pkg/core/system_names"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
-	"github.com/kumahq/kuma/v3/pkg/mads"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/matchers"
 	policies_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/dpapi"
@@ -32,7 +23,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/dynconf"
-	envoy_names "github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
 	generator_metadata "github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
@@ -43,7 +33,6 @@ var (
 )
 
 const (
-	PrometheusListenerName       = "_kuma:metrics:prometheus"
 	DefaultBackendName           = "default-backend"
 	PrometheusDataplaneStatsPath = "/meshmetric"
 	WorkloadAttributeKey         = "kuma.workload"
@@ -56,15 +45,12 @@ const (
 	ProxyRoleZoneEgress  = "zone-egress"
 	ProxyRoleZoneIngress = "zone-ingress"
 	ProxyRoleZoneProxy   = "zone-proxy"
-	ProxyRoleGateway     = "gateway"
 )
 
-func deriveProxyRole(networking *mesh_proto.Dataplane_Networking) string {
+func deriveProxyRole(dataplane *core_mesh.DataplaneResource) string {
+	networking := dataplane.Spec.GetNetworking()
 	if networking == nil {
 		return ProxyRoleSidecar
-	}
-	if networking.GetGateway() != nil {
-		return ProxyRoleGateway
 	}
 	if !networking.HasZoneProxyListeners() {
 		return ProxyRoleSidecar
@@ -97,40 +83,30 @@ func NewPlugin() core_plugins.Plugin {
 	return &plugin{}
 }
 
-func (p plugin) MatchedPolicies(dataplane *core_mesh.DataplaneResource, resources xds_context.Resources, opts ...core_plugins.MatchedPoliciesOption) (core_xds.TypedMatchingPolicies, error) {
-	return matchers.MatchedPolicies(api.MeshMetricType, dataplane, resources, opts...)
-}
-
 func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *core_xds.Proxy) error {
 	policies, ok := proxy.Policies.Dynamic[api.MeshMetricType]
-	if !ok || len(policies.SingleItemRules.Rules) == 0 {
+	if !ok || policies.ProxyConf == nil {
 		return nil
 	}
 
-	rule := policies.SingleItemRules.Rules[0]
-	policyNames := make([]string, 0, len(rule.Origin))
-	for _, o := range rule.Origin {
+	policyNames := make([]string, 0, len(policies.ProxyConf.Origin))
+	for _, o := range policies.ProxyConf.Origin {
 		policyNames = append(policyNames, o.GetName())
 	}
-	conf := sanitizeConfForProxy(rule.Conf.(api.Conf), proxy, policyNames)
+	conf := sanitizeConfForProxy(policies.ProxyConf.Conf.(api.Conf), proxy, policyNames)
 
 	if len(pointer.Deref(conf.Backends)) == 0 {
 		return nil
 	}
 
-	listeners := policies_xds.GatherListeners(rs)
-	clusters := policies_xds.GatherClusters(rs)
-	removeResourcesConfiguredByMesh(rs, listeners.Prometheus, clusters.Prometheus)
-
 	prometheusBackends := filterPrometheusBackends(conf.Backends)
 	openTelemetryBackends := filterOpenTelemetryBackends(conf.Backends)
 
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, ctx.Mesh.Resource)
-	err := configurePrometheus(rs, proxy, prometheusBackends, unifiedNaming)
+	err := configurePrometheus(rs, proxy, prometheusBackends)
 	if err != nil {
 		return err
 	}
-	if proxy.Metadata.HasFeature(xds_types.FeatureOtelViaKumaDp) && proxy.OtelPipeBackends != nil {
+	if proxy.OtelPipeBackends != nil {
 		addOtelToAccumulator(proxy, openTelemetryBackends, ctx)
 	}
 	// configureOpenTelemetry creates Envoy-side OTel resources (listener + cluster).
@@ -138,53 +114,34 @@ func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *
 	// skips them so we filter here to avoid duplicating Envoy resources for
 	// backendRef backends that go through the unified pipe.
 	envoyBackends := filterOtelBackendsForEnvoy(proxy, openTelemetryBackends)
-	if err := configureOpenTelemetry(rs, proxy, envoyBackends, unifiedNaming, ctx.Mesh.Resources); err != nil {
+	if err := configureOpenTelemetry(rs, proxy, envoyBackends, ctx.Mesh.Resources); err != nil {
 		return err
 	}
-	inboundTagsDisabled := false
-	if ctx.ControlPlane != nil {
-		inboundTagsDisabled = ctx.ControlPlane.InboundTagsDisabled
-	}
 
-	if err := configureDynamicDPPConfig(rs, proxy, ctx.Mesh, conf, prometheusBackends, envoyBackends, inboundTagsDisabled, ctx.Mesh.Resources); err != nil {
+	if err := configureDynamicDPPConfig(rs, proxy, conf, prometheusBackends, envoyBackends, ctx.Mesh.Resources); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func removeResourcesConfiguredByMesh(rs *core_xds.ResourceSet, listener *envoy_listener.Listener, cluster *envoy_cluster.Cluster) {
-	if cluster != nil && listener != nil {
-		log.Info("You should not use MeshMetric policy together with metrics configured in Mesh. MeshMetric will take precedence over Mesh configuration")
-		rs.Remove(envoy_resource.ClusterType, cluster.Name)
-		rs.Remove(envoy_resource.ListenerType, listener.Name)
-	}
-}
-
-func configurePrometheus(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, prometheusBackends []*api.PrometheusBackend, unifiedNaming bool) error {
+func configurePrometheus(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, prometheusBackends []*api.PrometheusBackend) error {
 	if len(prometheusBackends) == 0 {
 		return nil
 	}
 
 	for _, backend := range prometheusBackends {
-		getNameOrDefault := core_system_names.GetNameOrDefault(unifiedNaming)
 		backendName := pointer.DerefOr(backend.ClientId, DefaultBackendName)
 		systemName := core_system_names.AsSystemName(core_system_names.JoinSections("meshmetric_prometheus", core_system_names.JoinSectionParts(core_system_names.CleanName(backendName))))
 
 		configurer := &plugin_xds.PrometheusConfigurer{
-			Backend: backend,
-			ListenerName: getNameOrDefault(
-				systemName,
-				fmt.Sprintf("%s:%s", PrometheusListenerName, backendName),
-			),
+			Backend:         backend,
+			ListenerName:    systemName,
 			EndpointAddress: proxy.Dataplane.Spec.GetNetworking().GetAddress(),
-			ClusterName: getNameOrDefault(
-				systemName,
-				fmt.Sprintf("_%s", envoy_names.GetMetricsHijackerClusterName()),
-			),
-			StatPrefix:  getNameOrDefault(systemName, ""),
-			StatsPath:   PrometheusDataplaneStatsPath,
-			IPv6Enabled: proxy.Metadata.GetIPv6Enabled(),
+			ClusterName:     systemName,
+			StatPrefix:      systemName,
+			StatsPath:       PrometheusDataplaneStatsPath,
+			IPv6Enabled:     proxy.Metadata.GetIPv6Enabled(),
 		}
 
 		cluster, err := configurer.ConfigureCluster(proxy)
@@ -211,9 +168,9 @@ func configurePrometheus(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, promet
 	return nil
 }
 
-func configureOpenTelemetry(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, openTelemetryBackends []*api.OpenTelemetryBackend, unifiedNaming bool, resources xds_context.Resources) error {
+func configureOpenTelemetry(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, openTelemetryBackends []*api.OpenTelemetryBackend, resources xds_context.Resources) error {
 	for _, openTelemetryBackend := range openTelemetryBackends {
-		err := configureOpenTelemetryBackend(rs, proxy, openTelemetryBackend, unifiedNaming, resources)
+		err := configureOpenTelemetryBackend(rs, proxy, openTelemetryBackend, resources)
 		if err != nil {
 			return err
 		}
@@ -221,7 +178,7 @@ func configureOpenTelemetry(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, ope
 	return nil
 }
 
-func configureOpenTelemetryBackend(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, openTelemetryBackend *api.OpenTelemetryBackend, unifiedNaming bool, resources xds_context.Resources) error {
+func configureOpenTelemetryBackend(rs *core_xds.ResourceSet, proxy *core_xds.Proxy, openTelemetryBackend *api.OpenTelemetryBackend, resources xds_context.Resources) error {
 	if openTelemetryBackend == nil {
 		return nil
 	}
@@ -237,16 +194,15 @@ func configureOpenTelemetryBackend(rs *core_xds.ResourceSet, proxy *core_xds.Pro
 		return nil
 	}
 
-	getNameOrDefault := core_system_names.GetNameOrDefault(unifiedNaming)
 	endpoint := policies_xds.EndpointForDirectOtelExport(resolved, proxy.Metadata.GetDynamicMetadata(core_xds.FieldDynamicHostIP))
 	backendName := resolved.Name
 	systemName := core_system_names.AsSystemName(core_system_names.JoinSections("meshmetric_otel", core_system_names.JoinSectionParts(core_system_names.CleanName(backendName))))
 
 	configurer := &plugin_xds.OpenTelemetryConfigurer{
 		Endpoint:     endpoint,
-		ListenerName: getNameOrDefault(systemName, envoy_names.GetOpenTelemetryListenerName(backendName)),
-		ClusterName:  getNameOrDefault(systemName, envoy_names.GetOpenTelemetryListenerName(backendName)),
-		StatPrefix:   getNameOrDefault(systemName, ""),
+		ListenerName: systemName,
+		ClusterName:  systemName,
+		StatPrefix:   systemName,
 		SocketName:   core_xds.OpenTelemetrySocketName(proxy.Metadata.WorkDir, backendName),
 		ApiVersion:   proxy.APIVersion,
 		IPv6Enabled:  proxy.Metadata.GetIPv6Enabled(),
@@ -278,21 +234,17 @@ func configureOpenTelemetryBackend(rs *core_xds.ResourceSet, proxy *core_xds.Pro
 func configureDynamicDPPConfig(
 	rs *core_xds.ResourceSet,
 	proxy *core_xds.Proxy,
-	meshCtx xds_context.MeshContext,
 	conf api.Conf,
 	prometheusBackends []*api.PrometheusBackend,
 	openTelemetryBackends []*api.OpenTelemetryBackend,
-	inboundTagsDisabled bool,
 	resources xds_context.Resources,
 ) error {
-	dpConfig := createDynamicConfig(conf, proxy, meshCtx.Resource, prometheusBackends, openTelemetryBackends, inboundTagsDisabled, resources)
+	dpConfig := createDynamicConfig(conf, proxy, prometheusBackends, openTelemetryBackends, resources)
 	marshal, err := json.Marshal(dpConfig)
 	if err != nil {
 		return err
 	}
-	unifiedNamingEnabled := unified_naming.Enabled(proxy.Metadata, meshCtx.Resource)
-	getNameOrDefault := core_system_names.GetNameOrDefault(unifiedNamingEnabled)
-	return dynconf.AddConfigRoute(proxy, rs, unifiedNamingEnabled, getNameOrDefault("meshmetric", dpapi.PATH), dpapi.PATH, marshal)
+	return dynconf.AddConfigRoute(proxy, rs, "meshmetric", dpapi.PATH, marshal)
 }
 
 func EnvoyMetricsFilter(sidecar *api.Sidecar) url.Values {
@@ -310,10 +262,8 @@ func EnvoyMetricsFilter(sidecar *api.Sidecar) url.Values {
 func createDynamicConfig(
 	conf api.Conf,
 	proxy *core_xds.Proxy,
-	mesh *core_mesh.MeshResource,
 	prometheusBackends []*api.PrometheusBackend,
 	openTelemetryBackends []*api.OpenTelemetryBackend,
-	inboundTagsDisabled bool,
 	resources xds_context.Resources,
 ) dpapi.MeshMetricDpConfig {
 	var applications []dpapi.Application
@@ -360,21 +310,12 @@ func createDynamicConfig(
 		extraLabels["zone"] = zone
 	}
 	isZoneProxyOnly := proxy.Dataplane.Spec.GetNetworking().IsZoneProxyOnly()
-	extraLabels[ProxyRoleAttributeKey] = deriveProxyRole(proxy.Dataplane.Spec.GetNetworking())
+	extraLabels[ProxyRoleAttributeKey] = deriveProxyRole(proxy.Dataplane)
 	// Zone-proxy-only Dataplanes have no co-located workload, so kuma.workload is not meaningful.
 	// kuma.proxy_role identifies the proxy's purpose instead.
 	if !isZoneProxyOnly {
 		if workloadName := proxy.Dataplane.GetMeta().GetLabels()[k8s_metadata.KumaWorkload]; workloadName != "" {
 			extraLabels[WorkloadAttributeKey] = workloadName
-		}
-	}
-	if !unified_naming.Enabled(proxy.Metadata, mesh) {
-		maps.Copy(extraLabels, mads.DataplaneLabels(proxy.Dataplane))
-		extraLabels["dataplane"] = proxy.Dataplane.GetMeta().GetName()
-		if extraLabels[WorkloadAttributeKey] == "" {
-			if service := proxy.Dataplane.IdentifyingName(inboundTagsDisabled); service != mesh_proto.ServiceUnknown {
-				extraLabels["service"] = service
-			}
 		}
 	}
 
@@ -411,10 +352,10 @@ func filterPrometheusBackends(backends *[]api.Backend) []*api.PrometheusBackend 
 }
 
 // filterOtelBackendsForEnvoy returns backends that need Envoy-side OTel resources.
-// In pipe mode, backendRef backends go through the unified pipe so only inline
-// backends need Envoy config. Without pipe mode, all backends need it.
+// backendRef backends go through the unified pipe so only inline backends need
+// Envoy config. Without a pipe accumulator, all backends need it.
 func filterOtelBackendsForEnvoy(proxy *core_xds.Proxy, backends []*api.OpenTelemetryBackend) []*api.OpenTelemetryBackend {
-	if !proxy.Metadata.HasFeature(xds_types.FeatureOtelViaKumaDp) || proxy.OtelPipeBackends == nil {
+	if proxy.OtelPipeBackends == nil {
 		return backends
 	}
 

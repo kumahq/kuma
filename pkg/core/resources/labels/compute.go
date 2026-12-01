@@ -1,17 +1,13 @@
 package labels
 
 import (
-	"fmt"
 	"maps"
-	"strings"
 
 	"github.com/pkg/errors"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
-	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
-	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 )
 
@@ -41,191 +37,37 @@ func GetNamespace(rm core_model.ResourceMeta, systemNamespace string) Namespace 
 	return UnsetNamespace
 }
 
-type Options struct {
-	Mode           config_core.CpMode
-	IsK8s          bool
-	ZoneName       string
-	Namespace      Namespace
-	ServiceAccount string
-	Workload       string
-	// Privileged marks trusted CP-internal writes (KDS sync, GC,
-	// storage-version migrator) whose labels must not be recomputed.
-	Privileged bool
-}
-
-type Option func(*Options)
-
-func NewOptions(fs ...Option) *Options {
-	opts := &Options{}
-	for _, f := range fs {
-		f(opts)
-	}
-	return opts
-}
-
-func WithK8s(k8s bool) Option {
-	return func(opts *Options) {
-		opts.IsK8s = k8s
-	}
-}
-
-func WithNamespace(namespace Namespace) Option {
-	return func(opts *Options) {
-		opts.Namespace = namespace
-	}
-}
-
-func WithServiceAccount(name string) Option {
-	return func(opts *Options) {
-		opts.ServiceAccount = name
-	}
-}
-
-func WithWorkload(name string) Option {
-	return func(opts *Options) {
-		opts.Workload = name
-	}
-}
-
-func WithZone(name string) Option {
-	return func(opts *Options) {
-		opts.ZoneName = name
-	}
-}
-
-func WithMode(mode config_core.CpMode) Option {
-	return func(opts *Options) {
-		opts.Mode = mode
-	}
-}
-
-func WithPrivileged(privileged bool) Option {
-	return func(opts *Options) {
-		opts.Privileged = privileged
-	}
-}
-
-// Compute computes labels for a resource based on its type, spec, existing labels, namespace, mesh, mode, k8s and localZone.
-// Only use set / setIfNotExist to set labels as it makes sure the label is on the list of computed labels (that is used in another project).
-func Compute(
-	rd core_model.ResourceTypeDescriptor,
-	spec core_model.ResourceSpec,
-	existingLabels map[string]string,
-	mesh string,
-	displayName string,
-	opts ...Option,
-) (map[string]string, error) {
-	labelsOpts := NewOptions(opts...)
+// Compute returns the labels to store on a write: the supplied labels with every
+// registered rule applied. A trusted write of a resource this control plane does not
+// own (an import synced by KDS) is stored as is.
+func Compute(w Write, cp ControlPlane) (map[string]string, error) {
 	labels := map[string]string{}
-	if len(existingLabels) > 0 {
-		labels = maps.Clone(existingLabels)
-	}
-
-	// Only skip recomputation for resources imported from another CP (e.g. via
-	// KDS sync); locally-originated resources are always recomputed.
-	if labelsOpts.Privileged && !core_model.IsLocallyOriginated(labelsOpts.Mode, labels) {
+	maps.Copy(labels, w.Labels)
+	if w.TrustedWriter && !core_model.IsLocallyOriginated(cp.Mode, labels) {
 		return labels, nil
 	}
-
-	set := func(k, v string) {
-		if _, ok := AllComputedLabels[k]; !ok {
-			panic(fmt.Sprintf("label %q is not in the list of computed labels, update AllComputedLabels list as it is used in another project", k))
+	for _, d := range registry {
+		if d.Compute == nil {
+			continue
 		}
-		labels[k] = v
-	}
-
-	setIfNotExist := func(k, v string) {
-		if _, ok := labels[k]; !ok {
-			set(k, v)
-		}
-	}
-
-	getMeshOrDefault := func() string {
-		if mesh != "" {
-			return mesh
-		}
-		return core_model.DefaultMesh
-	}
-
-	set(mesh_proto.DisplayName, displayName)
-
-	if rd.Scope == core_model.ScopeMesh {
-		setIfNotExist(metadata.KumaMeshLabel, getMeshOrDefault())
-	}
-
-	switch labelsOpts.Mode {
-	case config_core.Global:
-		set(mesh_proto.ResourceOriginLabel, string(mesh_proto.GlobalResourceOrigin))
-	case config_core.Zone:
-		set(mesh_proto.ResourceOriginLabel, string(mesh_proto.ZoneResourceOrigin))
-		// If resource can't be created on Zone (like Mesh), there is no point in adding
-		// 'kuma.io/zone' and 'kuma.io/env' labels even if the zone is non-federated
-		if rd.KDSFlags.Has(core_model.ProvidedByZoneFlag) {
-			setIfNotExist(mesh_proto.ZoneTag, labelsOpts.ZoneName)
-			env := mesh_proto.UniversalEnvironment
-			if labelsOpts.IsK8s {
-				env = mesh_proto.KubernetesEnvironment
-			}
-			setIfNotExist(mesh_proto.EnvTag, env)
-		}
-	}
-
-	if labelsOpts.Namespace.value != "" && labelsOpts.IsK8s && core_model.IsLocallyOriginated(labelsOpts.Mode, labels) {
-		setIfNotExist(mesh_proto.KubeNamespaceTag, labelsOpts.Namespace.value)
-	}
-
-	if labelsOpts.Namespace.value != "" && rd.IsPolicy && rd.IsPluginOriginated && core_model.IsLocallyOriginated(labelsOpts.Mode, labels) {
-		role, err := ComputePolicyRole(spec.(core_model.Policy), labelsOpts.Namespace)
+		v, ok, err := d.Compute(d.Key, w, cp)
 		if err != nil {
 			return nil, err
 		}
-		set(mesh_proto.PolicyRoleLabel, string(role))
-	}
-
-	if rd.IsProxy {
-		proxy, ok := spec.(core_model.ProxyResource)
 		if ok {
-			set(mesh_proto.ProxyTypeLabel, strings.ToLower(string(proxy.GetProxyType())))
-		}
-		if dp, ok := spec.(*mesh_proto.Dataplane); ok {
-			hasIngress, hasEgress := false, false
-			for _, l := range dp.GetNetworking().GetListeners() {
-				switch l.Type {
-				case mesh_proto.Dataplane_Networking_Listener_ZoneIngress:
-					hasIngress = true
-				case mesh_proto.Dataplane_Networking_Listener_ZoneEgress:
-					hasEgress = true
-				}
-			}
-			if hasIngress {
-				set(mesh_proto.ListenerZoneIngressLabel, "enabled")
-			} else {
-				delete(labels, mesh_proto.ListenerZoneIngressLabel)
-			}
-			if hasEgress {
-				set(mesh_proto.ListenerZoneEgressLabel, "enabled")
-			} else {
-				delete(labels, mesh_proto.ListenerZoneEgressLabel)
-			}
+			labels[d.Key] = v
+		} else {
+			delete(labels, d.Key)
 		}
 	}
-
-	if labelsOpts.IsK8s {
-		if labelsOpts.ServiceAccount != "" {
-			set(metadata.KumaServiceAccount, labelsOpts.ServiceAccount)
-		}
-	}
-
-	if labelsOpts.Workload != "" {
-		set(metadata.KumaWorkload, labelsOpts.Workload)
-	}
-
 	return labels, nil
 }
 
-func ComputePolicyRole(p core_model.Policy, ns Namespace) (mesh_proto.PolicyRole, error) {
+// ComputePolicyRole classifies a policy from its own placement and its to[] items.
+// zone is the policy's own kuma.io/zone; it is empty for a policy that does not
+// originate from a zone.
+func ComputePolicyRole(p core_model.Policy, ns Namespace, zone string) (mesh_proto.PolicyRole, error) {
 	if ns.system || ns == UnsetNamespace {
-		// on Universal the value is always empty
 		return mesh_proto.SystemPolicyRole, nil
 	}
 
@@ -234,28 +76,31 @@ func ComputePolicyRole(p core_model.Policy, ns Namespace) (mesh_proto.PolicyRole
 		hasTo = true
 	}
 
-	hasFrom := false
-	if pwfl, ok := p.(core_model.PolicyWithFromList); ok && len(pwfl.GetFromList()) > 0 {
-		hasFrom = true
-	}
-
-	if hasFrom && hasTo {
-		return "", errors.New("it's not allowed to mix 'to' and 'from' arrays in the same policy")
-	}
-
-	if hasFrom || (!hasTo && !hasFrom) {
-		// if there is 'from' or neither (single item)
+	if !hasTo {
+		// single-item and rules-based inbound policies remain workload-owner scoped
 		return mesh_proto.WorkloadOwnerPolicyRole, nil
 	}
 
-	hasSameOrOmittedNamespace := func(tr common_api.TargetRef) bool {
-		return pointer.Deref(tr.Namespace) == "" || pointer.Deref(tr.Namespace) == ns.value
+	// selectsOwnResource reports whether ref names a single resource the policy's
+	// own namespace owns. A label selector is resolved as a subset match over the
+	// whole mesh, so only display-name, namespace and zone together pin it to one
+	// resource. Accepting fewer labels would let a producer policy, which is
+	// applied to every dataplane in the mesh and synced to the other zones, attach
+	// to a resource of another namespace or zone.
+	selectsOwnResource := func(tr common_api.TargetRef) bool {
+		labels := pointer.Deref(tr.Labels)
+		if len(labels) != 3 || zone == "" {
+			return false
+		}
+		return labels[mesh_proto.DisplayName] != "" &&
+			labels[mesh_proto.KubeNamespaceTag] == ns.value &&
+			labels[mesh_proto.ZoneTag] == zone
 	}
 
 	isProducerItem := func(tr common_api.TargetRef) bool {
 		switch tr.Kind {
 		case common_api.MeshService, common_api.MeshHTTPRoute:
-			return pointer.Deref(tr.Name) != "" && hasSameOrOmittedNamespace(tr)
+			return selectsOwnResource(tr)
 		default:
 			return false
 		}

@@ -1,53 +1,30 @@
 package zoneproxy
 
 import (
-	"slices"
-
-	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
-	"github.com/kumahq/kuma/v3/pkg/core/naming"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	"github.com/kumahq/kuma/v3/pkg/core/xds/origin"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/resolve"
 	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
 	envoy_endpoints "github.com/kumahq/kuma/v3/pkg/xds/envoy/endpoints"
 	envoy_listeners "github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
-	envoy_names "github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
-	envoy_tags "github.com/kumahq/kuma/v3/pkg/xds/envoy/tags"
-	"github.com/kumahq/kuma/v3/pkg/xds/envoy/tls"
 )
 
 func GenerateCDS(
 	proxy *core_xds.Proxy,
-	destinations MeshDestinations,
 	services envoy_common.Services,
-	meshName string,
 	origin origin.Origin,
-	unifiedNaming bool,
 ) (*core_xds.ResourceSet, error) {
 	rs := core_xds.NewResourceSet()
-
-	matchAll := destinations.KumaIoServices[mesh_proto.MatchAllTag]
 
 	for _, serviceName := range services.Sorted() {
 		service := services[serviceName]
 
-		var tagsSlice envoy_tags.TagsSlice
-		for _, cluster := range service.Clusters() {
-			tagsSlice = append(tagsSlice, cluster.Tags())
-		}
-
-		tagKeySlice := slices.Concat(tagsSlice, matchAll).
-			ToTagKeysSlice().
-			Transform(envoy_tags.Without(mesh_proto.ServiceTag))
-
-		clusterName := resolveClusterName(service.BackendRef(), serviceName, meshName, unifiedNaming)
+		clusterName := service.BackendRef().Resource().String()
 
 		resource, err := envoy_clusters.NewClusterBuilder(proxy.APIVersion, clusterName).
 			Configure(envoy_clusters.EdsCluster()).
-			Configure(envoy_clusters.LbSubset(tagKeySlice)).
 			Configure(envoy_clusters.DefaultTimeout()).
 			Build()
 		if err != nil {
@@ -68,16 +45,14 @@ func GenerateEDS(
 	proxy *core_xds.Proxy,
 	endpointMap core_xds.EndpointMap,
 	services envoy_common.Services,
-	meshName string,
 	origin origin.Origin,
-	unifiedNaming bool,
 ) (*core_xds.ResourceSet, error) {
 	rs := core_xds.NewResourceSet()
 
 	for _, serviceName := range services.Sorted() {
 		service := services[serviceName]
 		endpoints := endpointMap[serviceName]
-		clusterName := resolveClusterName(service.BackendRef(), serviceName, meshName, unifiedNaming)
+		clusterName := service.BackendRef().Resource().String()
 
 		cla, err := envoy_endpoints.CreateClusterLoadAssignment(clusterName, endpoints, proxy.APIVersion)
 		if err != nil {
@@ -113,74 +88,10 @@ func CreateFilterChain(
 
 func GetServices(
 	destinations MeshDestinations,
-	endpointMap core_xds.EndpointMap,
-	availableServices []*mesh_proto.ZoneIngress_AvailableService,
-	unifiedNaming bool,
 ) envoy_common.Services {
-	acc := envoy_common.NewServicesAccumulator(nil)
+	acc := envoy_common.NewServicesAccumulator()
 
-	getName := naming.GetNameOrFallbackFunc(unifiedNaming)
-	matchAll := destinations.KumaIoServices[mesh_proto.MatchAllTag]
 	sniUsed := map[string]struct{}{}
-
-	for _, service := range availableServices {
-		serviceName := service.Tags[mesh_proto.ServiceTag]
-		kumaIoServices := destinations.KumaIoServices[serviceName]
-		clusterName := envoy_names.GetMeshClusterName(service.Mesh, serviceName)
-		endpoints := endpointMap[serviceName]
-
-		for _, destination := range slices.Concat(kumaIoServices, matchAll) {
-			sni := tls.SNIFromTags(destination.
-				WithTags(mesh_proto.ServiceTag, serviceName).
-				WithTags("mesh", service.Mesh),
-			)
-
-			if _, ok := sniUsed[sni]; ok {
-				continue
-			}
-
-			sniUsed[sni] = struct{}{}
-
-			// relevantTags is a set of tags for which it actually makes sense to do LB split on.
-			// If the endpoint list is the same with or without the tag, we should just not do the split.
-			// However, we should preserve full SNI, because the client expects Zone Proxy to support it.
-			// This solves the problem that Envoy deduplicate endpoints of the same address and different metadata.
-			// example 1:
-			// Ingress1 (10.0.0.1) supports service:a,version:1 and service:a,version:2
-			// Ingress2 (10.0.0.2) supports service:a,version:1 and service:a,version:2
-			// If we want to split by version, we don't need to do LB subset on version.
-			//
-			// example 2:
-			// Ingress1 (10.0.0.1) supports service:a,version:1
-			// Ingress2 (10.0.0.2) supports service:a,version:2
-			// If we want to split by version, we need LB subset.
-			relevantTags := envoy_tags.Tags{}
-			for key, value := range destination {
-				matchedTargets := map[string]struct{}{}
-				allTargets := map[string]struct{}{}
-				for _, endpoint := range endpoints {
-					address := endpoint.Address()
-					if endpoint.Tags[key] == value || value == mesh_proto.MatchAllTag {
-						matchedTargets[address] = struct{}{}
-					}
-					allTargets[address] = struct{}{}
-				}
-				if len(matchedTargets) < len(allTargets) {
-					relevantTags[key] = value
-				}
-			}
-
-			cluster := plugins_xds.NewClusterBuilder().
-				WithName(clusterName).
-				WithSNI(sni).
-				WithMesh(service.Mesh).
-				WithService(serviceName).
-				WithTags(relevantTags).
-				Build()
-
-			acc.Add(cluster)
-		}
-	}
 
 	for _, br := range destinations.BackendRefs {
 		if _, ok := sniUsed[br.SNI]; ok {
@@ -189,33 +100,16 @@ func GetServices(
 
 		sniUsed[br.SNI] = struct{}{}
 
-		clusterName := getName(br.Resource().String(), br.LegacyServiceName)
+		clusterName := br.Resource().String()
 
 		cluster := plugins_xds.NewClusterBuilder().
 			WithName(clusterName).
-			WithService(br.LegacyServiceName).
+			WithService(br.EndpointMapKey).
 			WithSNI(br.SNI).
-			WithMesh(br.Mesh).
 			Build()
 
 		acc.AddBackendRef(&br.ResolvedBackendRef, cluster)
 	}
 
 	return acc.Services()
-}
-
-func resolveClusterName(
-	br *resolve.ResolvedBackendRef,
-	serviceName string,
-	meshName string,
-	unifiedNaming bool,
-) string {
-	switch {
-	case !br.ReferencesRealResource():
-		return envoy_names.GetMeshClusterName(meshName, serviceName)
-	case unifiedNaming:
-		return br.Resource().String()
-	default:
-		return serviceName
-	}
 }

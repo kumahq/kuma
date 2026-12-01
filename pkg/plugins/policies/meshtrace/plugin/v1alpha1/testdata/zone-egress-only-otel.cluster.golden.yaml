@@ -1,21 +1,18 @@
 resources:
-- name: meshtrace:opentelemetry
+- name: system_meshtrace_otel_otel-collector
   resource:
     '@type': type.googleapis.com/envoy.config.cluster.v3.Cluster
-    altStatName: meshtrace_opentelemetry
     connectTimeout: 5s
-    dnsLookupFamily: V4_ONLY
     loadAssignment:
-      clusterName: meshtrace:opentelemetry
+      clusterName: system_meshtrace_otel_otel-collector
       endpoints:
       - lbEndpoints:
         - endpoint:
             address:
-              socketAddress:
-                address: jaeger-collector.mesh-observability
-                portValue: 4317
-    name: meshtrace:opentelemetry
-    type: STRICT_DNS
+              pipe:
+                path: kuma-otel-otel-collector.sock
+    name: system_meshtrace_otel_otel-collector
+    type: STATIC
     typedExtensionProtocolOptions:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         '@type': type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions

@@ -31,8 +31,7 @@ func MeshTimeout() {
 	BeforeAll(func() {
 		err := NewClusterSetup().
 			Install(Yaml(builders.Mesh().
-				WithName(mesh).
-				WithoutInitialPolicies())).
+				WithName(mesh))).
 			Install(NamespaceWithSidecarInjection(namespace)).
 			Install(Parallel(
 				democlient.Install(democlient.WithNamespace(namespace), democlient.WithMesh(mesh)),
@@ -166,8 +165,9 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
-        namespace: %s
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
       default:
         idleTimeout: 20s
         http:

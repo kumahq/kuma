@@ -1,0 +1,17 @@
+resources:
+- name: kri_extsvc_default___payments-mes-mirror_9090
+  resource:
+    '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+    clusterName: kri_extsvc_default___payments-mes-mirror_9090
+- name: kri_msvc_default___backend_80
+  resource:
+    '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+    clusterName: kri_msvc_default___backend_80
+- name: kri_msvc_default___payments-mirror_80
+  resource:
+    '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+    clusterName: kri_msvc_default___payments-mirror_80
+- name: kri_mzsvc_default___payments-mz-mirror_80
+  resource:
+    '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+    clusterName: kri_mzsvc_default___payments-mz-mirror_80

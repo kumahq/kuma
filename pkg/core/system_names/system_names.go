@@ -15,10 +15,6 @@ const (
 
 var cleanNameRegex = regexp.MustCompile(`([a-z0-9-]*_?)+`)
 
-func IsSystem(name string) bool {
-	return strings.HasPrefix(SystemPrefix, name)
-}
-
 func CleanName(name string) string {
 	matches := cleanNameRegex.FindAllString(name, -1)
 	return strings.Join(matches, sectionPartsSeparator)
@@ -50,13 +46,4 @@ func JoinSections(sections ...string) string {
 
 func JoinSectionParts(parts ...string) string {
 	return strings.Join(parts, sectionPartsSeparator)
-}
-
-func GetNameOrDefault(predicate bool) func(name string, defaultName string) string {
-	return func(name string, defaultName string) string {
-		if predicate {
-			return name
-		}
-		return defaultName
-	}
 }

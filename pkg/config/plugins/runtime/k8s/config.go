@@ -19,19 +19,18 @@ func DefaultKubernetesRuntimeConfig() *KubernetesRuntimeConfig {
 		ControlPlaneServiceName: "kuma-control-plane",
 		Injector: Injector{
 			CNIEnabled:                false,
-			VirtualProbesEnabled:      false,
-			VirtualProbesPort:         9000,
 			ApplicationProbeProxyPort: 9001,
 			SidecarContainer: SidecarContainer{
 				IpFamilyMode:         "dualstack",
 				RedirectPortInbound:  15006,
 				RedirectPortOutbound: 15001,
 				DataplaneContainer: DataplaneContainer{
-					Image:     "kuma/kuma-dp:latest",
-					UID:       5678,
-					GID:       5678,
-					DrainTime: config_types.Duration{Duration: 30 * time.Second},
-					EnvVars:   map[string]string{},
+					Image:           "kuma/kuma-dp:latest",
+					ImagePullPolicy: "IfNotPresent",
+					UID:             5678,
+					GID:             5678,
+					DrainTime:       config_types.Duration{Duration: 30 * time.Second},
+					EnvVars:         map[string]string{},
 					ReadinessProbe: SidecarReadinessProbe{
 						InitialDelaySeconds: 1,
 						TimeoutSeconds:      3,
@@ -65,7 +64,8 @@ func DefaultKubernetesRuntimeConfig() *KubernetesRuntimeConfig {
 			},
 			ContainerPatches: []string{},
 			InitContainer: InitContainer{
-				Image: "kuma/kuma-init:latest",
+				Image:           "kuma/kuma-init:latest",
+				ImagePullPolicy: "IfNotPresent",
 				Resources: InitContainerResources{
 					Requests: InitContainerResourceRequests{
 						CPU:    "20m",
@@ -108,9 +108,8 @@ func DefaultKubernetesRuntimeConfig() *KubernetesRuntimeConfig {
 			},
 			IgnoredServiceSelectorLabels: []string{},
 			// topology labels that are useful for, for example, MeshLoadBalancingStrategy policy.
-			NodeLabelsToCopy:             []string{"topology.kubernetes.io/zone", "topology.kubernetes.io/region", "kubernetes.io/hostname"},
-			UnifiedResourceNamingEnabled: false,
-			OtelPipeEnabled:              true,
+			NodeLabelsToCopy:              []string{"topology.kubernetes.io/zone", "topology.kubernetes.io/region", "kubernetes.io/hostname"},
+			TransparentProxyConfigMapName: "kuma-transparent-proxy-config",
 			Spire: Spire{
 				Enabled:        false,
 				MountPath:      "/run/spire/sockets",
@@ -150,8 +149,8 @@ type KubernetesRuntimeConfig struct {
 	// marshaled objects will be stored in the cache. If equal to 0s then
 	// cache is turned off
 	MarshalingCacheExpirationTime config_types.Duration `json:"marshalingCacheExpirationTime" envconfig:"kuma_runtime_kubernetes_marshaling_cache_expiration_time"`
-	// List of names of Service Accounts that admission requests are allowed.
-	// This list is appended with Control Plane's Service Account and generic-garbage-collector
+	// Additional usernames allowed to bypass resource admission restrictions.
+	// This list is appended with generic-garbage-collector and storage-version-migrator-controller.
 	AllowedUsers []string `json:"allowedUsers,omitempty" envconfig:"kuma_runtime_kubernetes_allowed_users"`
 	// ControlPlaneServiceName defines service name of the Kuma control plane. It is used to point Kuma DP to proper URL.
 	ControlPlaneServiceName string `json:"controlPlaneServiceName,omitempty" envconfig:"kuma_runtime_kubernetes_control_plane_service_name"`
@@ -172,8 +171,8 @@ type KubernetesRuntimeConfig struct {
 	// Default is empty list (uses ServiceAccount as workload identifier).
 	WorkloadLabels []string `json:"workloadLabels" envconfig:"kuma_runtime_kubernetes_workload_labels"`
 	// DisallowMultipleMeshesPerNamespace prevents pods from using kuma.io/mesh label in ways that would create
-	// multiple meshes within a single namespace. When enabled, Workload generation is skipped for namespaces
-	// with multiple meshes and a warning event is emitted. Default is false.
+	// multiple meshes within a single namespace. When enabled, the Pod admission webhook rejects
+	// a Pod if the namespace already contains a Dataplane in a different mesh. Default is false.
 	DisallowMultipleMeshesPerNamespace bool `json:"disallowMultipleMeshesPerNamespace" envconfig:"kuma_runtime_kubernetes_disallow_multiple_meshes_per_namespace"`
 }
 
@@ -230,10 +229,6 @@ type Injector struct {
 	ContainerPatches []string `json:"containerPatches" envconfig:"kuma_runtime_kubernetes_injector_container_patches"`
 	// CNIEnabled if true runs kuma-cp in CNI compatible mode
 	CNIEnabled bool `json:"cniEnabled" envconfig:"kuma_runtime_kubernetes_injector_cni_enabled"`
-	// VirtualProbesEnabled enables automatic converting pod probes to virtual probes that is proxied by the sidecar.
-	VirtualProbesEnabled bool `json:"virtualProbesEnabled" envconfig:"kuma_runtime_kubernetes_virtual_probes_enabled"`
-	// VirtualProbesPort is a port for exposing virtual probes which are not secured by mTLS.
-	VirtualProbesPort uint32 `json:"virtualProbesPort" envconfig:"kuma_runtime_kubernetes_virtual_probes_port"`
 	// ApplicationProbeProxyPort is a port for proxying application probes, it is not secured by mTLS.
 	ApplicationProbeProxyPort uint32 `json:"applicationProbeProxyPort" envconfig:"kuma_runtime_kubernetes_application_probe_proxy_port"`
 	// SidecarTraffic is a configuration for traffic that is intercepted by sidecar
@@ -244,23 +239,19 @@ type Injector struct {
 	CaCertFile string     `json:"caCertFile" envconfig:"kuma_runtime_kubernetes_injector_ca_cert_file"`
 	BuiltinDNS BuiltinDNS `json:"builtinDNS"`
 	// IgnoredServiceSelectorLabels defines a list ignored labels in Service selector.
-	// If Pod matches a Service with ignored labels, but does not match it fully, it gets Ignored inbound.
+	// A Pod that matches a Service on every other label gets that Service's inbounds in a ready
+	// state, so it is already an eligible endpoint when the selector moves onto it. Which Pods
+	// actually receive traffic is decided by the MeshService selector, which still matches the
+	// full set of labels.
 	// It is useful when you change Service selector and expect traffic to be sent immediately.
 	// An example of this is ArgoCD's BlueGreen deployment and "rollouts-pod-template-hash" selector.
 	IgnoredServiceSelectorLabels []string `json:"ignoredServiceSelectorLabels" envconfig:"KUMA_RUNTIME_KUBERNETES_INJECTOR_IGNORED_SERVICE_SELECTOR_LABELS"`
 	// NodeLabelsToCopy defines a list of node labels that should be copied to the Pod.
 	NodeLabelsToCopy []string `json:"nodeLabelsToCopy" envconfig:"KUMA_RUNTIME_KUBERNETES_INJECTOR_NODE_LABELS_TO_COPY"`
-	// TransparentProxyConfigMapName is used to specify the name of the ConfigMap that contains transparent proxy
-	// configuration. If this value is left empty, the transparent proxy configuration will not be loaded from
-	// a ConfigMap. The actual value is expected to be provided via an environment variable
+	// TransparentProxyConfigMapName specifies the name of the ConfigMap in the system namespace that contains the base
+	// transparent proxy configuration. The sidecar injector reads it, merges it with pod annotations and injects the
+	// result. It defaults to "kuma-transparent-proxy-config" and the ConfigMap is expected to exist.
 	TransparentProxyConfigMapName string `json:"transparentProxyConfigMap" envconfig:"kuma_runtime_kubernetes_injector_transparent_proxy_configmap_name"`
-	// UnifiedResourceNamingEnabled enables automatic injection of the unified naming feature flag into all sidecar-injected workloads.
-	// When set to true, the injector will add the required environment variable directly to the `kuma-sidecar` container.
-	// This ensures that the data plane proxy uses the new unified naming format for Envoy resources and stats.
-	UnifiedResourceNamingEnabled bool `json:"unifiedResourceNamingEnabled" envconfig:"kuma_runtime_kubernetes_injector_unified_resource_naming_enabled"`
-	// OtelPipeEnabled controls whether kuma-dp pipe mode is enabled for OTel backends.
-	// When true (default), kuma-dp proxies OTel traffic through a Unix socket.
-	OtelPipeEnabled bool `json:"otelPipeEnabled" envconfig:"kuma_runtime_kubernetes_injector_otel_pipe_enabled"`
 	// Spire is used to specify spire integration configuration.
 	Spire Spire `json:"spire"`
 }
@@ -292,12 +283,12 @@ type SidecarTraffic struct {
 type DataplaneContainer struct {
 	// Image name.
 	Image string `json:"image,omitempty" envconfig:"kuma_runtime_kubernetes_injector_sidecar_container_image"`
+	// ImagePullPolicy is the pull policy for the Kuma DP image; one of Always, IfNotPresent, Never.
+	ImagePullPolicy string `json:"imagePullPolicy,omitempty" envconfig:"kuma_runtime_kubernetes_injector_sidecar_container_image_pull_policy"`
 	// User ID.
 	UID int64 `json:"uid,omitempty" envconfig:"kuma_runtime_kubernetes_injector_sidecar_container_uid"`
 	// Group ID.
 	GID int64 `json:"gid,omitempty" envconfig:"kuma_runtime_kubernetes_injector_sidecar_container_gui"`
-	// Deprecated: Use KUMA_BOOTSTRAP_SERVER_PARAMS_ADMIN_PORT instead.
-	AdminPort uint32 `json:"adminPort,omitempty" envconfig:"kuma_runtime_kubernetes_injector_sidecar_container_admin_port"`
 	// Drain time for listeners.
 	DrainTime config_types.Duration `json:"drainTime,omitempty" envconfig:"kuma_runtime_kubernetes_injector_sidecar_container_drain_time"`
 	// Readiness probe.
@@ -404,6 +395,8 @@ type InitContainer struct {
 
 	// Image name.
 	Image string `json:"image,omitempty" envconfig:"kuma_injector_init_container_image"`
+	// ImagePullPolicy is the pull policy for the Kuma init image; one of Always, IfNotPresent, Never.
+	ImagePullPolicy string `json:"imagePullPolicy,omitempty" envconfig:"kuma_injector_init_container_image_pull_policy"`
 	// Compute resource requirements.
 	Resources InitContainerResources `json:"resources,omitempty"`
 }
@@ -579,6 +572,15 @@ func (c *SidecarContainer) PostProcess() error {
 	)
 }
 
+func validatePullPolicy(pullPolicy string) error {
+	switch pullPolicy {
+	case "", "Always", "IfNotPresent", "Never":
+		return nil
+	default:
+		return errors.Errorf(".ImagePullPolicy must be one of 'Always', 'IfNotPresent' or 'Never'")
+	}
+}
+
 func (c *SidecarContainer) Validate() error {
 	var errs error
 	if c.Image == "" {
@@ -587,14 +589,14 @@ func (c *SidecarContainer) Validate() error {
 	if c.IpFamilyMode != "" && c.IpFamilyMode != "ipv4" && c.IpFamilyMode != "dualstack" {
 		errs = multierr.Append(errs, errors.Errorf(".IpFamilyMode must be either 'ipv4' or 'dualstack'"))
 	}
+	if err := validatePullPolicy(c.ImagePullPolicy); err != nil {
+		errs = multierr.Append(errs, err)
+	}
 	if 65535 < c.RedirectPortInbound {
 		errs = multierr.Append(errs, errors.Errorf(".RedirectPortInbound must be in the range [0, 65535]"))
 	}
 	if 65535 < c.RedirectPortOutbound {
 		errs = multierr.Append(errs, errors.Errorf(".RedirectPortOutbound must be in the range [0, 65535]"))
-	}
-	if 65535 < c.AdminPort {
-		errs = multierr.Append(errs, errors.Errorf(".AdminPort must be in the range [0, 65535]"))
 	}
 	if c.DrainTime.Duration <= 0 {
 		errs = multierr.Append(errs, errors.Errorf(".DrainTime must be positive"))
@@ -625,6 +627,9 @@ func (c *InitContainer) Validate() error {
 	var errs error
 	if c.Image == "" {
 		errs = multierr.Append(errs, errors.Errorf(".Image must be non-empty"))
+	}
+	if err := validatePullPolicy(c.ImagePullPolicy); err != nil {
+		errs = multierr.Append(errs, err)
 	}
 	if err := c.Resources.Validate(); err != nil {
 		errs = multierr.Append(errs, errors.Wrapf(err, ".Resources is not valid"))

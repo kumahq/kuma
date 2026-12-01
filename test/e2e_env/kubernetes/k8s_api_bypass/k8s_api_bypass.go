@@ -14,29 +14,32 @@ import (
 
 func K8sApiBypass() {
 	meshName := "k8s-api-bypass"
+	identityName := "k8s-api-bypass-identity"
 	namespace := "k8s-api-bypass"
 
-	meshDefaultMtlsOn := `
+	trustDomain := fmt.Sprintf("%s.default.mesh.local", meshName)
+
+	disableDefaultPassthrough := fmt.Sprintf(`
 apiVersion: kuma.io/v1alpha1
-kind: Mesh
+kind: MeshPassthrough
 metadata:
-  name: k8s-api-bypass
+  name: disable-default-passthrough
+  namespace: %s
+  labels:
+    kuma.io/mesh: %s
 spec:
-  mtls:
-    enabledBackend: ca-1
-    backends:
-      - name: ca-1
-        type: builtin
-  networking:
-    outbound:
-      passthrough: %s
-`
+  targetRef:
+    kind: Mesh
+  default:
+    passthroughMode: None
+`, Config.KumaNamespace, meshName)
 	var clientPodName string
 
 	BeforeAll(func() {
 		err := NewClusterSetup().
-			Install(YamlK8s(fmt.Sprintf(meshDefaultMtlsOn, "true"))).
-			Install(MeshTrafficPermissionAllowAllKubernetes(meshName)).
+			Install(MeshKubernetes(meshName)).
+			Install(MeshIdentityBundledKubernetes(meshName, identityName)).
+			Install(MeshTrafficPermissionAllowAllKubernetesWorkloadIdentity(meshName, trustDomain)).
 			Install(NamespaceWithSidecarInjection(namespace)).
 			Install(democlient.Install(democlient.WithNamespace(namespace), democlient.WithMesh(meshName))).
 			Setup(kubernetes.Cluster)
@@ -84,7 +87,7 @@ spec:
 		}).MustPassRepeatedly(5).Should(Succeed())
 
 		// when passthrough is disabled on the Mesh
-		err := kubernetes.Cluster.Install(YamlK8s(fmt.Sprintf(meshDefaultMtlsOn, "false")))
+		err := kubernetes.Cluster.Install(YamlK8s(disableDefaultPassthrough))
 		Expect(err).ToNot(HaveOccurred())
 
 		// then communication with API Server still works

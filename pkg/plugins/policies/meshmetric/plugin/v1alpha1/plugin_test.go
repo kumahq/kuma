@@ -1,10 +1,11 @@
-//nolint:staticcheck // SA1019 Test file: tests backward compatibility with deprecated core_rules.Rule
 package v1alpha1_test
 
 import (
 	"path/filepath"
 	"time"
 
+	envoy_core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	envoy_tls "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -14,10 +15,13 @@ import (
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
+	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/providers/spire"
 	motb_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshopentelemetrybackend/api/v1alpha1"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
+	bldrs_common "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
+	bldrs_core "github.com/kumahq/kuma/v3/pkg/envoy/builders/core"
+	bldrs_tls "github.com/kumahq/kuma/v3/pkg/envoy/builders/tls"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/api/v1alpha1"
@@ -32,6 +36,13 @@ import (
 	util_yaml "github.com/kumahq/kuma/v3/pkg/util/yaml"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 )
+
+func mergedPolicyConf(rules core_rules.Rules) *core_rules.ProxyConf {
+	if len(rules) == 0 {
+		return nil
+	}
+	return &core_rules.ProxyConf{Conf: rules[0].Conf, Origin: rules[0].Origin}
+}
 
 func workloadLabels() map[string]string {
 	return map[string]string{
@@ -73,6 +84,45 @@ func zoneIngressOnlyDataplane(name string) *builders.DataplaneBuilder {
 				},
 			}
 		})
+}
+
+func sdsSecret(name string, source bldrs_common.Configurer[envoy_core.ConfigSource]) func() bldrs_common.Configurer[envoy_tls.SdsSecretConfig] {
+	return func() bldrs_common.Configurer[envoy_tls.SdsSecretConfig] {
+		return bldrs_tls.SdsSecretConfigSource(name, bldrs_core.NewConfigSource().Configure(source))
+	}
+}
+
+func activeMTLSBackendProxy(identity *core_xds.WorkloadIdentity) *core_xds.Proxy {
+	return xds_builders.Proxy().
+		WithID(*core_xds.BuildProxyId("default", "backend")).
+		WithDataplane(
+			samples.DataplaneBackendBuilder().
+				WithLabels(workloadLabels()),
+		).
+		WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
+		WithWorkloadIdentity(identity).
+		WithPolicies(xds_builders.MatchedPolicies().
+			WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{
+							{
+								Type: api.PrometheusBackendType,
+								Prometheus: &api.PrometheusBackend{
+									Path: "/metrics",
+									Port: 5670,
+									Tls: &api.PrometheusTls{
+										Mode: api.ActiveMTLSBackend,
+									},
+								},
+							},
+						},
+					},
+				},
+			})),
+		).
+		Build()
 }
 
 func otelBackendResource(name, address string) *motb_api.MeshOpenTelemetryBackendResource {
@@ -127,31 +177,29 @@ var _ = Describe("MeshMetric", func() {
 						WithLabels(workloadLabels()),
 				).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Applications: &[]api.Application{
-										{
-											Name: pointer.To("test-app"),
-											Path: "/metrics",
-											Port: 8080,
-										},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Applications: &[]api.Application{
+									{
+										Name: pointer.To("test-app"),
+										Path: "/metrics",
+										Port: 8080,
 									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-											},
+								},
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
+											Path: "/metrics",
+											Port: 5670,
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -165,33 +213,31 @@ var _ = Describe("MeshMetric", func() {
 				).
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Sidecar: &api.Sidecar{
-										IncludeUnused: pointer.To(false),
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Sidecar: &api.Sidecar{
+									IncludeUnused: pointer.To(false),
+								},
+								Applications: &[]api.Application{
+									{
+										Path: "/metrics",
+										Port: 8080,
 									},
-									Applications: &[]api.Application{
-										{
+								},
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
 											Path: "/metrics",
-											Port: 8080,
-										},
-									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-											},
+											Port: 5670,
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -205,42 +251,40 @@ var _ = Describe("MeshMetric", func() {
 				).
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Sidecar: &api.Sidecar{
-										IncludeUnused: pointer.To(false),
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Sidecar: &api.Sidecar{
+									IncludeUnused: pointer.To(false),
+								},
+								Applications: &[]api.Application{
+									{
+										Path: "/metrics",
+										Port: 8080,
 									},
-									Applications: &[]api.Application{
-										{
-											Path: "/metrics",
-											Port: 8080,
+								},
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
+											ClientId: pointer.To("first-backend"),
+											Path:     "/metrics",
+											Port:     5670,
 										},
 									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												ClientId: pointer.To("first-backend"),
-												Path:     "/metrics",
-												Port:     5670,
-											},
-										},
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												ClientId: pointer.To("second-backend"),
-												Path:     "/metrics",
-												Port:     5671,
-											},
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
+											ClientId: pointer.To("second-backend"),
+											Path:     "/metrics",
+											Port:     5671,
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -256,34 +300,32 @@ var _ = Describe("MeshMetric", func() {
 				).
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Applications: &[]api.Application{
-										{
-											Path: "/metrics",
-											Port: 8080,
-										},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Applications: &[]api.Application{
+									{
+										Path: "/metrics",
+										Port: 8080,
 									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.OpenTelemetryBackendType,
-											OpenTelemetry: &api.OpenTelemetryBackend{
-												BackendRef:      otelBackendRef("otel-collector"),
-												RefreshInterval: &k8s.Duration{Duration: 10 * time.Second},
-											},
+								},
+								Backends: &[]api.Backend{
+									{
+										Type: api.OpenTelemetryBackendType,
+										OpenTelemetry: &api.OpenTelemetryBackend{
+											BackendRef:      otelBackendRef("otel-collector"),
+											RefreshInterval: &k8s.Duration{Duration: 10 * time.Second},
 										},
 									},
 								},
 							},
 						},
-					})).
+					}))).
 				Build(),
 		}),
 		Entry("provided_tls", testCase{
-			context: *xds_builders.Context().WithMeshBuilder(samples.MeshMTLSBuilder()).Build(),
+			context: *xds_builders.Context().WithMeshBuilder(samples.MeshDefaultBuilder()).Build(),
 			proxy: xds_builders.Proxy().
 				WithID(*core_xds.BuildProxyId("default", "backend")).
 				WithDataplane(
@@ -296,29 +338,58 @@ var _ = Describe("MeshMetric", func() {
 					MetricsKeyPath:  "/path/key",
 				}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-												Tls: &api.PrometheusTls{
-													Mode: api.ProvidedTLS,
-												},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
+											Path: "/metrics",
+											Port: 5670,
+											Tls: &api.PrometheusTls{
+												Mode: api.ProvidedTLS,
 											},
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
+		}),
+		Entry("active_mtls_backend", testCase{
+			context: *xds_builders.Context().WithMeshBuilder(samples.MeshDefaultBuilder()).Build(),
+			proxy: activeMTLSBackendProxy(&core_xds.WorkloadIdentity{
+				ManagementMode:           core_xds.KumaManagementMode,
+				IdentitySourceConfigurer: sdsSecret("identity-cert", bldrs_core.Sds()),
+			}),
+		}),
+		Entry("active_mtls_backend_spire", testCase{
+			context: *xds_builders.Context().WithMeshBuilder(samples.MeshDefaultBuilder()).Build(),
+			proxy: activeMTLSBackendProxy(&core_xds.WorkloadIdentity{
+				ManagementMode:                     core_xds.ExternalManagementMode,
+				IdentitySourceConfigurer:           sdsSecret("spiffe://default/backend", bldrs_core.ApiConfigSource(spire.SpireAgentClusterName)),
+				ExternalValidationSourceConfigurer: sdsSecret(spire.FederatedCASecretName, bldrs_core.ApiConfigSource(spire.SpireAgentClusterName)),
+			}),
+		}),
+		Entry("active_mtls_backend_without_identity", testCase{
+			context: *xds_builders.Context().WithMeshBuilder(samples.MeshDefaultBuilder()).Build(),
+			proxy:   activeMTLSBackendProxy(nil),
+		}),
+		Entry("active_mtls_backend_ipv6", testCase{
+			context: *xds_builders.Context().WithMeshBuilder(samples.MeshDefaultBuilder()).Build(),
+			proxy: func() *core_xds.Proxy {
+				proxy := activeMTLSBackendProxy(&core_xds.WorkloadIdentity{
+					ManagementMode:           core_xds.KumaManagementMode,
+					IdentitySourceConfigurer: sdsSecret("identity-cert", bldrs_core.Sds()),
+				})
+				proxy.Dataplane.Spec.Networking.Address = "fd00::1"
+				proxy.Metadata.IPv6Enabled = true
+				return proxy
+			}(),
 		}),
 		Entry("otel_and_prometheus", testCase{
 			context: *xds_builders.Context().WithMeshBuilder(
@@ -334,106 +405,43 @@ var _ = Describe("MeshMetric", func() {
 				).
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Origin: []core_model.ResourceMeta{
-									&test_model.ResourceMeta{
-										Mesh: "default",
-										Name: "meshmetric1",
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Origin: []core_model.ResourceMeta{
+								&test_model.ResourceMeta{
+									Mesh: "default",
+									Name: "meshmetric1",
+								},
+							},
+							Conf: api.Conf{
+								Sidecar: &api.Sidecar{
+									IncludeUnused: pointer.To(false),
+								},
+								Applications: &[]api.Application{
+									{
+										Path: "/metrics",
+										Port: 8080,
 									},
 								},
-								Conf: api.Conf{
-									Sidecar: &api.Sidecar{
-										IncludeUnused: pointer.To(false),
-									},
-									Applications: &[]api.Application{
-										{
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
 											Path: "/metrics",
-											Port: 8080,
+											Port: 5670,
 										},
 									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-											},
-										},
-										{
-											Type: api.OpenTelemetryBackendType,
-											OpenTelemetry: &api.OpenTelemetryBackend{
-												BackendRef: otelBackendRef("otel-collector"),
-											},
+									{
+										Type: api.OpenTelemetryBackendType,
+										OpenTelemetry: &api.OpenTelemetryBackend{
+											BackendRef: otelBackendRef("otel-collector"),
 										},
 									},
 								},
 							},
 						},
-					}),
-				).
-				Build(),
-		}),
-		Entry("otel_and_prometheus_unified_naming", testCase{
-			context: *xds_builders.Context().WithMeshBuilder(
-				samples.MeshDefaultBuilder(),
-			).
-				WithMeshLocalResources([]core_model.Resource{otelBackendResource("otel-collector", "otel-collector.observability.svc")}).
-				Build(),
-			proxy: xds_builders.Proxy().
-				WithID(*core_xds.BuildProxyId("default", "backend")).
-				WithDataplane(
-					samples.DataplaneBackendBuilder().
-						WithLabels(workloadLabels()),
-				).
-				WithMetadata(&core_xds.DataplaneMetadata{
-					WorkDir: "/tmp",
-					Features: map[string]bool{
-						xds_types.FeatureUnifiedResourceNaming: true,
-					},
-				}).
-				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Origin: []core_model.ResourceMeta{
-									&test_model.ResourceMeta{
-										Mesh: "default",
-										Name: "meshmetric1",
-									},
-								},
-								Conf: api.Conf{
-									Sidecar: &api.Sidecar{
-										IncludeUnused: pointer.To(false),
-									},
-									Applications: &[]api.Application{
-										{
-											Path: "/metrics",
-											Port: 8080,
-										},
-									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-											},
-										},
-										{
-											Type: api.OpenTelemetryBackendType,
-											OpenTelemetry: &api.OpenTelemetryBackend{
-												BackendRef: otelBackendRef("otel-collector"),
-											},
-										},
-									},
-								},
-							},
-						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -451,38 +459,36 @@ var _ = Describe("MeshMetric", func() {
 				).
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Sidecar: &api.Sidecar{
-										IncludeUnused: pointer.To(false),
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Sidecar: &api.Sidecar{
+									IncludeUnused: pointer.To(false),
+								},
+								Applications: &[]api.Application{
+									{
+										Path: "/metrics",
+										Port: 8080,
 									},
-									Applications: &[]api.Application{
-										{
-											Path: "/metrics",
-											Port: 8080,
+								},
+								Backends: &[]api.Backend{
+									{
+										Type: api.OpenTelemetryBackendType,
+										OpenTelemetry: &api.OpenTelemetryBackend{
+											BackendRef: otelBackendRef("otel-collector"),
 										},
 									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.OpenTelemetryBackendType,
-											OpenTelemetry: &api.OpenTelemetryBackend{
-												BackendRef: otelBackendRef("otel-collector"),
-											},
-										},
-										{
-											Type: api.OpenTelemetryBackendType,
-											OpenTelemetry: &api.OpenTelemetryBackend{
-												BackendRef: otelBackendRef("second-collector"),
-											},
+									{
+										Type: api.OpenTelemetryBackendType,
+										OpenTelemetry: &api.OpenTelemetryBackend{
+											BackendRef: otelBackendRef("second-collector"),
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -493,30 +499,28 @@ var _ = Describe("MeshMetric", func() {
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithDataplane(zoneEgressOnlyDataplane()).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Applications: &[]api.Application{
-										{
-											Path: "/metrics",
-											Port: 8080,
-										},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Applications: &[]api.Application{
+									{
+										Path: "/metrics",
+										Port: 8080,
 									},
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-											},
+								},
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
+											Path: "/metrics",
+											Port: 5670,
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -527,24 +531,22 @@ var _ = Describe("MeshMetric", func() {
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithDataplane(zoneIngressOnlyDataplane("zone-ingress-1")).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Backends: &[]api.Backend{
-										{
-											Type: api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{
-												Path: "/metrics",
-												Port: 5670,
-											},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Backends: &[]api.Backend{
+									{
+										Type: api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{
+											Path: "/metrics",
+											Port: 5670,
 										},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build(),
 		}),
@@ -557,24 +559,22 @@ var _ = Describe("MeshMetric", func() {
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithDataplane(dp).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Applications: &[]api.Application{
-										{Name: pointer.To("my-app"), Path: "/metrics", Port: 8080},
-									},
-									Backends: &[]api.Backend{
-										{
-											Type:       api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{Path: "/metrics", Port: 5670},
-										},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Applications: &[]api.Application{
+									{Name: pointer.To("my-app"), Path: "/metrics", Port: 8080},
+								},
+								Backends: &[]api.Backend{
+									{
+										Type:       api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{Path: "/metrics", Port: 5670},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build()
 		}
@@ -596,8 +596,7 @@ var _ = Describe("MeshMetric", func() {
 			Expect(body).ToNot(ContainSubstring(`"applications":[{`))
 			// service label is omitted entirely (no "unknown" fallback) to keep cardinality low.
 			Expect(body).ToNot(ContainSubstring(`"service":`))
-			// dataplane label identifies the individual DPP.
-			Expect(body).To(ContainSubstring(`"dataplane":"zone-egress-1"`))
+			Expect(body).ToNot(ContainSubstring(`"dataplane":"zone-egress-1"`))
 			// proxy_role identifies the zone egress.
 			Expect(body).To(ContainSubstring(`"kuma.proxy_role":"zone-egress"`))
 			// kuma.workload is not set on zone-proxy-only Dataplanes (no co-located workload).
@@ -607,7 +606,7 @@ var _ = Describe("MeshMetric", func() {
 		It("zone-ingress-only: omits service label when unknown", func() {
 			body := applyAndExtractDynconfBody(buildProxy(zoneIngressOnlyDataplane("zone-ingress-1"), "zone-ingress-1"))
 			Expect(body).ToNot(ContainSubstring(`"service":`))
-			Expect(body).To(ContainSubstring(`"dataplane":"zone-ingress-1"`))
+			Expect(body).ToNot(ContainSubstring(`"dataplane":"zone-ingress-1"`))
 			Expect(body).To(ContainSubstring(`"kuma.proxy_role":"zone-ingress"`))
 			Expect(body).ToNot(ContainSubstring(`"kuma.workload"`))
 		})
@@ -620,75 +619,29 @@ var _ = Describe("MeshMetric", func() {
 				WithMetadata(&core_xds.DataplaneMetadata{WorkDir: "/tmp"}).
 				WithDataplane(zoneEgressOnlyDataplane()).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Applications: nil,
-									Backends: &[]api.Backend{
-										{
-											Type:       api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{Path: "/metrics", Port: 5670},
-										},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Applications: nil,
+								Backends: &[]api.Backend{
+									{
+										Type:       api.PrometheusBackendType,
+										Prometheus: &api.PrometheusBackend{Path: "/metrics", Port: 5670},
 									},
 								},
 							},
 						},
-					}),
+					})),
 				).
 				Build()
 			body := applyAndExtractDynconfBody(noAppsProxy)
 			Expect(body).ToNot(ContainSubstring("my-app"))
 			Expect(body).ToNot(ContainSubstring(`"service":`))
 		})
-
-		It("zone-egress-only in unified-naming mode: does not emit dataplane label", func() {
-			ctx := *xds_builders.Context().WithMeshBuilder(
-				samples.MeshDefaultBuilder(),
-			).Build()
-			proxy := xds_builders.Proxy().
-				WithID(*core_xds.BuildProxyId("default", "zone-egress-1")).
-				WithMetadata(&core_xds.DataplaneMetadata{
-					WorkDir: "/tmp",
-					Features: map[string]bool{
-						xds_types.FeatureUnifiedResourceNaming: true,
-					},
-				}).
-				WithDataplane(zoneEgressOnlyDataplane()).
-				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Backends: &[]api.Backend{
-										{
-											Type:       api.PrometheusBackendType,
-											Prometheus: &api.PrometheusBackend{Path: "/metrics", Port: 5670},
-										},
-									},
-								},
-							},
-						},
-					}),
-				).
-				Build()
-			resources := core_xds.NewResourceSet()
-			plug := v1alpha1.NewPlugin().(core_plugins.PolicyPlugin)
-			Expect(plug.Apply(resources, ctx, proxy)).To(Succeed())
-			listeners, err := util_yaml.GetResourcesToYaml(resources, envoy_resource.ListenerType)
-			Expect(err).ToNot(HaveOccurred())
-			body := string(listeners)
-			// Per-DPP identification is intentionally not auto-added to keep metric cardinality low;
-			// users can opt in via observability labels if needed.
-			Expect(body).ToNot(ContainSubstring(`"dataplane":"zone-egress-1"`))
-			Expect(body).To(ContainSubstring(`"kuma.proxy_role":"zone-egress"`))
-			Expect(body).ToNot(ContainSubstring(`"kuma.workload"`))
-		})
 	})
 
-	Describe("pipe mode (FeatureOtelViaKumaDp)", func() {
+	Describe("pipe mode", func() {
 		const (
 			workDir     = "/tmp"
 			backendName = "otel-backend"
@@ -718,21 +671,16 @@ var _ = Describe("MeshMetric", func() {
 				).
 				WithMetadata(&core_xds.DataplaneMetadata{
 					WorkDir: workDir,
-					Features: xds_types.Features{
-						xds_types.FeatureOtelViaKumaDp: true,
-					},
 				}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshMetricType, core_rules.SingleItemRules{
-						Rules: []*core_rules.Rule{
-							{
-								Subset: []subsetutils.Tag{},
-								Conf: api.Conf{
-									Backends: backends,
-								},
+					WithProxyConfPolicy(api.MeshMetricType, mergedPolicyConf(core_rules.Rules{
+						{
+							Subset: []subsetutils.Tag{},
+							Conf: api.Conf{
+								Backends: backends,
 							},
 						},
-					}),
+					})),
 				).
 				Build()
 			proxy.OtelPipeBackends = &core_xds.OtelPipeBackends{}
@@ -784,53 +732,47 @@ var _ = Describe("MeshMetric", func() {
 	})
 
 	DescribeTable("deriveProxyRole",
-		func(networking *mesh_proto.Dataplane_Networking, expected string) {
-			Expect(v1alpha1.DeriveProxyRole(networking)).To(Equal(expected))
+		func(dpp *core_mesh.DataplaneResource, expected string) {
+			Expect(v1alpha1.DeriveProxyRole(dpp)).To(Equal(expected))
 		},
-		Entry("nil networking", (*mesh_proto.Dataplane_Networking)(nil), v1alpha1.ProxyRoleSidecar),
+		Entry("nil networking", dppWithNetworking(nil), v1alpha1.ProxyRoleSidecar),
 		Entry("inbounds only",
-			&mesh_proto.Dataplane_Networking{
+			dppWithNetworking(&mesh_proto.Dataplane_Networking{
 				Inbound: []*mesh_proto.Dataplane_Networking_Inbound{{Port: 8080}},
-			},
+			}),
 			v1alpha1.ProxyRoleSidecar,
 		),
-		Entry("gateway",
-			&mesh_proto.Dataplane_Networking{
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{},
-			},
-			v1alpha1.ProxyRoleGateway,
-		),
-		Entry("gateway with inbounds (gateway wins)",
-			&mesh_proto.Dataplane_Networking{
-				Inbound: []*mesh_proto.Dataplane_Networking_Inbound{{Port: 8080}},
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{},
-			},
-			v1alpha1.ProxyRoleGateway,
-		),
 		Entry("zone ingress only",
-			&mesh_proto.Dataplane_Networking{
+			dppWithNetworking(&mesh_proto.Dataplane_Networking{
 				Listeners: []*mesh_proto.Dataplane_Networking_Listener{
 					{Type: mesh_proto.Dataplane_Networking_Listener_ZoneIngress},
 				},
-			},
+			}),
 			v1alpha1.ProxyRoleZoneIngress,
 		),
 		Entry("zone egress only",
-			&mesh_proto.Dataplane_Networking{
+			dppWithNetworking(&mesh_proto.Dataplane_Networking{
 				Listeners: []*mesh_proto.Dataplane_Networking_Listener{
 					{Type: mesh_proto.Dataplane_Networking_Listener_ZoneEgress},
 				},
-			},
+			}),
 			v1alpha1.ProxyRoleZoneEgress,
 		),
 		Entry("both ingress and egress",
-			&mesh_proto.Dataplane_Networking{
+			dppWithNetworking(&mesh_proto.Dataplane_Networking{
 				Listeners: []*mesh_proto.Dataplane_Networking_Listener{
 					{Type: mesh_proto.Dataplane_Networking_Listener_ZoneIngress},
 					{Type: mesh_proto.Dataplane_Networking_Listener_ZoneEgress},
 				},
-			},
+			}),
 			v1alpha1.ProxyRoleZoneProxy,
 		),
 	)
 })
+
+func dppWithNetworking(networking *mesh_proto.Dataplane_Networking) *core_mesh.DataplaneResource {
+	return &core_mesh.DataplaneResource{
+		Meta: &test_model.ResourceMeta{Name: "dpp", Mesh: "default"},
+		Spec: &mesh_proto.Dataplane{Networking: networking},
+	}
+}

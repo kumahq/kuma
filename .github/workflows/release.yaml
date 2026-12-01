@@ -2,7 +2,11 @@ name: "release"
 run-name: Release${{ inputs.check && ' and check' || '' }} ${{ inputs.release }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # `github.ref` is the ref a workflow_dispatch was dispatched from (always `master`),
+  # so it does not distinguish releases. Without the release input, dispatches for
+  # different versions share one group and GitHub cancels whatever is already queued
+  # behind the pending run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.release || '0.0.0' }}
   cancel-in-progress: false
 on:
   schedule:
@@ -28,22 +32,27 @@ env:
   EDITION: kuma
   MIN_VERSION: "2.2.0"
   # renovate: datasource=go depName=ci-tools/release-tool packageName=github.com/kumahq/ci-tools versioning=semver
-  RELEASE_TOOL_VERSION: "v1.4.6"
+  RELEASE_TOOL_VERSION: "v1.6.2"
 permissions:
   contents: read
 jobs:
   release:
-    timeout-minutes: 30
-    runs-on: ${{ vars.RUNS_ON_MASTER_AMD64 || vars.RUNS_ON_AMD64 || 'ubuntu-24.04' }}
+    # Headroom for the retried checks below (up to 5 attempts x 3 checks).
+    timeout-minutes: 45
+    runs-on: >-
+      ${{ fromJSON((github.event_name == 'pull_request' && vars.RUNNERS_PR_AMD64)
+      || vars.RUNNERS_MASTER_AMD64
+      || vars.RUNNERS_AMD64
+      || '{}').md
+      || 'ubuntu-24.04' }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: "master"
-      - uses: jdx/mise-action@e6a8b3978addb5a52f2b4cd9d91eafa7f0ab959d # v4.2.0
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
-          # TODO: drop once https://github.com/jdx/mise/discussions/9889 is fixed (mise v2026.5.8 broke cosign public-key bundle verification).
-          version: 2026.5.7
+          version: 2026.11.9
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: install-kuma-ci-tools
@@ -52,7 +61,7 @@ jobs:
           go install github.com/kumahq/ci-tools/cmd/release-tool@${{ env.RELEASE_TOOL_VERSION }}
       - name: Generate GitHub app token
         id: github-app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
@@ -62,24 +71,42 @@ jobs:
           GITHUB_TOKEN: ${{ steps.github-app-token.outputs.token }}
         run: |
           release-tool release changelog --repo ${{ github.repository }} --release ${{ env.RELEASE }}
+      # The three checks below are read-only existence probes against artifact stores
+      # (charts repo releases, packages.konghq.com, hub.docker.com) that are published
+      # by other workflows. Each store lags behind the publishing workflow reporting
+      # success, so a check run right after a tag push sees a 404 for artifacts that
+      # are fine minutes later. Retry so that propagation lag self-heals instead of
+      # needing a manual rerun.
       - name: check-helm
         if: env.RELEASE != '0.0.0' && fromJSON(env.CHECK)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          release-tool release helm-chart --repo ${{ github.repository }} --charts-repo ${{ env.CHARTS_REPO }} --release ${{ env.RELEASE }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          max_attempts: 5
+          retry_wait_seconds: 60
+          timeout_minutes: 1
+          command: release-tool release helm-chart --repo "$GITHUB_REPOSITORY" --charts-repo "$CHARTS_REPO" --release "$RELEASE"
       - name: check-binaries
+        if: fromJSON(env.CHECK)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        if: fromJSON(env.CHECK)
-        run: |
-          release-tool release binaries --repo ${{ github.repository }} --release ${{ env.RELEASE }} --binaries ${{ env.BINARIES }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          max_attempts: 5
+          retry_wait_seconds: 60
+          timeout_minutes: 1
+          command: release-tool release binaries --repo "$GITHUB_REPOSITORY" --release "$RELEASE" --binaries "$BINARIES"
       - name: check-docker
+        if: fromJSON(env.CHECK)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        if: fromJSON(env.CHECK)
-        run: |
-          release-tool release docker --repo ${{ github.repository }} --release ${{ env.RELEASE }} --docker-repo ${{env.DOCKER_REPO }} --images ${{ env.DOCKER_IMAGES }}
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0
+        with:
+          max_attempts: 5
+          retry_wait_seconds: 60
+          timeout_minutes: 1
+          command: release-tool release docker --repo "$GITHUB_REPOSITORY" --release "$RELEASE" --docker-repo "$DOCKER_REPO" --images "$DOCKER_IMAGES"
       - name: update-active-branches.json
         env:
           GITHUB_TOKEN: ${{ steps.github-app-token.outputs.token }}
@@ -96,7 +123,7 @@ jobs:
         run: |
           release-tool changelog.md --repo ${{ github.repository }} > CHANGELOG.md
       - name: "Create Pull Request"
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           commit-message: "docs(CHANGELOG.md): updating changelog and version files"
           signoff: true
@@ -105,7 +132,7 @@ jobs:
           delete-branch: true
           title: "docs(CHANGELOG.md): updating changelog and version files"
           draft: false
-          labels: ci/skip-test,ci/auto-merge
+          labels: ci/skip-test
           token: ${{ steps.github-app-token.outputs.token }}
           committer: kumahq[bot] <110050114+kumahq[bot]@users.noreply.github.com>
           author: kumahq[bot] <110050114+kumahq[bot]@users.noreply.github.com>

@@ -3,10 +3,6 @@ syntax = "proto3";
 package kuma.mesh.v1alpha1;
 
 import "api/mesh/options.proto";
-import "api/mesh/v1alpha1/metrics.proto";
-import "google/protobuf/duration.proto";
-import "google/protobuf/struct.proto";
-import "google/protobuf/wrappers.proto";
 
 option go_package = "github.com/kumahq/kuma/v3/api/mesh/v1alpha1";
 
@@ -19,23 +15,11 @@ message Mesh {
   option (kuma.mesh.resource).kds = "model.GlobalToZonesFlag";
   option (kuma.mesh.resource).ws.name = "mesh";
   option (kuma.mesh.resource).ws.plural = "meshes";
+  option (kuma.mesh.resource).has_insights = true;
   option (kuma.mesh.resource).short_name = "m";
 
-  // mTLS settings of a Mesh.
-  message Mtls {
-    // Name of the enabled backend
-    string enabledBackend = 1;
-
-    // List of available Certificate Authority backends
-    repeated CertificateAuthorityBackend backends = 2;
-
-    // If enabled, skips CA validation.
-    bool skipValidation = 3;
-  }
-
-  // mTLS settings.
-  // +optional
-  Mtls mtls = 1;
+  reserved 1;
+  reserved "mtls";
 
   reserved 2;
   reserved "tracing";
@@ -43,135 +27,39 @@ message Mesh {
   reserved 3;
   reserved "logging";
 
-  // Configuration for metrics collected and exposed by dataplanes.
-  //
-  // Settings defined here become defaults for every dataplane in a given Mesh.
-  // Additionally, it is also possible to further customize this configuration
-  // for each dataplane individually using Dataplane resource.
-  // +optional
-  Metrics metrics = 4;
+  reserved 4;
+  reserved "metrics";
 
-  // Networking settings of the mesh
-  Networking networking = 5;
+  reserved 5;
+  reserved "networking";
 
-  // Routing settings of the mesh
-  Routing routing = 6;
+  reserved 6;
+  reserved "routing";
 
-  // Constraints to apply to the mesh and its entities
-  message Constraints {
-    // DataplaneProxyMembership defines a set of requirements for data plane
-    // proxies to be a member of the mesh.
-    DataplaneProxyConstraints dataplaneProxy = 1;
-  }
+  reserved 7;
+  reserved "constraints";
 
-  // Constraints that applies to the mesh and its entities
-  Constraints constraints = 7;
+  reserved 8;
+  reserved "skipCreatingInitialPolicies";
 
-  // List of policies to skip creating by default when the mesh is created.
-  // e.g. TrafficPermission, MeshRetry, etc. An '*' can be used to skip all
-  // policies.
-  repeated string skipCreatingInitialPolicies = 8;
+  // Deprecated: ignored since 3.0, where every mesh behaves as Exclusive.
+  // Kept only so pre-3.0 zones keep receiving the mode over KDS.
+  MeshServices meshServices = 9 [deprecated = true];
 
-  reserved 9; // formerly meshServices
+  message MeshServices {
+    Mode mode = 1;
 
-  message DataplaneProxyConstraints {
-    // Rules defines a set of rules for data plane proxies to be member of the
-    // mesh.
-    message Rules {
-      // Tags defines set of required tags. You can specify '*' in value to
-      // require non empty value of tag
-      map<string, string> tags = 1;
+    enum Mode {
+      // MeshServices aren't generated
+      Disabled = 0;
+      // MeshServices are generated and used for configuration
+      Everywhere = 1;
+      // MeshServices are generated but only used for configuration where
+      // configured via reachableBackends
+      ReachableBackends = 2;
+      // MeshServices are generated, used for configuration and kuma.io/services
+      // are not used
+      Exclusive = 3;
     }
-
-    // Requirements defines a set of requirements that data plane proxies must
-    // fulfill in order to join the mesh. A data plane proxy must fulfill at
-    // least one requirement in order to join the mesh. Empty list of allowed
-    // requirements means that any proxy that is not explicitly denied can join.
-    repeated Rules requirements = 1;
-    // Restrictions defines a set of restrictions that data plane proxies cannot
-    // fulfill in order to join the mesh. A data plane proxy cannot fulfill any
-    // requirement in order to join the mesh.
-    // Restrictions takes precedence over requirements.
-    repeated Rules restrictions = 2;
   }
-}
-
-// CertificateAuthorityBackend defines Certificate Authority backend
-message CertificateAuthorityBackend {
-  // Name of the backend
-  string name = 1;
-
-  // Type of the backend. Has to be one of the loaded plugins (Kuma ships with
-  // builtin and provided)
-  string type = 2;
-
-  // DpCert defines settings for certificates generated for Dataplanes
-  message DpCert {
-    // Rotation defines rotation settings for Dataplane certificate
-    message Rotation {
-      // Time after which generated certificate for Dataplane will expire
-      string expiration = 1;
-    }
-    // Rotation settings
-    Rotation rotation = 1;
-
-    // Timeout on request to CA for DP certificate generation and retrieval
-    google.protobuf.Duration requestTimeout = 2;
-  }
-
-  // Dataplane certificate settings
-  DpCert dpCert = 3;
-
-  // Configuration of the backend
-  google.protobuf.Struct conf = 4;
-
-  enum Mode {
-    // A STRICT mode implies that the server validates the connection and
-    // accepts only encrypted TLS traffic
-    STRICT = 0;
-    // A PERMISSIVE mode implies that the outbounds encrypt traffic the same way
-    // it happens in strict mode, but inbounds accept both TLS and plaintext
-    // traffic. This allows applications residing in the mesh to accept requests
-    // from outside of the mesh.
-    PERMISSIVE = 1;
-  }
-
-  // Mode defines the behaviour of inbound listeners with regard to traffic
-  // encryption
-  Mode mode = 5;
-
-  // RootChain defines settings related to CA root certificate chain.
-  message RootChain {
-    // Timeout on request for to CA for root certificate chain.
-    // If not specified, defaults to 10s.
-    google.protobuf.Duration requestTimeout = 1;
-  }
-
-  RootChain rootChain = 6;
-}
-
-// Networking defines the networking configuration of the mesh
-message Networking {
-  // Outbound describes the common mesh outbound settings
-  message Outbound {
-    // Control the passthrough cluster
-    google.protobuf.BoolValue passthrough = 1;
-  }
-
-  // Outbound settings
-  Outbound outbound = 1;
-}
-
-// Routing defines configuration for the routing in the mesh
-message Routing {
-  // Enable the Locality Aware Load Balancing
-  bool localityAwareLoadBalancing = 1;
-
-  // Enable routing traffic to services in other zone or external services
-  // through ZoneEgress. Default: false
-  bool zoneEgress = 2;
-
-  // If true, blocks traffic to MeshExternalServices.
-  // Default: false
-  bool defaultForbidMeshExternalServiceAccess = 3;
 }

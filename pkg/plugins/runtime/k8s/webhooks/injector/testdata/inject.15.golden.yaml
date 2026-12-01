@@ -6,13 +6,31 @@ metadata:
     kuma.io/application-probe-proxy-port: "0"
     kuma.io/envoy-admin-port: "9901"
     kuma.io/sidecar-injected: "true"
-    kuma.io/sidecar-uid: "5678"
-    kuma.io/transparent-proxying: enabled
-    kuma.io/transparent-proxying-inbound-port: "15006"
-    kuma.io/transparent-proxying-ip-family-mode: dualstack
-    kuma.io/transparent-proxying-outbound-port: "15001"
-    kuma.io/virtual-probes: enabled
-    kuma.io/virtual-probes-port: "9000"
+    traffic.kuma.io/transparent-proxy-config: |
+      ipFamilyMode: dualstack
+      kumaDPUser: "5678"
+      redirect:
+        dns:
+          captureAll: false
+          enabled: false
+          port: 0
+          resolvConfigPath: /etc/resolv.conf
+          skipConntrackZoneSplit: false
+        inbound:
+          enabled: true
+          excludePorts:
+          - 9902
+          - 3001
+          - 8080
+          port: 15006
+        outbound:
+          enabled: true
+          port: 15001
+      retry:
+        maxRetries: 4
+        sleepBetweenRetries: 2s
+      wait: 5
+      waitInterval: 0
   labels:
     kuma.io/mesh: default
     run: busybox
@@ -22,15 +40,15 @@ spec:
   - image: busybox
     livenessProbe:
       httpGet:
-        path: /8080/metrics
-        port: 9000
+        path: /metrics
+        port: 8080
       initialDelaySeconds: 3
       periodSeconds: 3
     name: busybox
     readinessProbe:
       httpGet:
-        path: /3001/metrics
-        port: 9000
+        path: /metrics
+        port: 3001
       initialDelaySeconds: 3
       periodSeconds: 3
     resources: {}
@@ -40,7 +58,7 @@ spec:
       readOnly: true
   initContainers:
   - args:
-    - --verbose
+    - --config=/tmp/transparent-proxy/base/config.yaml
     command:
     - /usr/bin/kumactl
     - install
@@ -70,11 +88,20 @@ spec:
     volumeMounts:
     - mountPath: /tmp
       name: kuma-init-tmp
+    - mountPath: /tmp/transparent-proxy/base
+      name: transparent-proxy-base
+      readOnly: true
   - args:
     - run
     - --log-level=info
     - --concurrency=2
+    - --transparent-proxy-config=/tmp/transparent-proxy/base/config.yaml
     env:
+    - name: HOST_IP
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: status.hostIP
     - name: INSTANCE_IP
       valueFrom:
         fieldRef:
@@ -110,12 +137,12 @@ spec:
       value: 31s
     - name: KUMA_DATAPLANE_MESH
       value: default
-    - name: KUMA_DATAPLANE_RUNTIME_OTEL_PIPE_ENABLED
-      value: "false"
     - name: KUMA_DATAPLANE_RUNTIME_TOKEN_PATH
       value: /var/run/secrets/kubernetes.io/serviceaccount/token
     - name: KUMA_DNS_ENABLED
       value: "false"
+    - name: KUMA_READINESS_PORT
+      value: "9902"
     - name: POD_NAME
       valueFrom:
         fieldRef:
@@ -139,7 +166,7 @@ spec:
       failureThreshold: 212
       httpGet:
         path: /ready
-        port: 9901
+        port: 9902
       initialDelaySeconds: 260
       periodSeconds: 25
       successThreshold: 1
@@ -149,7 +176,7 @@ spec:
       failureThreshold: 112
       httpGet:
         path: /ready
-        port: 9901
+        port: 9902
       initialDelaySeconds: 11
       periodSeconds: 15
       successThreshold: 11
@@ -176,7 +203,7 @@ spec:
       failureThreshold: 213
       httpGet:
         path: /ready
-        port: 9901
+        port: 9902
       initialDelaySeconds: 261
       periodSeconds: 26
       successThreshold: 1
@@ -184,6 +211,9 @@ spec:
     volumeMounts:
     - mountPath: /tmp
       name: kuma-sidecar-tmp
+    - mountPath: /tmp/transparent-proxy/base
+      name: transparent-proxy-base
+      readOnly: true
     - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
       name: default-token-w7dxf
       readOnly: true
@@ -197,4 +227,10 @@ spec:
   - emptyDir:
       sizeLimit: 10M
     name: kuma-sidecar-tmp
+  - downwardAPI:
+      items:
+      - fieldRef:
+          fieldPath: metadata.annotations['traffic.kuma.io/transparent-proxy-config']
+        path: config.yaml
+    name: transparent-proxy-base
 status: {}

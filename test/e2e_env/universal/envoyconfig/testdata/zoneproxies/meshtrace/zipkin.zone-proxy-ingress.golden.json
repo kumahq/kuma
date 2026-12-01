@@ -2,9 +2,8 @@
   "diff": [
     {
       "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/meshtrace:zipkin",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
       "value": {
-        "altStatName": "meshtrace_zipkin",
         "circuitBreakers": {
           "thresholds": [
             {
@@ -14,7 +13,7 @@
         },
         "connectTimeout": "5s",
         "loadAssignment": {
-          "clusterName": "meshtrace:zipkin",
+          "clusterName": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
           "endpoints": [
             {
               "lbEndpoints": [
@@ -32,7 +31,7 @@
             }
           ]
         },
-        "name": "meshtrace:zipkin",
+        "name": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
         "type": "STRICT_DNS"
       }
     }
@@ -57,24 +56,6 @@
         "name": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000",
         "type": "EDS"
       },
-      "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server-no-reusable-ports_80": {
-        "circuitBreakers": {
-          "thresholds": [
-            {
-              "trackRemaining": true
-            }
-          ]
-        },
-        "connectTimeout": "5s",
-        "edsClusterConfig": {
-          "edsConfig": {
-            "ads": {},
-            "resourceApiVersion": "V3"
-          }
-        },
-        "name": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server-no-reusable-ports_80",
-        "type": "EDS"
-      },
       "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server_80": {
         "circuitBreakers": {
           "thresholds": [
@@ -93,8 +74,7 @@
         "name": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server_80",
         "type": "EDS"
       },
-      "kuma:envoy:admin": {
-        "altStatName": "kuma_envoy_admin",
+      "system_envoy_admin": {
         "circuitBreakers": {
           "thresholds": [
             {
@@ -104,7 +84,7 @@
         },
         "connectTimeout": "5s",
         "loadAssignment": {
-          "clusterName": "kuma:envoy:admin",
+          "clusterName": "system_envoy_admin",
           "endpoints": [
             {
               "lbEndpoints": [
@@ -122,11 +102,10 @@
             }
           ]
         },
-        "name": "kuma:envoy:admin",
+        "name": "system_envoy_admin",
         "type": "STATIC"
       },
-      "kuma:readiness": {
-        "altStatName": "kuma_readiness",
+      "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans": {
         "circuitBreakers": {
           "thresholds": [
             {
@@ -136,39 +115,7 @@
         },
         "connectTimeout": "5s",
         "loadAssignment": {
-          "clusterName": "kuma:readiness",
-          "endpoints": [
-            {
-              "lbEndpoints": [
-                {
-                  "endpoint": {
-                    "address": {
-                      "socketAddress": {
-                        "address": "ADMIN_REDACTED",
-                        "portValue": 0
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        "name": "kuma:readiness",
-        "type": "STATIC"
-      },
-      "meshtrace:zipkin": {
-        "altStatName": "meshtrace_zipkin",
-        "circuitBreakers": {
-          "thresholds": [
-            {
-              "trackRemaining": true
-            }
-          ]
-        },
-        "connectTimeout": "5s",
-        "loadAssignment": {
-          "clusterName": "meshtrace:zipkin",
+          "clusterName": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
           "endpoints": [
             {
               "lbEndpoints": [
@@ -186,8 +133,39 @@
             }
           ]
         },
-        "name": "meshtrace:zipkin",
+        "name": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
         "type": "STRICT_DNS"
+      },
+      "system_probe_readiness": {
+        "circuitBreakers": {
+          "thresholds": [
+            {
+              "trackRemaining": true
+            }
+          ]
+        },
+        "connectTimeout": "5s",
+        "loadAssignment": {
+          "clusterName": "system_probe_readiness",
+          "endpoints": [
+            {
+              "lbEndpoints": [
+                {
+                  "endpoint": {
+                    "address": {
+                      "socketAddress": {
+                        "address": "ADMIN_REDACTED",
+                        "portValue": 0
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "name": "system_probe_readiness",
+        "type": "STATIC"
       }
     },
     "type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment": {
@@ -209,71 +187,24 @@
                 "metadata": {
                   "filterMetadata": {
                     "envoy.lb": {
-                      "kuma.io/zone": "kuma-3",
-                      "team": "client-owners"
-                    },
-                    "envoy.transport_socket_match": {
-                      "kuma.io/zone": "kuma-3",
-                      "team": "client-owners"
-                    },
-                    "io.kuma.labels": {
                       "kuma.io/display-name": "zone-proxy-demo-client",
                       "kuma.io/env": "universal",
                       "kuma.io/mesh": "envoyconfig-zoneproxies",
                       "kuma.io/origin": "zone",
-                      "kuma.io/proxy-type": "sidecar",
                       "kuma.io/workload": "zone-proxy-demo-client",
-                      "kuma.io/zone": "kuma-3"
-                    }
-                  }
-                }
-              }
-            ],
-            "locality": {
-              "zone": "kuma-3"
-            }
-          }
-        ]
-      },
-      "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server-no-reusable-ports_80": {
-        "clusterName": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server-no-reusable-ports_80",
-        "endpoints": [
-          {
-            "lbEndpoints": [
-              {
-                "endpoint": {
-                  "address": {
-                    "socketAddress": {
-                      "address": "IP_REDACTED",
-                      "portValue": 80
-                    }
-                  }
-                },
-                "loadBalancingWeight": 1,
-                "metadata": {
-                  "filterMetadata": {
-                    "envoy.lb": {
-                      "instance": "1",
-                      "kuma.io/protocol": "http",
                       "kuma.io/zone": "kuma-3",
-                      "team": "server-owners",
-                      "version": "v1"
+                      "service": "zone-proxy-demo-client",
+                      "team": "client-owners"
                     },
                     "envoy.transport_socket_match": {
-                      "instance": "1",
-                      "kuma.io/protocol": "http",
-                      "kuma.io/zone": "kuma-3",
-                      "team": "server-owners",
-                      "version": "v1"
-                    },
-                    "io.kuma.labels": {
-                      "kuma.io/display-name": "zone-proxy-test-server-no-reusable-ports",
+                      "kuma.io/display-name": "zone-proxy-demo-client",
                       "kuma.io/env": "universal",
                       "kuma.io/mesh": "envoyconfig-zoneproxies",
                       "kuma.io/origin": "zone",
-                      "kuma.io/proxy-type": "sidecar",
-                      "kuma.io/workload": "zone-proxy-test-server-no-reusable-ports",
-                      "kuma.io/zone": "kuma-3"
+                      "kuma.io/workload": "zone-proxy-demo-client",
+                      "kuma.io/zone": "kuma-3",
+                      "service": "zone-proxy-demo-client",
+                      "team": "client-owners"
                     }
                   }
                 }
@@ -304,26 +235,29 @@
                   "filterMetadata": {
                     "envoy.lb": {
                       "instance": "1",
+                      "kuma.io/display-name": "zone-proxy-test-server",
+                      "kuma.io/env": "universal",
+                      "kuma.io/mesh": "envoyconfig-zoneproxies",
+                      "kuma.io/origin": "zone",
                       "kuma.io/protocol": "http",
+                      "kuma.io/workload": "zone-proxy-test-server",
                       "kuma.io/zone": "kuma-3",
+                      "service": "zone-proxy-test-server",
                       "team": "server-owners",
                       "version": "v1"
                     },
                     "envoy.transport_socket_match": {
                       "instance": "1",
-                      "kuma.io/protocol": "http",
-                      "kuma.io/zone": "kuma-3",
-                      "team": "server-owners",
-                      "version": "v1"
-                    },
-                    "io.kuma.labels": {
                       "kuma.io/display-name": "zone-proxy-test-server",
                       "kuma.io/env": "universal",
                       "kuma.io/mesh": "envoyconfig-zoneproxies",
                       "kuma.io/origin": "zone",
-                      "kuma.io/proxy-type": "sidecar",
+                      "kuma.io/protocol": "http",
                       "kuma.io/workload": "zone-proxy-test-server",
-                      "kuma.io/zone": "kuma-3"
+                      "kuma.io/zone": "kuma-3",
+                      "service": "zone-proxy-test-server",
+                      "team": "server-owners",
+                      "version": "v1"
                     }
                   }
                 }
@@ -337,7 +271,65 @@
       }
     },
     "type.googleapis.com/envoy.config.listener.v3.Listener": {
-      "kuma:envoy:admin": {
+      "self_zoneingress_dp_zone-proxy-ingress": {
+        "address": {
+          "socketAddress": {
+            "address": "IP_REDACTED",
+            "portValue": 11001
+          }
+        },
+        "enableReusePort": true,
+        "filterChains": [
+          {
+            "filterChainMatch": {
+              "serverNames": [
+                "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-demo-client.3000"
+              ],
+              "transportProtocol": "tls"
+            },
+            "filters": [
+              {
+                "name": "envoy.filters.network.tcp_proxy",
+                "typedConfig": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
+                  "cluster": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000",
+                  "statPrefix": "STAT_PREFIX_REDACTED"
+                }
+              }
+            ]
+          },
+          {
+            "filterChainMatch": {
+              "serverNames": [
+                "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-test-server.80"
+              ],
+              "transportProtocol": "tls"
+            },
+            "filters": [
+              {
+                "name": "envoy.filters.network.tcp_proxy",
+                "typedConfig": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
+                  "cluster": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server_80",
+                  "statPrefix": "STAT_PREFIX_REDACTED"
+                }
+              }
+            ]
+          }
+        ],
+        "listenerFilters": [
+          {
+            "name": "envoy.filters.listener.tls_inspector",
+            "typedConfig": {
+              "@type": "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector"
+            }
+          }
+        ],
+        "name": "self_zoneingress_dp_zone-proxy-ingress",
+        "statPrefix": "STAT_PREFIX_REDACTED",
+        "trafficDirection": "INBOUND"
+      },
+      "system_envoy_admin": {
         "address": {
           "socketAddress": {
             "address": "ADMIN_REDACTED",
@@ -375,14 +367,14 @@
                         "domains": [
                           "*"
                         ],
-                        "name": "kuma:envoy:admin",
+                        "name": "system_envoy_admin",
                         "routes": [
                           {
                             "match": {
                               "prefix": "/ready"
                             },
                             "route": {
-                              "cluster": "kuma:readiness",
+                              "cluster": "system_probe_readiness",
                               "prefixRewrite": "/ready"
                             }
                           }
@@ -427,14 +419,14 @@
                         "domains": [
                           "*"
                         ],
-                        "name": "kuma:envoy:admin",
+                        "name": "system_envoy_admin",
                         "routes": [
                           {
                             "match": {
                               "prefix": "/ready"
                             },
                             "route": {
-                              "cluster": "kuma:readiness",
+                              "cluster": "system_probe_readiness",
                               "prefixRewrite": "/ready"
                             }
                           },
@@ -443,7 +435,7 @@
                               "prefix": "/"
                             },
                             "route": {
-                              "cluster": "kuma:envoy:admin",
+                              "cluster": "system_envoy_admin",
                               "prefixRewrite": "/"
                             }
                           }
@@ -497,84 +489,85 @@
             }
           }
         ],
-        "name": "kuma:envoy:admin",
+        "name": "system_envoy_admin",
         "trafficDirection": "INBOUND"
       },
-      "self_zoneingress_dp_zone-proxy-ingress": {
+      "system_identity_readiness": {
         "address": {
-          "socketAddress": {
-            "address": "IP_REDACTED",
-            "portValue": 11001
+          "pipe": {
+            "path": "/tmp/kuma-identity-readiness.sock"
           }
         },
-        "enableReusePort": true,
         "filterChains": [
           {
-            "filterChainMatch": {
-              "serverNames": [
-                "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-demo-client.3000"
-              ],
-              "transportProtocol": "tls"
-            },
             "filters": [
               {
-                "name": "envoy.filters.network.tcp_proxy",
+                "name": "envoy.filters.network.http_connection_manager",
                 "typedConfig": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
-                  "cluster": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000",
+                  "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+                  "httpFilters": [
+                    {
+                      "name": "envoy.filters.http.router",
+                      "typedConfig": {
+                        "@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router"
+                      }
+                    }
+                  ],
+                  "internalAddressConfig": {
+                    "cidrRanges": [
+                      {
+                        "addressPrefix": "IP_REDACTED",
+                        "prefixLen": 32
+                      }
+                    ]
+                  },
+                  "routeConfig": {
+                    "virtualHosts": [
+                      {
+                        "domains": [
+                          "*"
+                        ],
+                        "name": "system_identity_readiness",
+                        "routes": [
+                          {
+                            "directResponse": {
+                              "body": {
+                                "inlineString": "ready"
+                              },
+                              "status": 200
+                            },
+                            "match": {
+                              "prefix": "/ready"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
                   "statPrefix": "STAT_PREFIX_REDACTED"
                 }
               }
-            ]
-          },
-          {
-            "filterChainMatch": {
-              "serverNames": [
-                "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-test-server-no-reusable-ports.80"
-              ],
-              "transportProtocol": "tls"
-            },
-            "filters": [
-              {
-                "name": "envoy.filters.network.tcp_proxy",
-                "typedConfig": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
-                  "cluster": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server-no-reusable-ports_80",
-                  "statPrefix": "STAT_PREFIX_REDACTED"
+            ],
+            "transportSocket": {
+              "name": "envoy.transport_sockets.tls",
+              "typedConfig": {
+                "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+                "commonTlsContext": {
+                  "tlsCertificateSdsSecretConfigs": [
+                    {
+                      "name": "kri_mid_envoyconfig-zoneproxies_kuma-3__identity_",
+                      "sdsConfig": {
+                        "ads": {},
+                        "resourceApiVersion": "V3"
+                      }
+                    }
+                  ]
                 }
               }
-            ]
-          },
-          {
-            "filterChainMatch": {
-              "serverNames": [
-                "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-test-server.80"
-              ],
-              "transportProtocol": "tls"
-            },
-            "filters": [
-              {
-                "name": "envoy.filters.network.tcp_proxy",
-                "typedConfig": {
-                  "@type": "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
-                  "cluster": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server_80",
-                  "statPrefix": "STAT_PREFIX_REDACTED"
-                }
-              }
-            ]
-          }
-        ],
-        "listenerFilters": [
-          {
-            "name": "envoy.filters.listener.tls_inspector",
-            "typedConfig": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector"
             }
           }
         ],
-        "name": "self_zoneingress_dp_zone-proxy-ingress",
-        "statPrefix": "STAT_PREFIX_REDACTED",
-        "trafficDirection": "INBOUND"
+        "name": "system_identity_readiness"
       }
     },
     "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret": {

@@ -8,9 +8,11 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	policies_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtrafficpermission/api/v1alpha1"
+	"github.com/kumahq/kuma/v3/pkg/test/resources/builders"
 	. "github.com/kumahq/kuma/v3/test/framework"
 	"github.com/kumahq/kuma/v3/test/framework/client"
 	"github.com/kumahq/kuma/v3/test/framework/deployments/democlient"
+	"github.com/kumahq/kuma/v3/test/framework/deployments/zoneproxy"
 	"github.com/kumahq/kuma/v3/test/framework/envs/multizone"
 )
 
@@ -30,29 +32,33 @@ spec:
 `, mesh, ip))
 }
 
-func mtlsAndEgressMeshUniversal(name string) InstallFunc {
-	mesh := fmt.Sprintf(`
-type: Mesh
-name: %s
-mtls:
-  enabledBackend: ca-1
-  backends:
-    - name: ca-1
-      type: builtin
-routing:
-  zoneEgress: true
-`, name)
-	return YamlUniversal(mesh)
-}
-
 func MeshTrafficPermission() {
 	const meshName = "mtp-test"
 	const namespace = "mtp-test"
+	const identityName = "mtp-test-identity"
+
+	zoneIngress := func() InstallFunc {
+		return zoneproxy.Install(
+			zoneproxy.WithMesh(meshName),
+			zoneproxy.WithNamespace(namespace),
+			zoneproxy.WithIngress(),
+		)
+	}
+
+	zoneEgress := func() InstallFunc {
+		return zoneproxy.Install(
+			zoneproxy.WithMesh(meshName),
+			zoneproxy.WithNamespace(namespace),
+			zoneproxy.WithEgress(),
+		)
+	}
 
 	BeforeAll(func() {
-		// Global
+		// Global. No MeshTrafficPermission is installed: the mesh has to start
+		// out default-deny for the first assertion of the test.
 		err := NewClusterSetup().
-			Install(mtlsAndEgressMeshUniversal(meshName)).
+			Install(Yaml(builders.Mesh().WithName(meshName))).
+			Install(MeshIdentityBundled(meshName, identityName)).
 			Setup(multizone.Global)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(WaitForMesh(meshName, multizone.Zones())).To(Succeed())
@@ -64,18 +70,26 @@ func MeshTrafficPermission() {
 				TestServerUniversal(
 					"test-server", meshName,
 					WithArgs([]string{"echo", "--instance", "echo"}),
-					WithLabels(map[string]string{"kuma.io/service": "test-server"}),
+					WithLabels(map[string]string{"kuma.io/display-name": "test-server"}),
 				),
 				TestServerExternalServiceUniversal("external-service", 80, false, WithDockerContainerName("kuma-es-4_external-service-mtp-test")),
+				zoneIngress(),
 			)).
 			SetupInGroup(multizone.UniZone1, &group)
 
 		// Kubernetes Zone 1
 		NewClusterSetup().
 			Install(NamespaceWithSidecarInjection(namespace)).
-			Install(democlient.Install(democlient.WithNamespace(namespace), democlient.WithMesh(meshName))).
+			Install(Parallel(
+				democlient.Install(democlient.WithNamespace(namespace), democlient.WithMesh(meshName)),
+				zoneIngress(),
+				zoneEgress(),
+			)).
 			SetupInGroup(multizone.KubeZone1, &group)
 		Expect(group.Wait()).To(Succeed())
+
+		Expect(DistributeMeshTrusts(multizone.Global, meshName, identityName,
+			multizone.KubeZone1, multizone.UniZone1)).To(Succeed())
 
 		esIp := multizone.UniZone1.GetApp("external-service").GetIP()
 		Expect(multizone.Global.Install(externalService(meshName, esIp))).To(Succeed())
@@ -144,8 +158,34 @@ spec:
 		trafficAllowed(serverHostname)
 	})
 
-	It("should allow the traffic to the external service through the egress", func() {
-		Skip("MeshTrafficPermission cannot gate a MeshExternalService without Zone Proxy + MeshIdentity (SNI rules); tracked in https://github.com/kumahq/kuma/issues/17160")
-		trafficAllowed("external-service.extsvc.mesh.local")
+	It("should gate the external service on the egress by SNI", func() {
+		esHostname := "external-service.extsvc.mesh.local"
+
+		// the egress denies everything it has no rule for
+		trafficBlocked(esHostname)
+
+		// MeshExternalService access is granted on the egress listener by
+		// matching the SNI the client presents for it, which is the
+		// MeshExternalService's KRI rendered in the SNI format. The resource
+		// is created on Global, so it carries no zone segment.
+		yaml := `
+type: MeshTrafficPermission
+name: mtp-egress
+mesh: mtp-test
+spec:
+ targetRef:
+   kind: Dataplane
+   labels:
+     kuma.io/listener-zoneegress: enabled
+ rules:
+   - default:
+       allow:
+         - sni:
+             type: Exact
+             value: sni.extsvc.mtp-test.external-service.80
+`
+		Expect(YamlUniversal(yaml)(multizone.Global)).To(Succeed())
+
+		trafficAllowed(esHostname)
 	})
 }

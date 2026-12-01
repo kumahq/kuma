@@ -35,12 +35,43 @@ kuma.io/mesh: {{ .meshName }}
 {{- end -}}
 
 {{/*
+Pod template labels for per-mesh zone proxies. They carry no chart or app
+version, so upgrading the control plane does not restart the zone proxies.
+params: { root: $, meshName: string, role: string }
+*/}}
+{{- define "kuma.mesh.zoneproxy.podLabels" -}}
+app: {{ include "kuma.mesh.zoneproxy.name" . }}
+kuma.io/mesh: {{ .meshName }}
+{{ include "kuma.selectorLabels" .root }}
+app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+kuma.io/sidecar-injection: enabled
+k8s.kuma.io/zone-proxy-type: {{ .role }}
+{{- end -}}
+
+{{/*
 Selector labels for per-mesh zone proxy resources.
 params: { root: $, meshName: string, role: string }
 */}}
 {{- define "kuma.mesh.zoneproxy.selectorLabels" -}}
 app: {{ include "kuma.mesh.zoneproxy.name" . }}
 {{ include "kuma.selectorLabels" .root }}
+{{- end -}}
+
+{{/*
+Resolve a scalar setting for a per-mesh zone proxy component.
+An override on meshes[].ingress.<field> / meshes[].egress.<field> wins over
+the chart-level default at .Values.meshZoneProxyDefaults.<role>.<field>. The
+override is detected by presence rather than truthiness, so an explicit
+false or 0 is honoured.
+params: { cfg: <map holding the override>, defaults: <meshZoneProxyDefaults.<role>>, field: string }
+*/}}
+{{- define "kuma.mesh.zoneproxy.setting" -}}
+{{- $override := index (.cfg | default dict) .field -}}
+{{- if kindIs "invalid" $override -}}
+{{- index .defaults .field -}}
+{{- else -}}
+{{- $override -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

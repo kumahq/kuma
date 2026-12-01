@@ -1,4 +1,3 @@
-//nolint:staticcheck // SA1019 Test file: tests backward compatibility with deprecated core_rules.Rule
 package v1alpha1_test
 
 import (
@@ -10,17 +9,15 @@ import (
 	. "github.com/onsi/gomega"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
-	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
 	meshservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshservice/api/v1alpha1"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/outbound"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
+	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	meshhttproute_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/api/v1alpha1"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshretry/api/v1alpha1"
 	plugin_v1alpha1 "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshretry/plugin/v1alpha1"
@@ -30,7 +27,6 @@ import (
 	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/test/resources/samples"
 	xds_builders "github.com/kumahq/kuma/v3/pkg/test/xds/builders"
-	xds_samples "github.com/kumahq/kuma/v3/pkg/test/xds/samples"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
@@ -46,7 +42,7 @@ var _ = Describe("MeshRetry", func() {
 		Zone:         "zone-1",
 		Namespace:    "backend-ns",
 		Name:         "backend",
-		SectionName:  "",
+		SectionName:  "10001",
 	}
 
 	backendMeshExternalServiceIdentifier := kri.Identifier{
@@ -55,7 +51,28 @@ var _ = Describe("MeshRetry", func() {
 		Zone:         "zone-1",
 		Namespace:    "kuma-system",
 		Name:         "backend",
-		SectionName:  "",
+		SectionName:  "10001",
+	}
+
+	httpServiceIdentifier := kri.Identifier{
+		ResourceType: meshservice_api.MeshServiceType,
+		Mesh:         "default",
+		Name:         "http-service",
+		SectionName:  "10001",
+	}
+
+	grpcServiceIdentifier := kri.Identifier{
+		ResourceType: meshservice_api.MeshServiceType,
+		Mesh:         "default",
+		Name:         "grpc-service",
+		SectionName:  "10002",
+	}
+
+	tcpServiceIdentifier := kri.Identifier{
+		ResourceType: meshservice_api.MeshServiceType,
+		Mesh:         "default",
+		Name:         "tcp-service",
+		SectionName:  "10003",
 	}
 
 	type testCase struct {
@@ -75,10 +92,6 @@ var _ = Describe("MeshRetry", func() {
 		context := *xds_builders.Context().
 			WithMeshBuilder(samples.MeshDefaultBuilder()).
 			WithResources(xds_context.NewResources()).
-			AddServiceProtocol("http-service", core_meta.ProtocolHTTP).
-			AddServiceProtocol("tcp-service", core_meta.ProtocolTCP).
-			AddServiceProtocol("grpc-service", core_meta.ProtocolGRPC).
-			AddServiceProtocol("backend", core_meta.ProtocolHTTP).
 			Build()
 
 		proxy := xds_builders.Proxy().
@@ -86,35 +99,7 @@ var _ = Describe("MeshRetry", func() {
 				WithName("backend").
 				WithMesh("default").
 				WithAddress("127.0.0.1").
-				WithInboundOfTags(mesh_proto.ServiceTag, "backend", mesh_proto.ProtocolTag, "http")).
-			WithOutbounds(xds_types.Outbounds{
-				{LegacyOutbound: &mesh_proto.Dataplane_Networking_Outbound{
-					Port: builders.FirstOutboundPort,
-					Tags: map[string]string{
-						mesh_proto.ServiceTag: "http-service",
-					},
-				}},
-				{LegacyOutbound: &mesh_proto.Dataplane_Networking_Outbound{
-					Port: builders.FirstOutboundPort + 1,
-					Tags: map[string]string{
-						mesh_proto.ServiceTag: "grpc-service",
-					},
-				}},
-				{LegacyOutbound: &mesh_proto.Dataplane_Networking_Outbound{
-					Port: builders.FirstOutboundPort + 2,
-					Tags: map[string]string{
-						mesh_proto.ServiceTag: "tcp-service",
-					},
-				}},
-			}).
-			WithRouting(
-				xds_builders.Routing().
-					WithOutboundTargets(xds_builders.EndpointMap().
-						AddEndpoint("http-service", xds_samples.HttpEndpointBuilder()).
-						AddEndpoint("tcp-service", xds_samples.TcpEndpointBuilder()).
-						AddEndpoint("grpc-service", xds_samples.GrpcEndpointBuilder()),
-					),
-			).
+				WithInboundOfTagsAndProtocol("http", "kuma.io/display-name", "backend")).
 			WithPolicies(xds_builders.MatchedPolicies().WithToPolicy(api.MeshRetryType, given.toRules)).
 			Build()
 
@@ -128,15 +113,18 @@ var _ = Describe("MeshRetry", func() {
 	},
 		Entry("http retry", testCase{
 			resources: []core_xds.Resource{{
-				Name:     "outbound",
-				Origin:   metadata.OriginOutbound,
-				Resource: httpListenerWithSimpleRoute(10001),
+				Name:           "outbound",
+				Origin:         metadata.OriginOutbound,
+				Resource:       httpListenerWithSimpleRoute(httpServiceIdentifier, 10001),
+				ResourceOrigin: httpServiceIdentifier,
+				Protocol:       core_meta.ProtocolHTTP,
 			}},
 			toRules: core_rules.ToRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: subsetutils.Subset{},
-						Conf:   testFirstHTTPRetryConf(),
+				ResourceRules: map[kri.Identifier]outbound.ResourceRule{
+					httpServiceIdentifier: {
+						Conf: []any{
+							testFirstHTTPRetryConf(),
+						},
 					},
 				},
 			},
@@ -144,18 +132,21 @@ var _ = Describe("MeshRetry", func() {
 		}),
 		Entry("http retry 0 numRetries", testCase{
 			resources: []core_xds.Resource{{
-				Name:     "outbound",
-				Origin:   metadata.OriginOutbound,
-				Resource: httpListenerWithSimpleRoute(10001),
+				Name:           "outbound",
+				Origin:         metadata.OriginOutbound,
+				Resource:       httpListenerWithSimpleRoute(httpServiceIdentifier, 10001),
+				ResourceOrigin: httpServiceIdentifier,
+				Protocol:       core_meta.ProtocolHTTP,
 			}},
 			toRules: core_rules.ToRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: subsetutils.Subset{},
-						Conf: api.Conf{
-							HTTP: &api.HTTP{
-								NumRetries:    pointer.To[uint32](0),
-								PerTryTimeout: test.ParseDuration("2s"),
+				ResourceRules: map[kri.Identifier]outbound.ResourceRule{
+					httpServiceIdentifier: {
+						Conf: []any{
+							api.Conf{
+								HTTP: &api.HTTP{
+									NumRetries:    pointer.To[uint32](0),
+									PerTryTimeout: test.ParseDuration("2s"),
+								},
 							},
 						},
 					},
@@ -165,44 +156,44 @@ var _ = Describe("MeshRetry", func() {
 		}),
 		Entry("grpc retry", testCase{
 			resources: []core_xds.Resource{{
-				Name:     "outbound",
-				Origin:   metadata.OriginOutbound,
-				Resource: httpListenerWithSimpleRoute(10002),
+				Name:           "outbound",
+				Origin:         metadata.OriginOutbound,
+				Resource:       httpListenerWithSimpleRoute(grpcServiceIdentifier, 10002),
+				ResourceOrigin: grpcServiceIdentifier,
+				Protocol:       core_meta.ProtocolGRPC,
 			}},
 			toRules: core_rules.ToRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: subsetutils.Subset{subsetutils.Tag{
-							Key:   mesh_proto.ServiceTag,
-							Value: "grpc-service",
-						}},
-						Conf: api.Conf{
-							GRPC: &api.GRPC{
-								NumRetries:    pointer.To[uint32](11),
-								PerTryTimeout: test.ParseDuration("12s"),
-								BackOff: &api.BackOff{
-									BaseInterval: test.ParseDuration("13s"),
-									MaxInterval:  test.ParseDuration("14s"),
-								},
-								RateLimitedBackOff: &api.RateLimitedBackOff{
-									MaxInterval: test.ParseDuration("15s"),
-									ResetHeaders: &[]api.ResetHeader{
-										{
-											Name:   "retry-after-grpc",
-											Format: "Seconds",
-										},
-										{
-											Name:   "x-retry-after-grpc",
-											Format: "UnixTimestamp",
+				ResourceRules: map[kri.Identifier]outbound.ResourceRule{
+					grpcServiceIdentifier: {
+						Conf: []any{
+							api.Conf{
+								GRPC: &api.GRPC{
+									NumRetries:    pointer.To[uint32](11),
+									PerTryTimeout: test.ParseDuration("12s"),
+									BackOff: &api.BackOff{
+										BaseInterval: test.ParseDuration("13s"),
+										MaxInterval:  test.ParseDuration("14s"),
+									},
+									RateLimitedBackOff: &api.RateLimitedBackOff{
+										MaxInterval: test.ParseDuration("15s"),
+										ResetHeaders: &[]api.ResetHeader{
+											{
+												Name:   "retry-after-grpc",
+												Format: "Seconds",
+											},
+											{
+												Name:   "x-retry-after-grpc",
+												Format: "UnixTimestamp",
+											},
 										},
 									},
-								},
-								RetryOn: &[]api.GRPCRetryOn{
-									api.Canceled,
-									api.DeadlineExceeded,
-									api.Internal,
-									api.ResourceExhausted,
-									api.Unavailable,
+									RetryOn: &[]api.GRPCRetryOn{
+										api.Canceled,
+										api.DeadlineExceeded,
+										api.Internal,
+										api.ResourceExhausted,
+										api.Unavailable,
+									},
 								},
 							},
 						},
@@ -213,21 +204,21 @@ var _ = Describe("MeshRetry", func() {
 		}),
 		Entry("grpc retry 0 numRetries", testCase{
 			resources: []core_xds.Resource{{
-				Name:     "outbound",
-				Origin:   metadata.OriginOutbound,
-				Resource: httpListenerWithSimpleRoute(10002),
+				Name:           "outbound",
+				Origin:         metadata.OriginOutbound,
+				Resource:       httpListenerWithSimpleRoute(grpcServiceIdentifier, 10002),
+				ResourceOrigin: grpcServiceIdentifier,
+				Protocol:       core_meta.ProtocolGRPC,
 			}},
 			toRules: core_rules.ToRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: subsetutils.Subset{subsetutils.Tag{
-							Key:   mesh_proto.ServiceTag,
-							Value: "grpc-service",
-						}},
-						Conf: api.Conf{
-							GRPC: &api.GRPC{
-								NumRetries:    pointer.To[uint32](0),
-								PerTryTimeout: test.ParseDuration("12s"),
+				ResourceRules: map[kri.Identifier]outbound.ResourceRule{
+					grpcServiceIdentifier: {
+						Conf: []any{
+							api.Conf{
+								GRPC: &api.GRPC{
+									NumRetries:    pointer.To[uint32](0),
+									PerTryTimeout: test.ParseDuration("12s"),
+								},
 							},
 						},
 					},
@@ -235,19 +226,34 @@ var _ = Describe("MeshRetry", func() {
 			},
 			goldenFilePrefix: "grpc_0_numretries",
 		}),
+		// A mesh carries no MeshRetry of its own, so a route is left without a
+		// retry policy and a request is tried once.
+		Entry("no MeshRetry at all", testCase{
+			resources: []core_xds.Resource{{
+				Name:           "outbound",
+				Origin:         metadata.OriginOutbound,
+				Resource:       httpListenerWithSimpleRoute(httpServiceIdentifier, 10001),
+				ResourceOrigin: httpServiceIdentifier,
+				Protocol:       core_meta.ProtocolHTTP,
+			}},
+			goldenFilePrefix: "no_policy",
+		}),
 		Entry("tcp retry", testCase{
 			resources: []core_xds.Resource{{
-				Name:     "outbound",
-				Origin:   metadata.OriginOutbound,
-				Resource: tcpListener(10003),
+				Name:           "outbound",
+				Origin:         metadata.OriginOutbound,
+				Resource:       tcpListener(tcpServiceIdentifier, 10003),
+				ResourceOrigin: tcpServiceIdentifier,
+				Protocol:       core_meta.ProtocolTCP,
 			}},
 			toRules: core_rules.ToRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: subsetutils.Subset{},
-						Conf: api.Conf{
-							TCP: &api.TCP{
-								MaxConnectAttempt: pointer.To[uint32](21),
+				ResourceRules: map[kri.Identifier]outbound.ResourceRule{
+					tcpServiceIdentifier: {
+						Conf: []any{
+							api.Conf{
+								TCP: &api.TCP{
+									MaxConnectAttempt: pointer.To[uint32](21),
+								},
 							},
 						},
 					},
@@ -255,103 +261,12 @@ var _ = Describe("MeshRetry", func() {
 			},
 			goldenFilePrefix: "tcp",
 		}),
-		Entry("retry per http route", testCase{
-			resources: []core_xds.Resource{
-				{
-					Name:     "outbound",
-					Origin:   metadata.OriginOutbound,
-					Resource: httpListenerWithSeveralRoutes(10001),
-				},
-			},
-			toRules: core_rules.ToRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: subsetutils.Subset{
-							{
-								Key:   mesh_proto.ServiceTag,
-								Value: "http-service",
-							},
-							{
-								Key:   core_rules.RuleMatchesHashTag,
-								Value: "9Zuf5Tg79OuZcQITwBbQykxAk2u4fRKrwYn3//AL4Yo=", // '[{"path":{"value":"/","type":"PathPrefix"}}]'
-							},
-						},
-						Conf: testFirstHTTPRetryConf(),
-					},
-					{
-						Subset: subsetutils.Subset{
-							{
-								Key:   mesh_proto.ServiceTag,
-								Value: "http-service",
-							},
-							{
-								Key:   core_rules.RuleMatchesHashTag,
-								Value: "U8NGexJyQPtOd+lzwvsjLMysuDL6MmTJPSRX4C43niU=", // '[{"path":{"value":"/another-backend","type":"Exact"}},{"method":"GET"}]'
-							},
-						},
-						Conf: api.Conf{
-							HTTP: &api.HTTP{
-								NumRetries:    pointer.To[uint32](6),
-								PerTryTimeout: test.ParseDuration("77s"),
-								BackOff: &api.BackOff{
-									BaseInterval: test.ParseDuration("88s"),
-									MaxInterval:  test.ParseDuration("999s"),
-								},
-								RateLimitedBackOff: &api.RateLimitedBackOff{
-									MaxInterval: test.ParseDuration("11s"),
-									ResetHeaders: &[]api.ResetHeader{
-										{
-											Name:   "x-retry-after-http",
-											Format: "UnixTimestamp",
-										},
-									},
-								},
-								RetryOn: &[]api.HTTPRetryOn{
-									"499",
-								},
-								RetriableResponseHeaders: &[]common_api.HeaderMatch{
-									{
-										Type:  pointer.To(common_api.HeaderMatchRegularExpression),
-										Name:  "x-retry-regex",
-										Value: ".*",
-									},
-								},
-								RetriableRequestHeaders: &[]common_api.HeaderMatch{
-									{
-										Type:  pointer.To(common_api.HeaderMatchPrefix),
-										Name:  "x-retry-prefix",
-										Value: "prefix-another",
-									},
-								},
-								HostSelection: &[]api.Predicate{
-									{
-										PredicateType: "OmitPreviousHosts",
-									},
-									{
-										PredicateType:   "OmitPreviousPriorities",
-										UpdateFrequency: 5,
-									},
-									{
-										PredicateType: "OmitHostsWithTags",
-										Tags: &map[string]string{
-											"another-test": "another-test",
-										},
-									},
-								},
-								HostSelectionMaxAttempts: pointer.To(int64(99)),
-							},
-						},
-					},
-				},
-			},
-			goldenFilePrefix: "retry_per_http_route",
-		}),
 		Entry("retry per MeshHTTPRoute with resource rules", testCase{
 			resources: []core_xds.Resource{
 				{
 					Name:           "outbound",
 					Origin:         metadata.OriginOutbound,
-					Resource:       httpListenerWithSeveralMeshHTTPRoutes(10001, kri.FromResourceMeta(testMeshHTTPRouteMeta(), meshhttproute_api.MeshHTTPRouteType)),
+					Resource:       httpListenerWithSeveralMeshHTTPRoutes(kri.FromResourceMeta(testMeshServiceMeta(), meshservice_api.MeshServiceType), 10001, kri.FromResourceMeta(testMeshHTTPRouteMeta(), meshhttproute_api.MeshHTTPRouteType)),
 					ResourceOrigin: kri.FromResourceMeta(testMeshServiceMeta(), meshservice_api.MeshServiceType),
 					Protocol:       core_meta.ProtocolHTTP,
 				},
@@ -378,7 +293,7 @@ var _ = Describe("MeshRetry", func() {
 			resources: []core_xds.Resource{{
 				Name:           "outbound",
 				Origin:         metadata.OriginOutbound,
-				Resource:       httpListenerWithSimpleRoute(10001),
+				Resource:       httpListenerWithSimpleRoute(backendMeshServiceIdentifier, 10001),
 				ResourceOrigin: backendMeshServiceIdentifier,
 				Protocol:       core_meta.ProtocolHTTP,
 			}},
@@ -397,7 +312,7 @@ var _ = Describe("MeshRetry", func() {
 			resources: []core_xds.Resource{{
 				Name:           "outbound",
 				Origin:         metadata.OriginOutbound,
-				Resource:       httpListenerWithSimpleRoute(10001),
+				Resource:       httpListenerWithSimpleRoute(backendMeshExternalServiceIdentifier, 10001),
 				ResourceOrigin: backendMeshExternalServiceIdentifier,
 				Protocol:       core_meta.ProtocolHTTP,
 			}},
@@ -424,35 +339,32 @@ func getResourceYaml(list core_xds.ResourceList) []byte {
 	return actualListener
 }
 
-func httpListenerWithSeveralRoutes(port uint32) envoy_common.NamedResource {
-	return httpListener(port, AddFilterChainConfigurer(samples.MeshHttpOutboundWithSeveralRoutes("http-service")))
+func httpListenerWithSeveralMeshHTTPRoutes(destination kri.Identifier, port uint32, meshHTTPRoute kri.Identifier) envoy_common.NamedResource {
+	return httpListener(destination, port, AddFilterChainConfigurer(samples.RealMeshHTTPRouteOutboundRoutes("http-service", meshHTTPRoute)))
 }
 
-func httpListenerWithSeveralMeshHTTPRoutes(port uint32, meshHTTPRoute kri.Identifier) envoy_common.NamedResource {
-	return httpListener(port, AddFilterChainConfigurer(samples.RealMeshHTTPRouteOutboundRoutes("http-service", meshHTTPRoute)))
+func httpListenerWithSimpleRoute(destination kri.Identifier, port uint32) envoy_common.NamedResource {
+	return httpListener(destination, port, AddFilterChainConfigurer(samples.MeshHttpOutboudWithSingleRoute("backend")))
 }
 
-func httpListenerWithSimpleRoute(port uint32) envoy_common.NamedResource {
-	return httpListener(port, AddFilterChainConfigurer(samples.MeshHttpOutboudWithSingleRoute("backend")))
-}
-
-func httpListener(port uint32, route FilterChainBuilderOpt) envoy_common.NamedResource {
-	return NewOutboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", port, core_xds.SocketAddressProtocolTCP).
+// httpListener and tcpListener name the outbound listener after the destination,
+// the way the route generators name it for a real-resource destination.
+func httpListener(destination kri.Identifier, port uint32, route FilterChainBuilderOpt) envoy_common.NamedResource {
+	return NewListenerBuilder(envoy_common.APIV3, destination.String()).
+		Configure(OutboundListener("127.0.0.1", port, core_xds.SocketAddressProtocolTCP)).
 		Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-			Configure(HttpConnectionManager(fmt.Sprintf("outbound:127.0.0.1:%d", port), false, nil, true)).
+			Configure(HttpConnectionManager(destination.String(), false, nil, true)).
 			Configure(route))).
 		MustBuild()
 }
 
-func tcpListener(port uint32) envoy_common.NamedResource {
-	return NewOutboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", port, core_xds.SocketAddressProtocolTCP).
+func tcpListener(destination kri.Identifier, port uint32) envoy_common.NamedResource {
+	return NewListenerBuilder(envoy_common.APIV3, destination.String()).
+		Configure(OutboundListener("127.0.0.1", port, core_xds.SocketAddressProtocolTCP)).
 		Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
 			Configure(TcpProxyDeprecated(
-				fmt.Sprintf("outbound:127.0.0.1:%d", port),
-				envoy_common.NewCluster(
-					envoy_common.WithService("backend"),
-					envoy_common.WithWeight(100),
-				),
+				destination.String(),
+				plugins_xds.NewClusterBuilder().WithService("backend").Build(),
 			)),
 		)).
 		MustBuild()
@@ -518,19 +430,19 @@ func testFirstHTTPRetryConf() api.Conf {
 				{
 					Type:  pointer.To(common_api.HeaderMatchRegularExpression),
 					Name:  "x-retry-regex",
-					Value: ".*",
+					Value: pointer.To(common_api.HeaderValue(".*")),
 				},
 				{
 					Type:  pointer.To(common_api.HeaderMatchExact),
 					Name:  "x-retry-exact",
-					Value: "exact-value",
+					Value: pointer.To(common_api.HeaderValue("exact-value")),
 				},
 			},
 			RetriableRequestHeaders: &[]common_api.HeaderMatch{
 				{
 					Type:  pointer.To(common_api.HeaderMatchPrefix),
 					Name:  "x-retry-prefix",
-					Value: "prefix-",
+					Value: pointer.To(common_api.HeaderValue("prefix-")),
 				},
 			},
 			HostSelection: &[]api.Predicate{
@@ -578,14 +490,14 @@ func testSecondHTTPRetryConf() api.Conf {
 				{
 					Type:  pointer.To(common_api.HeaderMatchRegularExpression),
 					Name:  "x-retry-regex",
-					Value: ".*",
+					Value: pointer.To(common_api.HeaderValue(".*")),
 				},
 			},
 			RetriableRequestHeaders: &[]common_api.HeaderMatch{
 				{
 					Type:  pointer.To(common_api.HeaderMatchPrefix),
 					Name:  "x-retry-prefix",
-					Value: "prefix-another",
+					Value: pointer.To(common_api.HeaderValue("prefix-another")),
 				},
 			},
 			HostSelection: &[]api.Predicate{

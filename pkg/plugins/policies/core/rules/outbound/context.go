@@ -23,13 +23,6 @@ type ResourceContext[T any] struct {
 	fallback T
 }
 
-func AsResourceContext[T any](conf T) *ResourceContext[T] {
-	return &ResourceContext[T]{
-		rules:    ResourceRules{},
-		fallback: conf,
-	}
-}
-
 func RootContext[T any](mesh *core_mesh.MeshResource, rules ResourceRules) *ResourceContext[T] {
 	return &ResourceContext[T]{
 		ids: []kri.Identifier{
@@ -57,6 +50,9 @@ func (rc *ResourceContext[T]) WithID(id kri.Identifier) *ResourceContext[T] {
 func (rc *ResourceContext[T]) Conf() T {
 	for _, id := range rc.ids {
 		if rule, ok := rc.rules[id]; ok {
+			if len(rule.Conf) == 0 {
+				continue
+			}
 			return rule.Conf[0].(T)
 		}
 	}
@@ -75,6 +71,10 @@ func (rc *ResourceContext[T]) ResourceRule() *ResourceRule {
 func (rc *ResourceContext[T]) DirectConf() (T, bool) {
 	if len(rc.ids) != 0 {
 		if rule, ok := rc.rules[rc.ids[0]]; ok {
+			if len(rule.Conf) == 0 {
+				var zero T
+				return zero, false
+			}
 			return rule.Conf[0].(T), true
 		}
 	}

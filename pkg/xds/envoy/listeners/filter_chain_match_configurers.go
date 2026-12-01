@@ -21,6 +21,19 @@ func MatchTransportProtocol[T ~string](transport T) FilterChainBuilderOpt {
 	)
 }
 
+// MatchSourceType sets the connection source type match for the filter chain.
+func MatchSourceType(sourceType envoy_listener.FilterChainMatch_ConnectionSourceType) FilterChainBuilderOpt {
+	return AddFilterChainConfigurer(
+		v3.FilterChainMustConfigureFunc(func(chain *envoy_listener.FilterChain) {
+			if chain.FilterChainMatch == nil {
+				chain.FilterChainMatch = &envoy_listener.FilterChainMatch{}
+			}
+
+			chain.FilterChainMatch.SourceType = sourceType
+		}),
+	)
+}
+
 // MatchServerNames appends the giver server names to the filter chain
 // match. These names are matches against the client SNI name for TLS
 // sockets.
@@ -94,25 +107,6 @@ func MatchDestiantionPort(port uint32) FilterChainBuilderOpt {
 			}
 
 			chain.FilterChainMatch.DestinationPort = util_proto.UInt32(port)
-		}),
-	)
-}
-
-// MatchSourceAddress appends an exact filter chain match for the given source IP address.
-func MatchSourceAddress(address string) FilterChainBuilderOpt {
-	return AddFilterChainConfigurer(
-		v3.FilterChainMustConfigureFunc(func(chain *envoy_listener.FilterChain) {
-			if chain.FilterChainMatch == nil {
-				chain.FilterChainMatch = &envoy_listener.FilterChainMatch{}
-			}
-
-			chain.FilterChainMatch.SourcePrefixRanges = append(
-				chain.FilterChainMatch.SourcePrefixRanges,
-				&envoy_core.CidrRange{
-					AddressPrefix: address,
-					PrefixLen:     util_proto.UInt32(32),
-				},
-			)
 		}),
 	)
 }

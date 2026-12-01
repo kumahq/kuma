@@ -10,7 +10,6 @@ import (
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/config/core"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
-	"github.com/kumahq/kuma/v3/test/framework/envoy_admin"
 	"github.com/kumahq/kuma/v3/test/framework/kumactl"
 )
 
@@ -29,31 +28,27 @@ type kumaDeploymentOptions struct {
 	verbose *bool
 
 	// cp specific
-	ctlOpts                     map[string]string
-	globalAddress               string
-	installationMode            InstallationMode
-	skipDefaultMesh             bool
-	helmReleaseName             string
-	helmChartPath               *string
-	helmChartVersion            string
-	helmOpts                    map[string]string
-	helmOptsExcluded            []string
-	env                         map[string]string
-	zoneIngress                 bool
-	zoneIngressEnvoyAdminTunnel bool
-	zoneEgress                  bool
-	zoneEgressEnvoyAdminTunnel  bool
-	cni                         bool
-	cniNamespace                string
-	cpReplicas                  int
-	hdsDisabled                 bool
-	runPostgresMigration        bool
-	yamlConfig                  string
-	apiHeaders                  []string
-	zoneName                    string
-	verifyKuma                  bool
-	setupKumactl                bool
-	memory                      string
+	ctlOpts              map[string]string
+	globalAddress        string
+	installationMode     InstallationMode
+	skipDefaultMesh      bool
+	helmReleaseName      string
+	helmChartPath        *string
+	helmChartVersion     string
+	helmOpts             map[string]string
+	helmOptsExcluded     []string
+	env                  map[string]string
+	cni                  bool
+	cniNamespace         string
+	cpReplicas           int
+	hdsDisabled          bool
+	runPostgresMigration bool
+	yamlConfig           string
+	apiHeaders           []string
+	zoneName             string
+	verifyKuma           bool
+	setupKumactl         bool
+	memory               string
 
 	// Functions to apply to each mesh after the control plane
 	// is provisioned.
@@ -64,11 +59,27 @@ type kumaDeploymentOptions struct {
 	dockerVolumes    []string
 }
 
+// kdsFastWatchdogEnv shortens KDS snapshot timing for tests. The shipped
+// defaults coalesce changes over seconds and schedule a full resync every
+// minute, which is tuned for a control plane serving many zones and is far
+// longer than a test is willing to wait for a zone to converge.
+var kdsFastWatchdogEnv = map[string]string{
+	"KUMA_MULTIZONE_GLOBAL_KDS_EVENT_BASED_WATCHDOG_FLUSH_INTERVAL":       "1s",
+	"KUMA_MULTIZONE_GLOBAL_KDS_EVENT_BASED_WATCHDOG_FULL_RESYNC_INTERVAL": "1s",
+	"KUMA_MULTIZONE_ZONE_KDS_EVENT_BASED_WATCHDOG_FLUSH_INTERVAL":         "1s",
+	"KUMA_MULTIZONE_ZONE_KDS_EVENT_BASED_WATCHDOG_FULL_RESYNC_INTERVAL":   "1s",
+}
+
+// RestrictOutboundEnv is disabled by default in e2e because most test apps don't define reachableBackends
+const RestrictOutboundEnv = "KUMA_DEFAULTS_RESTRICT_OUTBOUND"
+
 func (k *kumaDeploymentOptions) apply(opts ...KumaDeploymentOption) {
 	// Set defaults.
 	k.isipv6 = Config.IPV6
 	k.installationMode = KumactlInstallationMode
 	k.env = map[string]string{}
+	maps.Copy(k.env, kdsFastWatchdogEnv)
+	k.env[RestrictOutboundEnv] = "false"
 	k.meshUpdateFuncs = map[string][]func(*mesh_proto.Mesh) *mesh_proto.Mesh{}
 	k.verifyKuma = true
 	k.setupKumactl = true
@@ -105,7 +116,7 @@ type appDeploymentOptions struct {
 	appLabel              string
 	token                 string
 	transparent           *bool
-	builtindns            *bool // true by default
+	builtinDNS            *bool // true by default
 	protocol              core_meta.Protocol
 	serviceName           string
 	serviceVersion        string
@@ -117,7 +128,6 @@ type appDeploymentOptions struct {
 	omitDataplane         bool
 	proxyOnly             bool
 	serviceProbe          bool
-	reachableServices     []string
 	reachableBackends     string
 	appendDataplaneConfig string
 	boundToContainerIp    bool
@@ -127,6 +137,7 @@ type appDeploymentOptions struct {
 	bindOutbounds         bool
 	labels                map[string]string
 	workload              string
+	omitWorkloadLabel     bool
 	spireAgent            bool
 	spireAgentToken       string
 	spireServerAddress    string
@@ -298,36 +309,12 @@ func WithYamlConfig(cfg string) KumaDeploymentOption {
 	})
 }
 
-func WithIngressEnvoyAdminTunnel() KumaDeploymentOption {
-	return KumaOptionFunc(func(o *kumaDeploymentOptions) {
-		o.zoneIngressEnvoyAdminTunnel = true
-	})
-}
-
-func WithIngress() KumaDeploymentOption {
-	return KumaOptionFunc(func(o *kumaDeploymentOptions) {
-		o.zoneIngress = true
-	})
-}
-
-func WithEgressEnvoyAdminTunnel() KumaDeploymentOption {
-	return KumaOptionFunc(func(o *kumaDeploymentOptions) {
-		o.zoneEgressEnvoyAdminTunnel = true
-	})
-}
-
 type CNIVersion string
 
 const (
 	CNIVersion1 CNIVersion = "v1"
 	CNIVersion2 CNIVersion = "v2"
 )
-
-func WithEgress() KumaDeploymentOption {
-	return KumaOptionFunc(func(o *kumaDeploymentOptions) {
-		o.zoneEgress = true
-	})
-}
 
 func WithCNI() KumaDeploymentOption {
 	return KumaOptionFunc(func(o *kumaDeploymentOptions) {
@@ -568,9 +555,9 @@ func WithDpEnvs(envs map[string]string) AppDeploymentOption {
 	})
 }
 
-func WithBuiltinDNS(builtindns bool) AppDeploymentOption {
+func WithBuiltinDNS(builtinDNS bool) AppDeploymentOption {
 	return AppOptionFunc(func(o *appDeploymentOptions) {
-		o.builtindns = &builtindns
+		o.builtinDNS = &builtinDNS
 	})
 }
 
@@ -583,12 +570,6 @@ func WithBindOutbounds() AppDeploymentOption {
 func WithConcurrency(concurrency int) AppDeploymentOption {
 	return AppOptionFunc(func(o *appDeploymentOptions) {
 		o.concurrency = concurrency
-	})
-}
-
-func WithReachableServices(services ...string) AppDeploymentOption {
-	return AppOptionFunc(func(o *appDeploymentOptions) {
-		o.reachableServices = services
 	})
 }
 
@@ -632,6 +613,12 @@ func WithWorkload(workload string) AppDeploymentOption {
 	})
 }
 
+func WithoutWorkloadLabel() AppDeploymentOption {
+	return AppOptionFunc(func(o *appDeploymentOptions) {
+		o.omitWorkloadLabel = true
+	})
+}
+
 type NamespaceDeleteHookFunc func(c Cluster, namespace string) error
 
 type Deployment interface {
@@ -657,8 +644,6 @@ type Cluster interface {
 	DeleteDeployment(name string) error
 	WithTimeout(timeout time.Duration) Cluster
 	WithRetries(retries int) Cluster
-	GetZoneEgressEnvoyTunnel() envoy_admin.Tunnel
-	GetZoneIngressEnvoyTunnel() envoy_admin.Tunnel
 	Verbose() bool
 	Install(fn InstallFunc) error
 	ZoneName() string
@@ -678,14 +663,11 @@ type ControlPlane interface {
 	GetName() string
 	Mode() core.CpMode
 	GetMetrics() (string, error)
-	GetMonitoringAssignment(clientId string) (string, error)
 	GetKDSServerAddress() string
 	GetKDSInsecureServerAddress() string
 	GetXDSServerAddress() string
 	GetAPIServerAddress() string
 	GenerateDpToken(mesh, serviceName, workload string) (string, error)
-	GenerateZoneIngressToken(zone string) (string, error)
-	GenerateZoneEgressToken(zone string) (string, error)
 	GenerateZoneToken(zone string, scope []string) (string, error)
 	Exec(cmd ...string) (string, string, error)
 }

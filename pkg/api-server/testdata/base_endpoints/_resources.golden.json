@@ -1,7 +1,9 @@
 {
  "resources": [
   {
+   "adminOnly": false,
    "includeInFederation": false,
+   "isInsight": false,
    "name": "Dataplane",
    "path": "dataplanes",
    "pluralDisplayName": "Dataplanes",
@@ -11,7 +13,9 @@
    "singularDisplayName": "Dataplane"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
+   "isInsight": true,
    "name": "DataplaneInsight",
    "path": "dataplane-insights",
    "pluralDisplayName": "Dataplane Insights",
@@ -21,7 +25,9 @@
    "singularDisplayName": "Dataplane Insight"
   },
   {
+   "adminOnly": true,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "GlobalSecret",
    "path": "globalsecrets",
    "pluralDisplayName": "Global Secrets",
@@ -31,7 +37,9 @@
    "singularDisplayName": "Global Secret"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "HostnameGenerator",
    "path": "hostnamegenerators",
    "pluralDisplayName": "Hostname Generators",
@@ -41,7 +49,9 @@
    "singularDisplayName": "Hostname Generator"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "Mesh",
    "path": "meshes",
    "pluralDisplayName": "Meshes",
@@ -51,16 +61,15 @@
    "singularDisplayName": "Mesh"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshAccessLog",
    "path": "meshaccesslogs",
    "pluralDisplayName": "Mesh Access Logs",
    "policy": {
-    "hasFromTargetRef": true,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": true,
-    "isFromAsRules": true,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -68,16 +77,15 @@
    "singularDisplayName": "Mesh Access Log"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshCircuitBreaker",
    "path": "meshcircuitbreakers",
    "pluralDisplayName": "Mesh Circuit Breakers",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -85,7 +93,9 @@
    "singularDisplayName": "Mesh Circuit Breaker"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshExternalService",
    "path": "meshexternalservices",
    "pluralDisplayName": "Mesh External Services",
@@ -95,16 +105,15 @@
    "singularDisplayName": "Mesh External Service"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshFaultInjection",
    "path": "meshfaultinjections",
    "pluralDisplayName": "Mesh Fault Injections",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -112,16 +121,15 @@
    "singularDisplayName": "Mesh Fault Injection"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshHTTPRoute",
    "path": "meshhttproutes",
    "pluralDisplayName": "Mesh HTTP Routes",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -129,16 +137,15 @@
    "singularDisplayName": "Mesh HTTP Route"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshHealthCheck",
    "path": "meshhealthchecks",
    "pluralDisplayName": "Mesh Health Checks",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -146,7 +153,9 @@
    "singularDisplayName": "Mesh Health Check"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshIdentity",
    "path": "meshidentities",
    "pluralDisplayName": "Mesh Identities",
@@ -156,7 +165,9 @@
    "singularDisplayName": "Mesh Identity"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
+   "isInsight": true,
    "name": "MeshInsight",
    "path": "mesh-insights",
    "pluralDisplayName": "Mesh Insights",
@@ -166,16 +177,15 @@
    "singularDisplayName": "Mesh Insight"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshLoadBalancingStrategy",
    "path": "meshloadbalancingstrategies",
    "pluralDisplayName": "Mesh Load Balancing Strategies",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -183,16 +193,15 @@
    "singularDisplayName": "Mesh Load Balancing Strategy"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshMetric",
    "path": "meshmetrics",
    "pluralDisplayName": "Mesh Metrics",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": false,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": false
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -200,7 +209,9 @@
    "singularDisplayName": "Mesh Metric"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshMultiZoneService",
    "path": "meshmultizoneservices",
    "pluralDisplayName": "Mesh Multi Zone Services",
@@ -210,7 +221,9 @@
    "singularDisplayName": "Mesh Multi Zone Service"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshOpenTelemetryBackend",
    "path": "meshopentelemetrybackends",
    "pluralDisplayName": "Mesh OpenTelemetry Backends",
@@ -220,16 +233,15 @@
    "singularDisplayName": "Mesh OpenTelemetry Backend"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshPassthrough",
    "path": "meshpassthroughs",
    "pluralDisplayName": "Mesh Passthroughs",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": false,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": false
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -237,16 +249,15 @@
    "singularDisplayName": "Mesh Passthrough"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshProxyPatch",
    "path": "meshproxypatches",
    "pluralDisplayName": "Mesh Proxy Patches",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": false,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": false
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -254,16 +265,15 @@
    "singularDisplayName": "Mesh Proxy Patch"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshRateLimit",
    "path": "meshratelimits",
    "pluralDisplayName": "Mesh Rate Limits",
    "policy": {
-    "hasFromTargetRef": true,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": true,
-    "isFromAsRules": true,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -271,16 +281,15 @@
    "singularDisplayName": "Mesh Rate Limit"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshRetry",
    "path": "meshretries",
    "pluralDisplayName": "Mesh Retries",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -288,7 +297,9 @@
    "singularDisplayName": "Mesh Retry"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
+   "isInsight": false,
    "name": "MeshService",
    "path": "meshservices",
    "pluralDisplayName": "Mesh Services",
@@ -298,16 +309,15 @@
    "singularDisplayName": "Mesh Service"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshTCPRoute",
    "path": "meshtcproutes",
    "pluralDisplayName": "Mesh TCP Routes",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -315,16 +325,15 @@
    "singularDisplayName": "Mesh TCP Route"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshTLS",
    "path": "meshtlses",
    "pluralDisplayName": "Mesh TLSes",
    "policy": {
-    "hasFromTargetRef": true,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": false,
-    "isFromAsRules": true,
-    "isTargetRef": true
+    "hasToTargetRef": false
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -332,16 +341,15 @@
    "singularDisplayName": "Mesh TLS"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshTimeout",
    "path": "meshtimeouts",
    "pluralDisplayName": "Mesh Timeouts",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": true,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": true
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -349,16 +357,15 @@
    "singularDisplayName": "Mesh Timeout"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshTrace",
    "path": "meshtraces",
    "pluralDisplayName": "Mesh Traces",
    "policy": {
-    "hasFromTargetRef": false,
     "hasRulesTargetRef": false,
-    "hasToTargetRef": false,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": false
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -366,16 +373,15 @@
    "singularDisplayName": "Mesh Trace"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshTrafficPermission",
    "path": "meshtrafficpermissions",
    "pluralDisplayName": "Mesh Traffic Permissions",
    "policy": {
-    "hasFromTargetRef": true,
     "hasRulesTargetRef": true,
-    "hasToTargetRef": false,
-    "isFromAsRules": false,
-    "isTargetRef": true
+    "hasToTargetRef": false
    },
    "readOnly": false,
    "scope": "Mesh",
@@ -383,7 +389,9 @@
    "singularDisplayName": "Mesh Traffic Permission"
   },
   {
+   "adminOnly": false,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "MeshTrust",
    "path": "meshtrusts",
    "pluralDisplayName": "Mesh Trusts",
@@ -393,7 +401,9 @@
    "singularDisplayName": "Mesh Trust"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
+   "isInsight": false,
    "name": "MeshZoneAddress",
    "path": "meshzoneaddresses",
    "pluralDisplayName": "Mesh Zone Addresses",
@@ -403,7 +413,9 @@
    "singularDisplayName": "Mesh Zone Address"
   },
   {
+   "adminOnly": true,
    "includeInFederation": true,
+   "isInsight": false,
    "name": "Secret",
    "path": "secrets",
    "pluralDisplayName": "Secrets",
@@ -413,17 +425,9 @@
    "singularDisplayName": "Secret"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
-   "name": "ServiceInsight",
-   "path": "service-insights",
-   "pluralDisplayName": "Service Insights",
-   "readOnly": true,
-   "scope": "Mesh",
-   "shortName": "",
-   "singularDisplayName": "Service Insight"
-  },
-  {
-   "includeInFederation": false,
+   "isInsight": false,
    "name": "Workload",
    "path": "workloads",
    "pluralDisplayName": "Workloads",
@@ -433,7 +437,9 @@
    "singularDisplayName": "Workload"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
+   "isInsight": false,
    "name": "Zone",
    "path": "zones",
    "pluralDisplayName": "Zones",
@@ -443,47 +449,9 @@
    "singularDisplayName": "Zone"
   },
   {
+   "adminOnly": false,
    "includeInFederation": false,
-   "name": "ZoneEgress",
-   "path": "zoneegresses",
-   "pluralDisplayName": "Zone Egresses",
-   "readOnly": false,
-   "scope": "Global",
-   "shortName": "ze",
-   "singularDisplayName": "Zone Egress"
-  },
-  {
-   "includeInFederation": false,
-   "name": "ZoneEgressInsight",
-   "path": "zoneegressinsights",
-   "pluralDisplayName": "Zone Egress Insights",
-   "readOnly": true,
-   "scope": "Global",
-   "shortName": "",
-   "singularDisplayName": "Zone Egress Insight"
-  },
-  {
-   "includeInFederation": false,
-   "name": "ZoneIngress",
-   "path": "zoneingresses",
-   "pluralDisplayName": "Zone Ingresses",
-   "readOnly": false,
-   "scope": "Global",
-   "shortName": "zi",
-   "singularDisplayName": "Zone Ingress"
-  },
-  {
-   "includeInFederation": false,
-   "name": "ZoneIngressInsight",
-   "path": "zone-ingress-insights",
-   "pluralDisplayName": "Zone Ingress Insights",
-   "readOnly": true,
-   "scope": "Global",
-   "shortName": "",
-   "singularDisplayName": "Zone Ingress Insight"
-  },
-  {
-   "includeInFederation": false,
+   "isInsight": true,
    "name": "ZoneInsight",
    "path": "zone-insights",
    "pluralDisplayName": "Zone Insights",

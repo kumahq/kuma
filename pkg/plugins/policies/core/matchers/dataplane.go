@@ -8,14 +8,13 @@ import (
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
-	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	"github.com/kumahq/kuma/v3/pkg/core/plugins"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/resolve"
+	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	meshhttproute_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
@@ -27,8 +26,8 @@ func PolicyMatches(resource core_model.Resource, dpp *core_mesh.DataplaneResourc
 	if !ok {
 		return false, errors.New("resource is not a targetRef policy")
 	}
-	selectedInbounds, delegatedGateway, err := DppSelectedByPolicy(resource.GetMeta(), refPolicy.GetTargetRef(), dpp, referencableResources)
-	return len(selectedInbounds) != 0 || delegatedGateway, err
+	selectedInbounds, dppSelected, err := DppSelectedByPolicy(resource.GetMeta(), refPolicy.GetTargetRef(), dpp, referencableResources)
+	return len(selectedInbounds) != 0 || dppSelected, err
 }
 
 // MatchedPolicies match policies using the standard matchers using targetRef (madr-005)
@@ -52,7 +51,6 @@ func MatchedPolicies(
 	var warnings []string
 
 	matchedPoliciesByInbound := map[core_rules.InboundListener]core_model.ResourceList{}
-	matchedPoliciesByGatewayListener := map[core_rules.InboundListenerHostname]core_model.ResourceList{}
 	dpPolicies, err := registry.Global().NewList(rType)
 	if err != nil {
 		return core_xds.TypedMatchingPolicies{}, err
@@ -64,7 +62,7 @@ func MatchedPolicies(
 		}
 
 		refPolicy := policy.GetSpec().(core_model.Policy)
-		selectedInbounds, delegatedGatewaySelected, err := DppSelectedByPolicy(policy.GetMeta(), refPolicy.GetTargetRef(), dpp, resources)
+		selectedInbounds, dppSelected, err := DppSelectedByPolicy(policy.GetMeta(), refPolicy.GetTargetRef(), dpp, resources)
 		if err != nil {
 			warnings = append(warnings,
 				fmt.Sprintf("unable to resolve TargetRef on policy: mesh:%s name:%s error:%q",
@@ -72,7 +70,7 @@ func MatchedPolicies(
 				),
 			)
 		}
-		if len(selectedInbounds) == 0 && !delegatedGatewaySelected {
+		if len(selectedInbounds) == 0 && !dppSelected {
 			// DPP is not matched by the policy
 			continue
 		}
@@ -110,18 +108,9 @@ func MatchedPolicies(
 		warnings = append(warnings, fmt.Sprintf("couldn't create To rules: %s", err.Error()))
 	}
 
-	gr, err := core_rules.BuildGatewayRules(
-		matchedPoliciesByInbound,
-		matchedPoliciesByGatewayListener,
-		resources,
-	)
+	pc, err := core_rules.BuildProxyConf(dpPolicies.GetItems())
 	if err != nil {
-		warnings = append(warnings, fmt.Sprintf("couldn't create Gateway rules: %s", err.Error()))
-	}
-
-	sr, err := core_rules.BuildSingleItemRules(dpPolicies.GetItems())
-	if err != nil {
-		warnings = append(warnings, fmt.Sprintf("couldn't create top level rules: %s", err.Error()))
+		warnings = append(warnings, fmt.Sprintf("couldn't create proxy-wide config: %s", err.Error()))
 	}
 
 	result := core_xds.TypedMatchingPolicies{
@@ -129,8 +118,7 @@ func MatchedPolicies(
 		DataplanePolicies: dpPolicies.GetItems(),
 		FromRules:         fr,
 		ToRules:           tr,
-		GatewayRules:      gr,
-		SingleItemRules:   sr,
+		ProxyConf:         pc,
 		Warnings:          warnings,
 	}
 	if mpOpts.Cache != nil {
@@ -139,8 +127,10 @@ func MatchedPolicies(
 	return result, nil
 }
 
-// DppSelectedByPolicy returns a list of inbounds of DPP that are selected by the top-level targetRef
-// and whether a delegated gateway is selected
+// DppSelectedByPolicy returns the inbounds of DPP that are selected by the
+// top-level targetRef, and whether the targetRef selects the proxy as a whole.
+// A proxy with no inbounds, such as one that only fronts ports excluded from
+// inbound redirection, is still selected by a proxy-wide targetRef.
 func DppSelectedByPolicy(
 	meta core_model.ResourceMeta,
 	ref common_api.TargetRef,
@@ -155,19 +145,16 @@ func DppSelectedByPolicy(
 	}
 	switch ref.Kind {
 	case common_api.Mesh:
-		if isSupportedProxyType(pointer.Deref(ref.ProxyTypes), resolveDataplaneProxyType(dpp)) {
-			inbounds := allInboundListeners(dpp)
-			inbounds = append(inbounds, embeddedListenersAsInboundListeners(dpp)...)
-			return inbounds, dpp.Spec.IsDelegatedGateway(), nil
-		}
-		return []core_rules.InboundListener{}, false, nil
+		inbounds := allInboundListeners(dpp)
+		inbounds = append(inbounds, embeddedListenersAsInboundListeners(dpp)...)
+		return inbounds, true, nil
 	case common_api.Dataplane:
-		if allDataplanesSelected(ref) || isSelectedByResourceIdentifier(dpp, ref, meta) || isSelectedByLabels(dpp, ref) {
-			inboundInterfaces := dpp.Spec.GetNetworking().InboundsSelectedBySectionName(pointer.Deref(ref.SectionName))
+		if allDataplanesSelected(ref) || isSelectedByLabels(dpp, ref) {
+			sectionName := pointer.Deref(ref.SectionName)
+			inboundInterfaces := dpp.Spec.GetNetworking().InboundsSelectedBySectionName(sectionName)
 			inbounds := util_slices.Map(inboundInterfaces, func(i mesh_proto.InboundInterface) core_rules.InboundListener {
 				return core_rules.InboundListener{Address: i.DataplaneIP, Port: i.DataplanePort}
 			})
-			sectionName := pointer.Deref(ref.SectionName)
 			for _, l := range dpp.Spec.GetNetworking().GetListeners() {
 				if sectionName != "" && l.GetSectionName() != sectionName {
 					continue
@@ -178,22 +165,48 @@ func DppSelectedByPolicy(
 				}
 				inbounds = append(inbounds, core_rules.InboundListener{Address: addr, Port: l.GetPort()})
 			}
-			return inbounds, dpp.Spec.IsDelegatedGateway(), nil
+			// A sectionName scopes the policy to one inbound, so it never
+			// selects the proxy as a whole.
+			return inbounds, sectionName == "", nil
 		}
 		return []core_rules.InboundListener{}, false, nil
 	case common_api.MeshHTTPRoute:
-		mhr := resolveMeshHTTPRouteRef(meta, pointer.Deref(ref.Name), referencableResources.ListOrEmpty(meshhttproute_api.MeshHTTPRouteType))
-		if mhr == nil {
-			return nil, false, fmt.Errorf("couldn't resolve MeshHTTPRoute targetRef with name '%s'", pointer.Deref(ref.Name))
+		mhrs := resolveMeshHTTPRouteRef(meta, ref, referencableResources.ListOrEmpty(meshhttproute_api.MeshHTTPRouteType))
+		if len(mhrs) == 0 {
+			return nil, false, fmt.Errorf("couldn't resolve MeshHTTPRoute targetRef with labels %v", pointer.Deref(ref.Labels))
 		}
-		return DppSelectedByPolicy(mhr.Meta, pointer.DerefOr(mhr.Spec.TargetRef, common_api.TargetRef{Kind: common_api.Mesh}), dpp, referencableResources)
+
+		var inbounds []core_rules.InboundListener
+		seen := map[core_rules.InboundListener]struct{}{}
+		var dppSelected bool
+		for _, mhr := range mhrs {
+			selectedInbounds, selected, err := DppSelectedByPolicy(
+				mhr.Meta,
+				mhr.Spec.TargetRef.ToTargetRef(),
+				dpp,
+				referencableResources,
+			)
+			if err != nil {
+				return nil, false, err
+			}
+			dppSelected = dppSelected || selected
+			for _, inbound := range selectedInbounds {
+				if _, ok := seen[inbound]; ok {
+					continue
+				}
+				seen[inbound] = struct{}{}
+				inbounds = append(inbounds, inbound)
+			}
+		}
+
+		return inbounds, dppSelected, nil
 	default:
 		return nil, false, fmt.Errorf("unsupported targetRef kind '%s'", ref.Kind)
 	}
 }
 
 func allDataplanesSelected(ref common_api.TargetRef) bool {
-	return pointer.Deref(ref.Name) == "" && pointer.Deref(ref.Namespace) == "" && pointer.Deref(ref.Labels) == nil
+	return ref.Labels == nil
 }
 
 // TODO this is common functionality with selecting MeshService by labels, we should refactor this and extract to some common function
@@ -203,18 +216,18 @@ func isSelectedByLabels(dpp *core_mesh.DataplaneResource, ref common_api.TargetR
 	}
 
 	for label, value := range pointer.Deref(ref.Labels) {
-		if dpp.GetMeta().GetLabels()[label] != value {
-			return false
+		switch label {
+		case mesh_proto.DisplayName:
+			if core_model.GetDisplayName(dpp.GetMeta()) != value {
+				return false
+			}
+		default:
+			if dpp.GetMeta().GetLabels()[label] != value {
+				return false
+			}
 		}
 	}
 	return true
-}
-
-func isSelectedByResourceIdentifier(dpp *core_mesh.DataplaneResource, ref common_api.TargetRef, meta core_model.ResourceMeta) bool {
-	if pointer.Deref(ref.Name) == "" {
-		return false
-	}
-	return kri.From(dpp) == resolve.TargetRefToKRI(kri.FromResourceMeta(meta, core_model.ResourceType(ref.Kind)), ref)
 }
 
 func dppSelectedByNamespace(meta core_model.ResourceMeta, dpp *core_mesh.DataplaneResource) bool {
@@ -254,24 +267,43 @@ func dppSelectedByZone(policyMeta core_model.ResourceMeta, dpp *core_mesh.Datapl
 	}
 }
 
-func resolveMeshHTTPRouteRef(refMeta core_model.ResourceMeta, refName string, mhrs core_model.ResourceList) *meshhttproute_api.MeshHTTPRouteResource {
+func resolveMeshHTTPRouteRef(policyMeta core_model.ResourceMeta, ref common_api.TargetRef, mhrs core_model.ResourceList) []*meshhttproute_api.MeshHTTPRouteResource {
+	if len(pointer.Deref(ref.Labels)) == 0 {
+		return nil
+	}
+
+	refLabels := subsetutils.NewSubset(pointer.Deref(ref.Labels))
+	var matches []*meshhttproute_api.MeshHTTPRouteResource
 	for _, item := range mhrs.GetItems() {
-		if core_model.IsReferenced(refMeta, refName, item.GetMeta()) {
-			return item.(*meshhttproute_api.MeshHTTPRouteResource)
+		routeLabels := subsetutils.NewSubset(item.GetMeta().GetLabels())
+		if !refLabels.IsSubset(routeLabels) {
+			continue
 		}
+		// A label subset can match routes that share the same labels
+		// (e.g. kuma.io/display-name) across namespaces. Namespaced
+		// policies must only expand routes from their own namespace,
+		// otherwise route-derived config leaks across namespaces.
+		if !policySelectsResourceByNamespace(policyMeta, item.GetMeta()) {
+			continue
+		}
+		matches = append(matches, item.(*meshhttproute_api.MeshHTTPRouteResource))
 	}
-	return nil
+	return matches
 }
 
-func resolveDataplaneProxyType(dpp *core_mesh.DataplaneResource) common_api.TargetRefProxyType {
-	if dpp.Spec.GetNetworking().GetGateway() != nil {
-		return common_api.Gateway
+// policySelectsResourceByNamespace reports whether a policy may reference a
+// resource living in the given namespace. Consumer and workload-owner policies
+// are namespaced, so they can only reference resources from their own
+// namespace; producer/system policies are namespace-agnostic. Mirrors the
+// equivalent check applied when building To rules.
+func policySelectsResourceByNamespace(policyMeta, resourceMeta core_model.ResourceMeta) bool {
+	switch core_model.PolicyRole(policyMeta) {
+	case mesh_proto.ConsumerPolicyRole, mesh_proto.WorkloadOwnerPolicyRole:
+		ns, ok := policyMeta.GetLabels()[mesh_proto.KubeNamespaceTag]
+		return ok && ns == resourceMeta.GetLabels()[mesh_proto.KubeNamespaceTag]
+	default:
+		return true
 	}
-	return common_api.Sidecar
-}
-
-func isSupportedProxyType(supportedTypes []common_api.TargetRefProxyType, dppType common_api.TargetRefProxyType) bool {
-	return len(supportedTypes) == 0 || slices.Contains(supportedTypes, dppType)
 }
 
 // allInboundListeners returns every inbound of the dataplane as an InboundListener
@@ -288,10 +320,26 @@ func allInboundListeners(dpp *core_mesh.DataplaneResource) []core_rules.InboundL
 }
 
 func SortByTargetRef(rl core_model.ResourceList) core_model.ResourceList {
+	type sortableResource struct {
+		resource    core_model.Resource
+		origin      mesh_proto.ResourceOrigin
+		role        mesh_proto.PolicyRole
+		displayName string
+	}
 	rs := rl.GetItems()
-	slices.SortFunc(rs, func(r1, r2 core_model.Resource) int {
-		p1, ok1 := r1.GetSpec().(core_model.Policy)
-		p2, ok2 := r2.GetSpec().(core_model.Policy)
+	sortable := make([]sortableResource, 0, len(rs))
+	for _, r := range rs {
+		origin, _ := core_model.ResourceOrigin(r.GetMeta())
+		sortable = append(sortable, sortableResource{
+			resource:    r,
+			origin:      origin,
+			role:        core_model.PolicyRole(r.GetMeta()),
+			displayName: core_model.GetDisplayName(r.GetMeta()),
+		})
+	}
+	slices.SortFunc(sortable, func(s1, s2 sortableResource) int {
+		p1, ok1 := s1.resource.GetSpec().(core_model.Policy)
+		p2, ok2 := s2.resource.GetSpec().(core_model.Policy)
 		if !ok1 || !ok2 {
 			panic("resource doesn't support TargetRef matching")
 		}
@@ -305,21 +353,19 @@ func SortByTargetRef(rl core_model.ResourceList) core_model.ResourceList {
 			return less
 		}
 
-		o1, _ := core_model.ResourceOrigin(r1.GetMeta())
-		o2, _ := core_model.ResourceOrigin(r2.GetMeta())
-		if less := o1.Compare(o2); less != 0 {
+		if less := s1.origin.Compare(s2.origin); less != 0 {
 			return less
 		}
 
-		if less := core_model.PolicyRole(r1.GetMeta()).Compare(core_model.PolicyRole(r2.GetMeta())); less != 0 {
+		if less := s1.role.Compare(s2.role); less != 0 {
 			return less
 		}
 
-		return cmp.Compare(core_model.GetDisplayName(r2.GetMeta()), core_model.GetDisplayName(r1.GetMeta()))
+		return cmp.Compare(s2.displayName, s1.displayName)
 	})
 	rv := registry.Global().MustNewList(rl.GetItemType())
-	for _, r := range rs {
-		_ = rv.AddItem(r)
+	for _, s := range sortable {
+		_ = rv.AddItem(s.resource)
 	}
 	return rv
 }

@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"log/slog"
 	"time"
 
+	"github.com/KimMachineGun/automemlimit/memlimit"
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 
 	api_server "github.com/kumahq/kuma/v3/pkg/api-server"
@@ -10,7 +13,6 @@ import (
 	kuma_cmd "github.com/kumahq/kuma/v3/pkg/cmd"
 	"github.com/kumahq/kuma/v3/pkg/config"
 	kuma_cp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
-	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	"github.com/kumahq/kuma/v3/pkg/core/bootstrap"
 	meshidentity_status "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/status"
 	meshservice_generate "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshservice/generate"
@@ -31,7 +33,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/util/os"
 	kuma_version "github.com/kumahq/kuma/v3/pkg/version"
 	"github.com/kumahq/kuma/v3/pkg/xds"
-	"github.com/kumahq/kuma/v3/pkg/zone"
 )
 
 var runLog = controlPlaneLog.WithName("run")
@@ -51,6 +52,11 @@ func newRunCmdWithOpts(opts kuma_cmd.RunCmdOpts) *cobra.Command {
 		Short: "Launch Control Plane",
 		Long:  `Launch Control Plane.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// GOMEMLIMIT only covers memory the Go runtime manages, so leave the rest of the
+			// cgroup limit as headroom for what it does not, such as the mapped kuma-cp binary.
+			if _, err := memlimit.Set(memlimit.WithLogger(slog.New(logr.ToSlogHandler(runLog)))); err != nil {
+				runLog.Error(err, "unable to set GOMEMLIMIT from the cgroup memory limit")
+			}
 			cfg := kuma_cp.DefaultConfig()
 			err := config.Load(args.configPath, &cfg)
 			if err != nil {
@@ -58,11 +64,6 @@ func newRunCmdWithOpts(opts kuma_cmd.RunCmdOpts) *cobra.Command {
 				return err
 			}
 
-			//nolint:staticcheck
-			if cfg.Mode == config_core.Standalone {
-				runLog.Info(`[WARNING] "standalone" mode is deprecated. Changing it to "zone". Set KUMA_MODE to "zone" as "standalone" will be removed in the future.`)
-				cfg.Mode = config_core.Zone
-			}
 			kuma_cp.PrintDeprecations(&cfg, cmd.OutOrStdout())
 
 			gracefulCtx, ctx, _ := opts.SetupSignalHandler()
@@ -153,10 +154,6 @@ func newRunCmdWithOpts(opts kuma_cmd.RunCmdOpts) *cobra.Command {
 			}
 			if err := workload_generate.Setup(rt); err != nil {
 				runLog.Error(err, "unable to set up Workload generator")
-				return err
-			}
-			if err := zone.Setup(rt); err != nil {
-				runLog.Error(err, "unable to set up ZoneIngress available services")
 				return err
 			}
 			if err := dns.SetupHostnameGenerator(rt); err != nil {

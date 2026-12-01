@@ -127,12 +127,10 @@ func ZoneProxy() {
 	const ns = "mfi-zoneproxy"
 	const extNs = "mfi-zoneproxy-ext"
 	const mesh = "mfi-zoneproxy"
-	const workload = "zone-egress"
 	const targetedMES = "external-target-mfi-zoneproxy"
 	const untargetedMES = "external-other-mfi-zoneproxy"
 	const demoClient = "demo-client"
 	const externalServer = "external-server"
-	const egressPort = uint32(11102)
 
 	fromDemoClient := client.FromKubernetesPod(ns, demoClient)
 
@@ -194,8 +192,7 @@ func ZoneProxy() {
 			Install(NamespaceWithSidecarInjection(ns)).
 			Install(Namespace(extNs)).
 			Install(Yaml(builders.Mesh().
-				WithName(mesh).
-				WithoutInitialPolicies())).
+				WithName(mesh))).
 			Install(YamlK8s(zoneProxyMeshTrafficPermission(mesh, targetedSNI, untargetedSNI))).
 			Install(Parallel(
 				democlient.Install(democlient.WithNamespace(ns), democlient.WithMesh(mesh)),
@@ -205,11 +202,9 @@ func ZoneProxy() {
 					testserver.WithEchoArgs("echo", "--instance", externalServer),
 				),
 				zoneproxy.Install(
-					zoneproxy.WithName("zp-meshfaultinjection"),
 					zoneproxy.WithNamespace(ns),
 					zoneproxy.WithMesh(mesh),
-					zoneproxy.WithWorkload(workload),
-					zoneproxy.WithEgressPort(egressPort),
+					zoneproxy.WithEgress(),
 				),
 			)).
 			Install(YamlK8s(zoneProxyMeshIdentity(mesh))).

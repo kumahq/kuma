@@ -12,18 +12,16 @@ import (
 	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core"
+	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	"github.com/kumahq/kuma/v3/pkg/core/naming"
-	unified_naming "github.com/kumahq/kuma/v3/pkg/core/naming/unified-naming"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
-	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	bldrs_common "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
 	bldrs_core "github.com/kumahq/kuma/v3/pkg/envoy/builders/core"
 	bldrs_matcher "github.com/kumahq/kuma/v3/pkg/envoy/builders/matcher"
 	bldrs_tls "github.com/kumahq/kuma/v3/pkg/envoy/builders/tls"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/matchers"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	rules_inbound "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/inbound"
 	policies_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
@@ -35,7 +33,6 @@ import (
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_listeners "github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
-	envoy_names "github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
 	xds_tls "github.com/kumahq/kuma/v3/pkg/xds/envoy/tls"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
@@ -54,14 +51,6 @@ func NewPlugin() core_plugins.Plugin {
 	return &plugin{}
 }
 
-func (p plugin) MatchedPolicies(
-	dataplane *core_mesh.DataplaneResource,
-	resources xds_context.Resources,
-	opts ...core_plugins.MatchedPoliciesOption,
-) (core_xds.TypedMatchingPolicies, error) {
-	return matchers.MatchedPolicies(api.MeshTLSType, dataplane, resources, opts...)
-}
-
 func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *core_xds.Proxy) error {
 	if proxy.Dataplane == nil {
 		return nil
@@ -72,42 +61,21 @@ func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *
 		"mesh", ctx.Mesh.Resource.GetMeta().GetName(),
 	)
 
-	switch {
-	case ctx.Mesh.Resource.MTLSEnabled():
-	case proxy.WorkloadIdentity != nil:
-	default:
-		log.V(1).Info("skip applying MeshTLS, mTLS is disabled")
+	if proxy.WorkloadIdentity == nil {
+		log.V(1).Info("skip applying MeshTLS, the proxy has no workload identity")
 		return nil
 	}
 
 	log.V(1).Info("applying")
 
 	policies := proxy.Policies.Dynamic[api.MeshTLSType]
-	// Check if MeshTLS policy or workload identity applies to this Dataplane
-	// - proxy.WorkloadIdentity != nil means the Dataplane has an assigned workload identity
-	// - non empty FromRules or GatewayRules mean a MeshTLS policy applies
-	// If neither condition is true, skip processing to avoid generating unused xDS config
-	switch {
-	case proxy.WorkloadIdentity != nil:
-	case len(policies.FromRules.InboundRules) > 0:
-	case len(policies.GatewayRules.InboundRules) > 0:
-	default:
-		return nil
-	}
 
 	listeners := policies_xds.GatherListeners(rs)
-	clusters := policies_xds.GatherClusters(rs)
 
 	if err := applyToInbounds(rs, policies.FromRules, listeners.Inbound, proxy, ctx); err != nil {
 		return err
 	}
-	if err := applyToOutbounds(policies.FromRules, clusters.Outbound, clusters.OutboundSplit, proxy.Outbounds, ctx); err != nil {
-		return err
-	}
-	if err := applyToGateways(policies.GatewayRules, clusters.Gateway, ctx); err != nil {
-		return err
-	}
-	if err := applyToRealResources(policies.FromRules, rs); err != nil {
+	if err := applyToRealResources(policies, rs); err != nil {
 		return err
 	}
 
@@ -121,22 +89,15 @@ func applyToInbounds(
 	proxy *core_xds.Proxy,
 	ctx xds_context.Context,
 ) error {
-	for _, inbound := range proxy.Dataplane.Spec.GetNetworking().GetInbound() {
-		iface := proxy.Dataplane.Spec.Networking.ToInboundInterface(inbound)
-
-		listenerKey := core_rules.InboundListener{
-			Address: iface.DataplaneIP,
-			Port:    iface.DataplanePort,
-		}
-
-		listener, ok := inboundListeners[listenerKey]
+	return policies_xds.ForEachInbound[api.Conf](proxy.Dataplane, fromRules, func(m policies_xds.InboundMatch[api.Conf]) error {
+		listener, ok := inboundListeners[m.Listener]
 		if !ok {
-			continue
+			return nil
 		}
 
-		conf := rules_inbound.MatchesAllIncomingTraffic[api.Conf](fromRules.InboundRules[listenerKey])
+		conf := m.Conf
 
-		if resource, err := configureListener(proxy, ctx, iface, inbound, conf); err != nil {
+		if resource, err := configureListener(proxy, ctx, m.Interface, m.Inbound, conf); err != nil {
 			return err
 		} else if resource != nil {
 			rs.Remove(envoy_resource.ListenerType, listener.GetName())
@@ -147,7 +108,7 @@ func applyToInbounds(
 			})
 		}
 
-		if resource, err := configureInboundPassthroughListener(proxy, ctx, conf, false); err != nil {
+		if resource, err := configureInboundPassthroughListener(proxy, conf, false); err != nil {
 			return err
 		} else if resource != nil {
 			rs.Remove(envoy_resource.ListenerType, resource.GetName())
@@ -158,7 +119,7 @@ func applyToInbounds(
 			})
 		}
 
-		if resource, err := configureInboundPassthroughListener(proxy, ctx, conf, true); err != nil {
+		if resource, err := configureInboundPassthroughListener(proxy, conf, true); err != nil {
 			return err
 		} else if resource != nil {
 			rs.Remove(envoy_resource.ListenerType, resource.GetName())
@@ -168,88 +129,57 @@ func applyToInbounds(
 				Resource: resource,
 			})
 		}
-	}
 
-	return nil
-}
-
-func applyToOutbounds(
-	fromRules core_rules.FromRules,
-	outboundClusters map[string]*envoy_cluster.Cluster,
-	outboundSplitClusters map[string][]*envoy_cluster.Cluster,
-	outbounds xds_types.Outbounds,
-	ctx xds_context.Context,
-) error {
-	targetedClusters := policies_xds.GatherTargetedClusters(
-		outbounds.Filter(xds_types.NonBackendRefFilter),
-		outboundSplitClusters,
-		outboundClusters,
-	)
-	for cluster, serviceName := range targetedClusters {
-		// we shouldn't modify ExternalService
-		// MeshExternalService has different origin
-		if ctx.Mesh.IsExternalService(serviceName) {
-			continue
-		}
-		// there is only one rule always because we're in `Mesh/Mesh`
-		var conf api.Conf
-		for _, r := range fromRules.InboundRules {
-			conf = rules_inbound.MatchesAllIncomingTraffic[api.Conf](r)
-			break
-		}
-		if err := configureTLSParams(conf, cluster); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func applyToGateways(
-	gatewayRules core_rules.GatewayRules,
-	gatewayClusters map[string]*envoy_cluster.Cluster,
-	ctx xds_context.Context,
-) error {
-	for serviceName, cluster := range gatewayClusters {
-		// we shouldn't modify ExternalService
-		// MeshExternalService has different origin
-		if ctx.Mesh.IsExternalService(serviceName) {
-			continue
-		}
-		// there is only one rule always because we're in `Mesh/Mesh`
-		var conf api.Conf
-		for _, r := range gatewayRules.InboundRules {
-			conf = rules_inbound.MatchesAllIncomingTraffic[api.Conf](r)
-			break
-		}
-
-		if err := configureTLSParams(conf, cluster); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func applyToRealResources(
-	fromRules core_rules.FromRules,
+	policies core_xds.TypedMatchingPolicies,
 	rs *core_xds.ResourceSet,
 ) error {
-	for _, resType := range rs.IndexByOrigin(core_xds.NonMeshExternalService, core_xds.NonGatewayResources) {
-		// there is only one rule always because we're in `Mesh/Mesh`
-		var conf api.Conf
-		for _, r := range fromRules.InboundRules {
-			conf = rules_inbound.MatchesAllIncomingTraffic[api.Conf](r)
-			break
-		}
+	conf, err := allIncomingTrafficConf(policies)
+	if err != nil {
+		return err
+	}
 
+	return policies_xds.ForEachOrigin(rs, func(_ kri.Identifier, resType core_xds.ResourcesByType) error {
 		for _, cluster := range resType[envoy_resource.ClusterType] {
 			if err := configureTLSParams(conf, cluster.Resource.(*envoy_cluster.Cluster)); err != nil {
 				return err
 			}
 		}
+
+		return nil
+	}, core_xds.NonMeshExternalService)
+}
+
+// allIncomingTrafficConf returns the conf that covers every connection, which
+// is what the upstream side of a cluster needs: the policy is always
+// `Mesh/Mesh` here, so any inbound rule carries it.
+//
+// A proxy with no inbounds, a delegated gateway being the case that matters,
+// has no inbound rules at all. Falling back to the policies matched for the
+// whole proxy keeps its clusters configured, instead of leaving them on
+// Envoy's client defaults while the backends they dial are pinned higher.
+func allIncomingTrafficConf(policies core_xds.TypedMatchingPolicies) (api.Conf, error) {
+	for _, rules := range policies.FromRules.InboundRules {
+		return rules_inbound.MatchesAllIncomingTraffic[api.Conf](rules), nil
 	}
 
-	return nil
+	matched := &api.MeshTLSResourceList{}
+	for _, policy := range policies.DataplanePolicies {
+		if err := matched.AddItem(policy); err != nil {
+			return api.Conf{}, err
+		}
+	}
+
+	rules, err := rules_inbound.BuildRules(matched)
+	if err != nil {
+		return api.Conf{}, err
+	}
+
+	return rules_inbound.MatchesAllIncomingTraffic[api.Conf](rules), nil
 }
 
 func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
@@ -266,7 +196,7 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 	version := pointer.Deref(conf.TlsVersion)
 	ciphers := pointer.Deref(conf.TlsCiphers)
 
-	if len(ciphers) > 0 || version.Min != nil || version.Max != nil {
+	if dst.CommonTlsContext.TlsParams == nil {
 		dst.CommonTlsContext.TlsParams = &envoy_tls.TlsParameters{}
 	}
 
@@ -278,9 +208,7 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(version.Min)
 	}
 
-	if version.Max != nil {
-		dst.CommonTlsContext.TlsParams.TlsMaximumProtocolVersion = common_tls.ToTlsVersion(version.Max)
-	}
+	dst.CommonTlsContext.TlsParams.TlsMaximumProtocolVersion = common_tls.ToUpstreamMaxTlsVersion(version.Max)
 
 	logger.V(1).Info("computed outbound tls params", "params", dst.CommonTlsContext.TlsParams)
 
@@ -301,49 +229,35 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 
 func configureInboundPassthroughListener(
 	proxy *core_xds.Proxy,
-	xdsCtx xds_context.Context,
 	conf api.Conf,
 	ipv6 bool,
 ) (envoy_common.NamedResource, error) {
+	// mirror the conditions under which TransparentProxyGenerator emits the
+	// passthrough listener, otherwise we replace a listener that doesn't exist
+	// and point it at a cluster that was never generated
 	tpCfg := proxy.GetTransparentProxy()
-	if tpCfg == nil {
+	if tpCfg == nil || !tpCfg.Redirect.Outbound.Enabled || proxy.Metadata.HasFeature(xds_types.FeatureBindOutbounds) {
 		return nil, nil
 	}
-	caBackend := xdsCtx.Mesh.Resource.GetEnabledCertificateAuthorityBackend()
-	if caBackend == nil && proxy.WorkloadIdentity == nil && !proxy.Metadata.HasFeature(xds_types.FeatureStrictInboundPorts) {
+	if ipv6 && !tpCfg.EnabledIPv6() {
 		return nil, nil
 	}
-	tlsMode := getMeshTLSMode(
-		conf.Mode,
-		proxy.WorkloadIdentity,
-		caBackend,
-	)
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, xdsCtx.Mesh.Resource)
-	nameOrDefault := naming.GetNameOrFallbackFunc(unifiedNaming)
+	tlsMode := getMeshTLSMode(conf.Mode)
 	address := metadata.TransparentAllIPv4
-	inboundName := nameOrDefault(naming.ContextualTransparentProxyName("inbound", 4), metadata.TransparentInboundNameIPv4)
+	inboundName := naming.ContextualTransparentProxyName("inbound", 4)
 	if ipv6 {
-		inboundName = nameOrDefault(naming.ContextualTransparentProxyName("inbound", 6), metadata.TransparentInboundNameIPv6)
+		inboundName = naming.ContextualTransparentProxyName("inbound", 6)
 		address = metadata.TransparentAllIPv6
 	}
-	statPrefix := nameOrDefault(inboundName, "")
+	statPrefix := inboundName
 	switch tlsMode {
-	case api.ModeStrict:
+	case api.ModeStrict, api.ModePermissive:
 		return generator.CreateInboundPassthroughListener(
 			proxy,
 			inboundName,
 			address,
 			tpCfg.Redirect.Inbound.Port.Uint32(),
-			true,
-			statPrefix,
-		)
-	case api.ModePermissive:
-		return generator.CreateInboundPassthroughListener(
-			proxy,
-			inboundName,
-			address,
-			tpCfg.Redirect.Inbound.Port.Uint32(),
-			false,
+			tlsMode == api.ModeStrict,
 			statPrefix,
 		)
 	}
@@ -357,67 +271,34 @@ func configureListener(
 	inbound *mesh_proto.Dataplane_Networking_Inbound,
 	conf api.Conf,
 ) (envoy_common.NamedResource, error) {
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, xdsCtx.Mesh.Resource)
-	getName := naming.GetNameOrFallbackFunc(unifiedNaming)
-
 	inboundContextualID := naming.MustContextualInboundName(proxy.Dataplane, iface.InboundName)
 
-	legacyClusterName := envoy_names.GetLocalClusterName(iface.WorkloadPort)
-	legacyListenerName := envoy_names.GetInboundListenerName(iface.DataplaneIP, iface.DataplanePort)
-
-	listenerName := getName(inboundContextualID, legacyListenerName)
-	statPrefix := getName(inboundContextualID, "")
-	clusterName := getName(inboundContextualID, legacyClusterName)
-
-	listener := envoy_listeners.NewListenerBuilder(proxy.APIVersion, listenerName).
-		Configure(envoy_listeners.InboundListener(iface.DataplaneIP, iface.DataplanePort, core_xds.SocketAddressProtocolTCP, proxy.Metadata.HasFeature(xds_types.FeatureReusePort))).
-		Configure(envoy_listeners.StatPrefix(statPrefix)).
+	listener := envoy_listeners.NewListenerBuilder(proxy.APIVersion, inboundContextualID).
+		Configure(envoy_listeners.InboundListener(iface.DataplaneIP, iface.DataplanePort, core_xds.SocketAddressProtocolTCP)).
+		Configure(envoy_listeners.StatPrefix(inboundContextualID)).
 		Configure(envoy_listeners.TransparentProxying(proxy)).
-		Configure(envoy_listeners.TagsMetadata(inbound.GetTags()))
+		Configure(envoy_listeners.TagsMetadata(generator.InboundListenerTags(proxy.Dataplane, inboundContextualID)))
 
 	downstreamCtx, err := downstreamTLSContext(xdsCtx, proxy, conf)
 	if err != nil {
 		return nil, err
 	}
 
-	protocol := core_meta.ParseProtocol(inbound.GetProtocolFallback())
-	service := inbound.GetService()
-	cluster := policies_xds.NewClusterBuilder().WithName(clusterName).Build()
-	routes := generator.GenerateRoutes(proxy, iface, cluster)
-	ciphers := pointer.Deref(conf.TlsCiphers)
+	protocol := core_meta.ParseProtocol(inbound.GetProtocol())
 
-	filterChainBuilder := func(serverSideMTLS bool) *envoy_listeners.FilterChainBuilder {
-		return generator.FilterChainBuilder(
-			serverSideMTLS,
-			protocol,
-			proxy,
-			clusterName,
-			xdsCtx,
-			iface,
-			service,
-			&routes,
-			conf.TlsVersion,
-			ciphers,
-		)
-	}
-
-	filterChainKumaTLS := filterChainBuilder(true).
+	filterChainKumaTLS := generator.FilterChainBuilder(protocol, proxy, iface).
 		Configure(envoy_listeners.DownstreamTlsContext(downstreamCtx))
 
-	if getMeshTLSMode(
-		conf.Mode,
-		proxy.WorkloadIdentity,
-		xdsCtx.Mesh.Resource.GetEnabledCertificateAuthorityBackend(),
-	) == api.ModeStrict {
+	if getMeshTLSMode(conf.Mode) == api.ModeStrict {
 		return listener.Configure(envoy_listeners.FilterChain(filterChainKumaTLS)).Build()
 	}
 
-	filterChainRawBuffer := filterChainBuilder(false).
+	filterChainRawBuffer := generator.FilterChainBuilder(protocol, proxy, iface).
 		Configure(envoy_listeners.MatchTransportProtocol(core_meta.ProtocolRawBuffer))
 
 	// we need to differentiate between just TLS and Kuma's TLS, because with permissive mode the app
 	// itself might be protected by TLS
-	filterChainTLS := filterChainBuilder(false).
+	filterChainTLS := generator.FilterChainBuilder(protocol, proxy, iface).
 		Configure(envoy_listeners.MatchTransportProtocol(core_meta.ProtocolTLS))
 
 	filterChainKumaTLS.
@@ -464,20 +345,15 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 		}
 	}
 
+	tlsVersion := pointer.Deref(conf.TlsVersion)
+
 	return bldrs_tls.NewDownstreamTLSContext().
 		Configure(
 			bldrs_tls.DownstreamCommonTlsContext(
 				bldrs_tls.NewCommonTlsContext().
 					Configure(bldrs_common.IfNotNil(conf.TlsCiphers, bldrs_tls.CipherSuites)).
-					Configure(bldrs_common.IfNotNil(conf.TlsVersion, func(version common_tls.Version) bldrs_common.Configurer[envoy_tls.CommonTlsContext] {
-						if version.Max != nil {
-							return bldrs_tls.TlsMaxVersion(version.Max)
-						}
-						if version.Min != nil {
-							return bldrs_tls.TlsMinVersion(version.Min)
-						}
-						return nil
-					})).
+					Configure(bldrs_common.If(tlsVersion.Min != nil, bldrs_tls.TlsMinVersion(tlsVersion.Min))).
+					Configure(bldrs_common.If(tlsVersion.Max != nil, bldrs_tls.TlsMaxVersion(tlsVersion.Max))).
 					Configure(
 						bldrs_tls.CombinedCertificateValidationContext(
 							bldrs_tls.NewCombinedCertificateValidationContext().
@@ -507,22 +383,11 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 		Build()
 }
 
-func getMeshTLSMode(
-	confMode *api.Mode,
-	workloadIdentity *core_xds.WorkloadIdentity,
-	caBackend *mesh_proto.CertificateAuthorityBackend,
-) api.Mode {
-	switch {
-	case confMode != nil:
-		// Use the mode defined in the MeshTLS policy configuration
+// getMeshTLSMode resolves the TLS mode of an inbound. Only a MeshTLS policy can
+// select Permissive, everything else defaults to Strict.
+func getMeshTLSMode(confMode *api.Mode) api.Mode {
+	if confMode != nil {
 		return *confMode
-	case workloadIdentity != nil:
-		// If no confMode is set but the workload has an identity, default to strict mode
-		return api.ModeStrict
-	case caBackend != nil && caBackend.Mode == mesh_proto.CertificateAuthorityBackend_PERMISSIVE:
-		// If the CA backend is configured as permissive, use permissive mode
-		return api.ModePermissive
-	default:
-		return api.ModeStrict
 	}
+	return api.ModeStrict
 }

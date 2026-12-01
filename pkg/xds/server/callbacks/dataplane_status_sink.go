@@ -18,14 +18,26 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
-	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	"github.com/kumahq/kuma/v3/pkg/events"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	otelstatus "github.com/kumahq/kuma/v3/pkg/xds/otel/status"
-	"github.com/kumahq/kuma/v3/pkg/xds/secrets"
 )
 
 var sinkLog = core.Log.WithName("xds").WithName("sink")
+
+// MTLSInfo describes the identity certificate currently served to a proxy.
+// It is the source of DataplaneInsight.mTLS.
+type MTLSInfo struct {
+	Expiration time.Time
+	Generation time.Time
+
+	IssuedBackend     string
+	SupportedBackends []string
+
+	// ManagedExternally is set when the certificate is delivered by an external SDS server,
+	// so the control plane doesn't know its lifetime.
+	ManagedExternally bool
+}
 
 type DataplaneInsightSink interface {
 	Start(stop <-chan struct{}) // TODO error
@@ -41,7 +53,7 @@ type DataplaneInsightStore interface {
 		dataplaneType core_model.ResourceType,
 		dataplaneID core_model.ResourceKey,
 		subscription *mesh_proto.DiscoverySubscription,
-		secretsInfo *secrets.Info,
+		mtlsInfo *MTLSInfo,
 		otel *mesh_proto.DataplaneInsight_OpenTelemetry,
 	) error
 }
@@ -49,7 +61,6 @@ type DataplaneInsightStore interface {
 func NewDataplaneInsightSink(
 	xdsMetadata *structpb.Struct,
 	accessor SubscriptionStatusAccessor,
-	secrets secrets.Secrets,
 	otelStatusCache *otelstatus.Cache,
 	newTicker func() *time.Ticker,
 	generationTicker func() *time.Ticker,
@@ -58,28 +69,15 @@ func NewDataplaneInsightSink(
 	eventFactory events.ListenerFactory,
 	roResManager manager.ReadOnlyResourceManager,
 ) DataplaneInsightSink {
-	metadata := core_xds.DataplaneMetadataFromXdsMetadata(xdsMetadata)
-
-	var dpType core_model.ResourceType
-	// If the dataplane was started with a resource YAML, then it will be serialized in
-	// the node metadata and we would know the underlying type directly. Since that
-	// is optional, we can't depend on it here, so we map from the proxy type, which is
-	// guaranteed.
-	switch metadata.GetProxyType() {
-	case mesh_proto.IngressProxyType:
-		dpType = core_mesh.ZoneIngressType
-	case mesh_proto.DataplaneProxyType:
-		dpType = core_mesh.DataplaneType
-	case mesh_proto.EgressProxyType:
-		dpType = core_mesh.ZoneEgressType
-	}
+	// Dataplane is the only proxy type that can connect to the control plane,
+	// so the insight always belongs to a Dataplane.
+	dpType := core_mesh.DataplaneType
 
 	return &dataplaneInsightSink{
 		flushTicker:      newTicker,
 		generationTicker: generationTicker,
 		dataplaneType:    dpType,
 		accessor:         accessor,
-		secrets:          secrets,
 		otelStatusCache:  otelStatusCache,
 		flushBackoff:     flushBackoff,
 		store:            store,
@@ -97,7 +95,6 @@ type dataplaneInsightSink struct {
 	generationTicker func() *time.Ticker
 	dataplaneType    core_model.ResourceType
 	accessor         SubscriptionStatusAccessor
-	secrets          secrets.Secrets
 	otelStatusCache  *otelstatus.Cache
 	store            DataplaneInsightStore
 	flushBackoff     time.Duration
@@ -114,16 +111,11 @@ func (s *dataplaneInsightSink) Start(stop <-chan struct{}) {
 	defer generationTicker.Stop()
 
 	var lastStoredState *mesh_proto.DiscoverySubscription
-	var lastStoredSecretsInfo *secrets.Info
+	var lastStoredMTLSInfo *MTLSInfo
 	var lastStoredOtel *mesh_proto.DataplaneInsight_OpenTelemetry
 	var lastEvent *events.WorkloadIdentityChangedEvent
 	var generation uint32
 
-	proxyType, err := core_mesh.ProxyTypeFromResourceType(s.dataplaneType)
-	if err != nil {
-		sinkLog.Error(err, "failed to create dataplaneInsightSink")
-		return
-	}
 	dataplaneID, _ := s.accessor.GetStatus()
 	listener := s.eventFactory.Subscribe(func(event events.Event) bool {
 		if e, ok := event.(events.WorkloadIdentityChangedEvent); ok && e.ResourceKey == dataplaneID {
@@ -136,26 +128,26 @@ func (s *dataplaneInsightSink) Start(stop <-chan struct{}) {
 	flush := func(closing bool, event *events.WorkloadIdentityChangedEvent) {
 		ctx := context.TODO()
 		dataplaneID, currentState := s.accessor.GetStatus()
-		var secretsInfo *secrets.Info
+		var mtlsInfo *MTLSInfo
 		switch {
-		case event != nil && event.Operation == events.Delete:
-			secretsInfo = nil
-			// we don't need to store event once delete
-			lastEvent = nil
 		case event != nil && event.Operation == events.Create:
-			secretsInfo = &secrets.Info{
+			mtlsInfo = &MTLSInfo{
 				IssuedBackend: event.Origin.String(),
 			}
 			if event.ExpirationTime != nil && event.GenerationTime != nil {
-				secretsInfo.Expiration = pointer.Deref(event.ExpirationTime)
-				secretsInfo.Generation = pointer.Deref(event.GenerationTime)
-				secretsInfo.SupportedBackends = s.listMeshTrustBackends(ctx, dataplaneID.Mesh)
+				mtlsInfo.Expiration = pointer.Deref(event.ExpirationTime)
+				mtlsInfo.Generation = pointer.Deref(event.GenerationTime)
+				mtlsInfo.SupportedBackends = s.listMeshTrustBackends(ctx, dataplaneID.Mesh)
 			} else {
-				secretsInfo.ManagedExternally = true
+				mtlsInfo.ManagedExternally = true
 			}
 			lastEvent = event
 		default:
-			secretsInfo = s.secrets.Info(proxyType, dataplaneID)
+			// Either the proxy has no workload identity or it was just removed,
+			// in both cases the insight must not advertise a certificate.
+			mtlsInfo = nil
+			// we don't need to store event once delete
+			lastEvent = nil
 		}
 		select {
 		case <-generationTicker.C:
@@ -171,13 +163,11 @@ func (s *dataplaneInsightSink) Start(stop <-chan struct{}) {
 			sinkLog.V(1).Info("OTel status changed", "dataplaneID", dataplaneID)
 		}
 
-		if proto.Equal(currentState, lastStoredState) && secretsInfo == lastStoredSecretsInfo && !otelChanged {
-			// We compare secretsInfo and lastStoredSecretsInfo as pointers. It makes sense to short-circuit if flush() runs
-			// on tick without events and we're picking exactly the same secreetsInfo structure from the cachedCerts cache.
+		if proto.Equal(currentState, lastStoredState) && reflect.DeepEqual(mtlsInfo, lastStoredMTLSInfo) && !otelChanged {
 			return
 		}
 
-		if err := s.store.Upsert(ctx, s.xdsMetadata, s.dataplaneType, dataplaneID, currentState, secretsInfo, otel); err != nil {
+		if err := s.store.Upsert(ctx, s.xdsMetadata, s.dataplaneType, dataplaneID, currentState, mtlsInfo, otel); err != nil {
 			switch {
 			case closing:
 				// When XDS stream is closed, Dataplane Status Tracker executes OnStreamClose which closes stop channel
@@ -199,7 +189,7 @@ func (s *dataplaneInsightSink) Start(stop <-chan struct{}) {
 		} else {
 			sinkLog.V(1).Info("DataplaneInsight saved", "dataplaneID", dataplaneID, "subscription", currentState)
 			lastStoredState = currentState
-			lastStoredSecretsInfo = secretsInfo
+			lastStoredMTLSInfo = mtlsInfo
 			lastStoredOtel = otel
 		}
 	}
@@ -263,22 +253,10 @@ func (s *dataplaneInsightStore) Upsert(
 	dataplaneType core_model.ResourceType,
 	dataplaneID core_model.ResourceKey,
 	subscription *mesh_proto.DiscoverySubscription,
-	secretsInfo *secrets.Info,
+	mtlsInfo *MTLSInfo,
 	otel *mesh_proto.DataplaneInsight_OpenTelemetry,
 ) error {
 	switch dataplaneType {
-	case core_mesh.ZoneIngressType:
-		return manager.Upsert(ctx, s.resManager, dataplaneID, core_mesh.NewZoneIngressInsightResource(), func(resource core_model.Resource) error {
-			insight := resource.(*core_mesh.ZoneIngressInsightResource)
-			insight.Spec.Metadata = xdsMetadata
-			return insight.Spec.UpdateSubscription(subscription)
-		})
-	case core_mesh.ZoneEgressType:
-		return manager.Upsert(ctx, s.resManager, dataplaneID, core_mesh.NewZoneEgressInsightResource(), func(resource core_model.Resource) error {
-			insight := resource.(*core_mesh.ZoneEgressInsightResource)
-			insight.Spec.Metadata = xdsMetadata
-			return insight.Spec.UpdateSubscription(subscription)
-		})
 	case core_mesh.DataplaneType:
 		return manager.Upsert(ctx, s.resManager, dataplaneID, core_mesh.NewDataplaneInsightResource(), func(resource core_model.Resource) error {
 			insight := resource.(*core_mesh.DataplaneInsightResource)
@@ -288,13 +266,13 @@ func (s *dataplaneInsightStore) Upsert(
 
 			insight.Spec.Metadata = xdsMetadata
 			insight.Spec.OpenTelemetry = otel
-			if secretsInfo == nil { // it means mTLS was disabled, we need to clear stats
+			if mtlsInfo == nil { // it means the proxy has no identity, we need to clear stats
 				insight.Spec.MTLS = nil
 			} else if insight.Spec.MTLS == nil ||
-				(!secretsInfo.ManagedExternally && !insight.Spec.MTLS.CertificateExpirationTime.AsTime().Equal(secretsInfo.Expiration)) ||
-				insight.Spec.MTLS.IssuedBackend != secretsInfo.IssuedBackend ||
-				!reflect.DeepEqual(insight.Spec.MTLS.SupportedBackends, secretsInfo.SupportedBackends) {
-				if err := insight.Spec.UpdateCert(secretsInfo.Generation, secretsInfo.Expiration, secretsInfo.IssuedBackend, secretsInfo.SupportedBackends, secretsInfo.ManagedExternally); err != nil {
+				(!mtlsInfo.ManagedExternally && !insight.Spec.MTLS.CertificateExpirationTime.AsTime().Equal(mtlsInfo.Expiration)) ||
+				insight.Spec.MTLS.IssuedBackend != mtlsInfo.IssuedBackend ||
+				!reflect.DeepEqual(insight.Spec.MTLS.SupportedBackends, mtlsInfo.SupportedBackends) {
+				if err := insight.Spec.UpdateCert(mtlsInfo.Generation, mtlsInfo.Expiration, mtlsInfo.IssuedBackend, mtlsInfo.SupportedBackends, mtlsInfo.ManagedExternally); err != nil {
 					return err
 				}
 			}

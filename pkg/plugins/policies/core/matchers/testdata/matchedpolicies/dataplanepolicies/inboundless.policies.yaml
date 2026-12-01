@@ -1,0 +1,29 @@
+---
+type: MeshTimeout
+name: mt1
+mesh: default
+spec:
+  targetRef:
+    kind: Mesh
+  to:
+    - targetRef:
+        kind: Mesh
+      default:
+        http:
+          requestTimeout: 2s
+---
+type: MeshTimeout
+name: mt1
+mesh: default
+spec:
+  targetRef:
+    kind: Dataplane
+    labels:
+      app: kong
+  to:
+    - targetRef:
+        kind: Mesh
+      default:
+        http:
+          requestTimeout: 2s
+

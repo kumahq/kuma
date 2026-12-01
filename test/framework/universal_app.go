@@ -343,8 +343,7 @@ func (s *UniversalApp) CreateSpireAgent(
 
 func (s *UniversalApp) CreateDP(
 	token, cpAddress, name, mesh, ip, dpyaml string,
-	builtindns bool,
-	proxyType string,
+	builtinDNS bool,
 	concurrency int,
 	envsMap map[string]string,
 	transparent bool,
@@ -391,7 +390,7 @@ cp %s/envoy /usr/bin/envoy
 		extraArgs := []string{
 			"--kuma-dp-user", "kuma-dp",
 		}
-		if builtindns {
+		if builtinDNS {
 			// Default: use --redirect-dns (original behavior)
 			// Override: set KUMA_TP_REDIRECT_ALL_DNS_TRAFFIC=true to use --redirect-all-dns-traffic
 			if envsMap["KUMA_TP_REDIRECT_ALL_DNS_TRAFFIC"] == "true" {
@@ -410,6 +409,17 @@ cp %s/envoy /usr/bin/envoy
 		"--cp-address=" + cpAddress,
 		"--dataplane-token-file=/kuma/token-" + name,
 		"--binary-path", "/usr/local/bin/envoy",
+	}
+
+	if transparent {
+		if dpVersion != "" && !Config.IPV6 {
+			// older kuma-dp binds its DNS proxy to ::1 in dual-stack mode, which fails with IPv6 disabled
+			tpCfgPath := fmt.Sprintf("/kuma/tproxy-%s.yaml", name)
+			_, _ = fmt.Fprintf(cmd, "echo 'ipFamilyMode: ipv4' > %s\n", tpCfgPath)
+			args = append(args, "--transparent-proxy-config="+tpCfgPath)
+		} else {
+			args = append(args, "--transparent-proxy")
+		}
 	}
 
 	if dpyaml != "" {
@@ -433,12 +443,8 @@ EOF
 		args = append(args, "--concurrency", strconv.Itoa(concurrency))
 	}
 
-	if builtindns {
+	if builtinDNS {
 		args = append(args, "--dns-enabled")
-	}
-
-	if proxyType != "" {
-		args = append(args, "--proxy-type", proxyType)
 	}
 
 	if Config.Debug {

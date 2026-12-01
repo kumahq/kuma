@@ -31,9 +31,8 @@ var _ = Describe("MeshServiceController", func() {
 	var reconciler kube_reconcile.Reconciler
 
 	type testCase struct {
-		inputFile           string
-		outputFile          string
-		inboundTagsDisabled bool
+		inputFile  string
+		outputFile string
 	}
 
 	DescribeTable("should reconcile service",
@@ -68,11 +67,10 @@ var _ = Describe("MeshServiceController", func() {
 				Build()
 
 			reconciler = &MeshServiceReconciler{
-				Client:              kubeClient,
-				Log:                 logr.Discard(),
-				Scheme:              k8sClientScheme,
-				EventRecorder:       kube_events.NewFakeRecorder(10),
-				InboundTagsDisabled: given.inboundTagsDisabled,
+				Client:        kubeClient,
+				Log:           logr.Discard(),
+				Scheme:        k8sClientScheme,
+				EventRecorder: kube_events.NewFakeRecorder(10),
 			}
 
 			key := kube_types.NamespacedName{
@@ -106,13 +104,9 @@ var _ = Describe("MeshServiceController", func() {
 			inputFile:  "04.resources.yaml",
 			outputFile: "04.meshservice.yaml",
 		}),
-		Entry("service for kuma gateway", testCase{
-			inputFile:  "05.resources.yaml",
-			outputFile: "05.meshservice.yaml",
-		}),
-		Entry("service for delegated gateway (annotation on Pod)", testCase{
-			inputFile:  "06.resources.yaml",
-			outputFile: "06.meshservice.yaml",
+		Entry("service backed by pods", testCase{
+			inputFile:  "07.resources.yaml",
+			outputFile: "07.meshservice.yaml",
 		}),
 		Entry("service for headless Service", testCase{
 			inputFile:  "headless.resources.yaml",
@@ -122,14 +116,13 @@ var _ = Describe("MeshServiceController", func() {
 			inputFile:  "ignore.resources.yaml",
 			outputFile: "ignore.meshservice.yaml",
 		}),
-		Entry("headless gateway service is unaffected by meshServices.mode", testCase{
-			inputFile:  "headless-gateway-disabled.resources.yaml",
-			outputFile: "headless-gateway-disabled.meshservice.yaml",
+		Entry("headless service with pre-existing MeshServices", testCase{
+			inputFile:  "headless-preexisting.resources.yaml",
+			outputFile: "headless-preexisting.meshservice.yaml",
 		}),
-		Entry("with InboundTagsDisabled enabled", testCase{
-			inputFile:           "skip-inbound-tags.resources.yaml",
-			outputFile:          "skip-inbound-tags.meshservice.yaml",
-			inboundTagsDisabled: true,
+		Entry("with Service selector matching Pod labels", testCase{
+			inputFile:  "skip-inbound-tags.resources.yaml",
+			outputFile: "skip-inbound-tags.meshservice.yaml",
 		}),
 	)
 })

@@ -11,7 +11,7 @@ type MeshProxyPatch struct {
 	// TargetRef is a reference to the resource the policy takes an effect on.
 	// The resource could be either a real store object or virtual resource
 	// defined inplace.
-	TargetRef *common_api.TargetRef `json:"targetRef,omitempty"`
+	TargetRef *common_api.TopLevelTargetRef `json:"targetRef,omitempty"`
 
 	// Default is a configuration specific to the group of destinations
 	// referenced in 'targetRef'.
@@ -38,7 +38,9 @@ type Modification struct {
 	VirtualHost *VirtualHostMod `json:"virtualHost,omitempty"`
 }
 
-// ModOperation is modification operation on Envoy's resource.
+// ModOperation is modification operation on Envoy's resource. It carries no
+// enum of its own: the operations a modification accepts depend on the Envoy
+// resource it targets, so each field declares the subset it allows.
 type ModOperation string
 
 const (
@@ -72,6 +74,14 @@ type ClusterMod struct {
 	// +kubebuilder:validation:Enum=Add;Remove;Patch
 	Operation ModOperation `json:"operation"`
 	// Value of xDS resource in YAML format to add or patch.
+	//
+	// Patch merges the value into the matched cluster, and repeated fields are
+	// appended to what the cluster already has. Circuit breaker thresholds are
+	// the exception: Envoy resolves them by routing priority and ignores every
+	// threshold after the first one of a given priority, so appending would be
+	// dead config. They are merged into the existing threshold with the same
+	// priority instead, and a value listing one priority twice keeps only the
+	// first entry.
 	Value *string `json:"value,omitempty"`
 	// JsonPatches specifies list of jsonpatches to apply to on Envoy's Cluster
 	// resource
@@ -215,8 +225,7 @@ type HTTPFilterMatch struct {
 // referenced in HTTP Connection Manager in a Listener resource.
 type VirtualHostMod struct {
 	// Match is a set of conditions that have to be matched for modification operation to happen.
-	// +kuma:nolint // https://github.com/kumahq/kuma/issues/14107
-	Match *VirtualHostMatch `json:"match"`
+	Match VirtualHostMatch `json:"match"`
 	// Operation to execute on matched listener.
 	// +kubebuilder:validation:Enum=Add;Remove;Patch
 	Operation ModOperation `json:"operation"`

@@ -6,7 +6,6 @@ import (
 	config_store "github.com/kumahq/kuma/v3/pkg/config/core/resources/store"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/providers"
-	core_system "github.com/kumahq/kuma/v3/pkg/core/resources/apis/system"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	core_runtime "github.com/kumahq/kuma/v3/pkg/core/runtime"
@@ -14,7 +13,6 @@ import (
 	util_xds "github.com/kumahq/kuma/v3/pkg/util/xds"
 	"github.com/kumahq/kuma/v3/pkg/xds/cache/cla"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
-	"github.com/kumahq/kuma/v3/pkg/xds/secrets"
 	v3 "github.com/kumahq/kuma/v3/pkg/xds/server/v3"
 )
 
@@ -25,10 +23,7 @@ var (
 		core_mesh.DataplaneOverviewType: true,
 	}
 	HashMeshIncludedGlobalResources = map[core_model.ResourceType]bool{
-		core_system.GlobalSecretType: true,
-		core_mesh.ZoneIngressType:    true,
-		core_mesh.ZoneEgressType:     true,
-		core_mesh.MeshType:           true,
+		core_mesh.MeshType: true,
 	}
 )
 
@@ -57,12 +52,7 @@ func RegisterXDS(rt core_runtime.Runtime) error {
 		return err
 	}
 
-	idProvider, err := secrets.NewIdentityProvider(rt.CaManagers(), rt.Metrics())
-	if err != nil {
-		return err
-	}
-
-	// Shared across the legacy mTLS and MeshIdentity issuance paths so a single
+	// Shared by every MeshIdentity issuance path so a single
 	// failing/misconfigured backend is throttled consistently.
 	maxBackoff := rt.Config().General.CertGenerationMaxBackoff.Duration
 	issuanceLimiter, err := issuer.NewLimiter(issuer.Config{
@@ -75,27 +65,15 @@ func RegisterXDS(rt core_runtime.Runtime) error {
 		return err
 	}
 
-	secrets, err := secrets.NewSecrets(
-		rt.CAProvider(),
-		idProvider,
-		rt.Metrics(),
-		issuanceLimiter,
-	)
-	if err != nil {
-		return err
-	}
-
 	systemNamespace := ""
 	if rt.Config().Store.Type == config_store.KubernetesStore {
 		systemNamespace = rt.Config().Store.Kubernetes.SystemNamespace
 	}
 	envoyCpCtx := &xds_context.ControlPlaneContext{
-		CLACache:            claCache,
-		Secrets:             secrets,
-		IdentityManager:     providers.NewIdentityProviderManager(rt.IdentityProviders(), rt.EventBus(), issuanceLimiter),
-		Zone:                rt.Config().Multizone.Zone.Name,
-		SystemNamespace:     systemNamespace,
-		InboundTagsDisabled: rt.Config().Experimental.InboundTagsDisabled,
+		CLACache:        claCache,
+		IdentityManager: providers.NewIdentityProviderManager(rt.IdentityProviders(), rt.EventBus(), issuanceLimiter),
+		Zone:            rt.Config().Multizone.Zone.Name,
+		SystemNamespace: systemNamespace,
 	}
 
 	if err := v3.RegisterXDS(statsCallbacks, rt.XDS().Metrics, envoyCpCtx, rt); err != nil {

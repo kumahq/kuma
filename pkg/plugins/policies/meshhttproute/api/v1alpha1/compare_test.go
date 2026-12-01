@@ -61,7 +61,7 @@ var _ = Describe("SortRules", func() {
 		Headers: &[]common_api.HeaderMatch{{
 			Type:  pointer.To(common_api.HeaderMatchExact),
 			Name:  "header",
-			Value: "value",
+			Value: pointer.To(common_api.HeaderValue("value")),
 		}},
 	}
 	exactSingleHeaderMatch := api.Match{
@@ -72,7 +72,7 @@ var _ = Describe("SortRules", func() {
 		Headers: &[]common_api.HeaderMatch{{
 			Type:  pointer.To(common_api.HeaderMatchExact),
 			Name:  "header",
-			Value: "value",
+			Value: pointer.To(common_api.HeaderValue("value")),
 		}},
 	}
 	exactDoubleHeaderMatch := api.Match{
@@ -83,11 +83,11 @@ var _ = Describe("SortRules", func() {
 		Headers: &[]common_api.HeaderMatch{{
 			Type:  pointer.To(common_api.HeaderMatchExact),
 			Name:  "header",
-			Value: "value",
+			Value: pointer.To(common_api.HeaderValue("value")),
 		}, {
 			Type:  pointer.To(common_api.HeaderMatchExact),
 			Name:  "other-header",
-			Value: "other-value",
+			Value: pointer.To(common_api.HeaderValue("other-value")),
 		}},
 	}
 	It("handles base cases", func() {
@@ -128,6 +128,66 @@ var _ = Describe("SortRules", func() {
 		})).To(Equal([]api.Match{
 			prefixMatch,
 			singleHeaderMatch,
+		}))
+	})
+	It("treats a match without a path as PathPrefix /", func() {
+		rootPrefixMatch := api.Match{
+			Path: &api.PathMatch{
+				Type:  api.PathPrefix,
+				Value: "/",
+			},
+		}
+		Expect(sort([]api.Match{
+			rootPrefixMatch,
+			singleHeaderMatch,
+		})).To(Equal([]api.Match{
+			singleHeaderMatch,
+			rootPrefixMatch,
+		}))
+		Expect(sort([]api.Match{
+			rootPrefixMatch,
+			methodMatch,
+		})).To(Equal([]api.Match{
+			methodMatch,
+			rootPrefixMatch,
+		}))
+		queryParamMatch := api.Match{
+			QueryParams: &[]api.QueryParamsMatch{{
+				Type:  api.ExactQueryMatch,
+				Name:  "param",
+				Value: "value",
+			}},
+		}
+		Expect(sort([]api.Match{
+			rootPrefixMatch,
+			queryParamMatch,
+		})).To(Equal([]api.Match{
+			queryParamMatch,
+			rootPrefixMatch,
+		}))
+		// Equal on every criterion, so input order is kept.
+		Expect(sort([]api.Match{
+			{},
+			rootPrefixMatch,
+		})).To(Equal([]api.Match{
+			{},
+			rootPrefixMatch,
+		}))
+		Expect(sort([]api.Match{
+			rootPrefixMatch,
+			{},
+		})).To(Equal([]api.Match{
+			rootPrefixMatch,
+			{},
+		}))
+		// Regex ordering is implementation-specific in Gateway API; a prefix,
+		// including the implied root prefix, ranks above any regex.
+		Expect(sort([]api.Match{
+			regexMatch,
+			singleHeaderMatch,
+		})).To(Equal([]api.Match{
+			singleHeaderMatch,
+			regexMatch,
 		}))
 	})
 	It("handles AND matches", func() {

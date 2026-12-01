@@ -17,14 +17,10 @@ import (
 func Matches() {
 	meshName := "mal-matches"
 	externalServiceName := "mal-matches-ext"
-	egressDP := "zone-proxy-egress"
+	egressDP := zoneproxy.EgressName(meshName)
 	demoClient1 := "demo-client-1"
 	demoClient2 := "demo-client-2"
 	testServer := "test-server"
-
-	dppEnvs := map[string]string{
-		"KUMA_DATAPLANE_RUNTIME_UNIFIED_RESOURCE_NAMING_ENABLED": "true",
-	}
 
 	var zoneName, tcpSinkDockerName, externalServiceDockerName, demoClient1SpiffeID, demoClient2SpiffeID string
 
@@ -35,8 +31,7 @@ func Matches() {
 
 		Expect(NewClusterSetup().
 			Install(Yaml(builders.Mesh().
-				WithName(meshName).
-				WithoutInitialPolicies())).
+				WithName(meshName))).
 			Install(YamlUniversal(fmt.Sprintf(`
 type: MeshIdentity
 name: identity
@@ -86,9 +81,7 @@ spec:
 `, meshName, externalServiceDockerName))).
 			Install(zoneproxy.Install(
 				zoneproxy.WithMesh(meshName),
-				zoneproxy.WithEgressPort(11102),
-				zoneproxy.WithWorkload(egressDP),
-				zoneproxy.WithDpEnvs(dppEnvs),
+				zoneproxy.WithEgress(),
 			)).
 			Install(TcpSinkUniversal(AppModeTcpSink, WithDockerContainerName(tcpSinkDockerName))).
 			Install(TestServerExternalServiceUniversal(externalServiceName, 80, false,
@@ -96,17 +89,14 @@ spec:
 			Install(DemoClientUniversal(demoClient1, meshName,
 				WithTransparentProxy(true),
 				WithWorkload(demoClient1),
-				WithDpEnvs(dppEnvs),
 			)).
 			Install(DemoClientUniversal(demoClient2, meshName,
 				WithTransparentProxy(true),
 				WithWorkload(demoClient2),
-				WithDpEnvs(dppEnvs),
 			)).
 			Install(TestServerUniversal(testServer, meshName,
 				WithArgs([]string{"echo", "--instance", testServer}),
 				WithWorkload(testServer),
-				WithDpEnvs(dppEnvs),
 			)).
 			Setup(universal.Cluster)).To(Succeed())
 
@@ -129,7 +119,8 @@ mesh: %s
 spec:
   targetRef:
     kind: Dataplane
-    name: %s
+    labels:
+      kuma.io/workload: %s
   rules:
     - matches:
         - spiffeID:
@@ -171,7 +162,8 @@ mesh: %s
 spec:
   targetRef:
     kind: Dataplane
-    name: %s
+    labels:
+      kuma.io/workload: %s
   rules:
     - matches:
         - spiffeID:

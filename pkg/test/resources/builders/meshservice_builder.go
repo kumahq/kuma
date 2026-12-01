@@ -67,17 +67,6 @@ func (m *MeshServiceBuilder) WithDataplaneRefNameSelector(name string) *MeshServ
 	return m
 }
 
-func (m *MeshServiceBuilder) WithDataplaneTagsSelector(selector map[string]string) *MeshServiceBuilder {
-	m.res.Spec.Selector = v1alpha1.Selector{
-		DataplaneTags: &selector,
-	}
-	return m
-}
-
-func (m *MeshServiceBuilder) WithDataplaneTagsSelectorKV(selectorKV ...string) *MeshServiceBuilder {
-	return m.WithDataplaneTagsSelector(TagsKVToMap(selectorKV))
-}
-
 func (m *MeshServiceBuilder) WithDataplaneLabelsSelector(selector map[string]string) *MeshServiceBuilder {
 	m.res.Spec.Selector = v1alpha1.Selector{
 		DataplaneLabels: &common_api.LabelSelector{
@@ -85,6 +74,10 @@ func (m *MeshServiceBuilder) WithDataplaneLabelsSelector(selector map[string]str
 		},
 	}
 	return m
+}
+
+func (m *MeshServiceBuilder) WithDataplaneLabelsSelectorKV(selectorKV ...string) *MeshServiceBuilder {
+	return m.WithDataplaneLabelsSelector(TagsKVToMap(selectorKV))
 }
 
 func (m *MeshServiceBuilder) AddIntPort(port, target int32, protocol core_meta.Protocol) *MeshServiceBuilder {
@@ -112,9 +105,9 @@ func (m *MeshServiceBuilder) AddIntPortWithName(port, target int32, protocol cor
 	return m
 }
 
-func (m *MeshServiceBuilder) AddServiceTagIdentity(identity string) *MeshServiceBuilder {
+func (m *MeshServiceBuilder) AddSpiffeIDIdentity(identity string) *MeshServiceBuilder {
 	m.res.Spec.Identities = pointer.To(append(pointer.Deref(m.res.Spec.Identities), v1alpha1.MeshServiceIdentity{
-		Type:  v1alpha1.MeshServiceIdentityServiceTagType,
+		Type:  v1alpha1.MeshServiceIdentitySpiffeIDType,
 		Value: identity,
 	}))
 	return m
@@ -141,6 +134,15 @@ func (m *MeshServiceBuilder) WithoutVIP() *MeshServiceBuilder {
 
 func (m *MeshServiceBuilder) WithTLSStatus(status v1alpha1.TLSStatus) *MeshServiceBuilder {
 	m.res.Status.TLS.Status = status
+	return m
+}
+
+func (m *MeshServiceBuilder) WithDataplaneProxies(connected, healthy, total int) *MeshServiceBuilder {
+	m.res.Status.DataplaneProxies = v1alpha1.DataplaneProxies{
+		Connected: connected,
+		Healthy:   healthy,
+		Total:     total,
+	}
 	return m
 }
 

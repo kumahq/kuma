@@ -49,19 +49,6 @@ spec:
 `, Config.KumaNamespace))).
 			Setup(kubernetes.Cluster)
 		Expect(err).ToNot(HaveOccurred())
-
-		// Delete the default meshretry policy
-		Expect(DeleteMeshPolicyOrError(
-			kubernetes.Cluster,
-			meshretry_api.MeshRetryResourceTypeDescriptor,
-			fmt.Sprintf("mesh-retry-all-%s", mesh),
-		)).To(Succeed())
-
-		Expect(DeleteMeshPolicyOrError(
-			kubernetes.Cluster,
-			v1alpha1.MeshCircuitBreakerResourceTypeDescriptor,
-			fmt.Sprintf("mesh-circuit-breaker-all-%s", mesh),
-		)).To(Succeed())
 	})
 
 	AfterEachFailure(func() {
@@ -134,8 +121,9 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
-        namespace: %s
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
       default:
         connectionLimits:
           maxConnectionPools: 1
@@ -198,8 +186,9 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
-        namespace: %s
+        labels:
+          kuma.io/display-name: test-server
+          k8s.kuma.io/namespace: %s
       default:
         connectionLimits:
           maxConnectionPools: 1

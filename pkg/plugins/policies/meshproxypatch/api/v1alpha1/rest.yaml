@@ -79,6 +79,46 @@ paths:
         '404':
           $ref: "../../base/specs/common/error_schema.yaml#/components/responses/NotFound"
   /meshes/{mesh}/meshproxypatches:
+    post:
+      operationId: postMeshProxyPatch
+      summary: Creates MeshProxyPatch entity
+      description: Creates a resource using the name in the body. An existing resource is never modified. Requires Kuma 3.0 or later.
+      tags: ["MeshProxyPatch"]
+      parameters:
+        - in: path
+          name: mesh
+          schema:
+            type: string
+          required: true
+          description: name of the mesh
+      requestBody:
+        description: Resource to create
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeshProxyPatchItem'
+      responses:
+        '201':
+          $ref: '#/components/responses/MeshProxyPatchCreateOrUpdateSuccessResponse'
+        '400':
+          description: Invalid resource
+          content:
+            application/json:
+              schema:
+                $ref: "../../base/specs/common/error_schema.yaml#/components/schemas/Error"
+        '404':
+          description: Parent mesh not found
+          content:
+            application/json:
+              schema:
+                $ref: "../../base/specs/common/error_schema.yaml#/components/schemas/NotFoundError"
+        '409':
+          description: A resource with this identity already exists
+          content:
+            application/json:
+              schema:
+                $ref: "../../base/specs/common/error_schema.yaml#/components/schemas/Error"
     get:
       operationId: getMeshProxyPatchList
       summary: Returns a list of MeshProxyPatch in the mesh.
@@ -138,6 +178,9 @@ components:
           description: 'Mesh is the name of the Kuma mesh this resource belongs to. It may be omitted for cluster-scoped resources.'
           type: string
           default: default
+          # keep in sync with core_mesh.MeshNamePattern / MaxNameLength
+          pattern: '^[0-9a-z-_.]*$'
+          maxLength: 253
         kri:
           description: 'A unique identifier for this resource instance used by internal tooling and integrations. Typically derived from resource attributes and may be used for cross-references or indexing'
           type: string
@@ -146,6 +189,9 @@ components:
         name:
           description: 'Name of the Kuma resource'
           type: string
+          # keep in sync with core_mesh.NamePattern / MaxNameLength
+          pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+          maxLength: 253
         labels:
           additionalProperties:
             type: string
@@ -227,7 +273,16 @@ components:
                               - Patch
                             type: string
                           value:
-                            description: Value of xDS resource in YAML format to add or patch.
+                            description: |-
+                              Value of xDS resource in YAML format to add or patch.
+
+                              Patch merges the value into the matched cluster, and repeated fields are
+                              appended to what the cluster already has. Circuit breaker thresholds are
+                              the exception: Envoy resolves them by routing priority and ignores every
+                              threshold after the first one of a given priority, so appending would be
+                              dead config. They are merged into the existing threshold with the same
+                              priority instead, and a value listing one priority twice keeps only the
+                              first entry.
                             type: string
                         required:
                           - operation
@@ -556,56 +611,21 @@ components:
                   description: Kind of the referenced resource
                   enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                   type: string
                 labels:
                   additionalProperties:
                     type: string
                   description: |-
-                    Labels are used to select group of MeshServices that match labels. Either Labels or
-                    Name and Namespace can be used.
+                    Labels are used to select referenced real resources and to carry legacy
+                    service identity when a common TargetRef must still target old
+                    service-tag based paths.
                   type: object
-                mesh:
-                  description: Mesh is reserved for future use to identify cross mesh resources.
-                  type: string
-                name:
-                  description: |-
-                    Name of the referenced resource. Can only be used with kinds: `MeshService`
-                    and `MeshServiceSubset`
-                  type: string
-                namespace:
-                  description: |-
-                    Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                    will be targeted.
-                  type: string
-                proxyTypes:
-                  description: |-
-                    ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                    all data plane types are targeted by the policy.
-                  items:
-                    enum:
-                      - Sidecar
-                      - Gateway
-                    type: string
-                  type: array
                 sectionName:
                   description: |-
                     SectionName is used to target specific section of resource.
                     For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                   type: string
-                tags:
-                  additionalProperties:
-                    type: string
-                  description: |-
-                    Tags used to select a subset of proxies by tags. Can only be used with kinds
-                    `MeshSubset` and `MeshServiceSubset`
-                  type: object
               required:
                 - kind
               type: object
@@ -617,13 +637,13 @@ components:
           type: string
           description: 'Time at which the resource was created'
           format: date-time
-          example: '0001-01-01T00:00:00Z'
+          example: '1901-01-01T00:00:00.000Z'
         modificationTime:
           readOnly: true
           type: string
           description: 'Time at which the resource was updated'
           format: date-time
-          example: '0001-01-01T00:00:00Z'
+          example: '1901-01-01T00:00:00.000Z'
   responses:
     MeshProxyPatchItem:
       description: Successful response
@@ -637,6 +657,7 @@ components:
         application/json:
           schema:
             type: object
+            required: [total, items, next]
             properties:
               items:
                 type: array
@@ -646,8 +667,10 @@ components:
                 type: number
                 description: The total number of entities
               next:
-                type: string
-                description: URL to the next page
+                type:
+                  - string
+                  - 'null'
+                description: URL to the next page, or null when this is the last page
     MeshProxyPatchCreateOrUpdateSuccessResponse:
       description: Successful response
       content:

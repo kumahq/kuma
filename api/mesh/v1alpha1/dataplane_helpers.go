@@ -3,7 +3,6 @@ package v1alpha1
 import (
 	"encoding"
 	"fmt"
-	"maps"
 	"net"
 	"reflect"
 	"sort"
@@ -18,13 +17,12 @@ const (
 	K8sKumaIOPrefix = "k8s.kuma.io/"
 )
 
-// WildcardHostname matches any hostname when used in hostname-based matching.
-const WildcardHostname = "*"
+// DefaultOutboundAddress is the address an outbound listener is bound to when
+// the Dataplane does not set one explicitly.
+const DefaultOutboundAddress = "127.0.0.1"
 
 const (
 	KubeNamespaceTag = "k8s.kuma.io/namespace"
-	KubeServiceTag   = "k8s.kuma.io/service-name"
-	KubePortTag      = "k8s.kuma.io/service-port"
 	// KDSSyncLabel a label that controls properties of the KDS sync.
 	// currently only disabled/enabled is supported
 	KDSSyncLabel = "kuma.io/kds-sync"
@@ -41,8 +39,6 @@ const (
 )
 
 const (
-	// Mandatory tag that has a reserved meaning in Kuma.
-	ServiceTag     = "kuma.io/service"
 	ServiceUnknown = "unknown"
 
 	// Locality related tags
@@ -53,21 +49,14 @@ const (
 
 	MeshTag = "kuma.io/mesh"
 
+	// UnifiedNameTag is the io.kuma.tags listener key filled when tags are empty
+	// so listenerTags keeps matching: the destination KRI on an outbound, the
+	// contextual self-reference on an inbound.
+	UnifiedNameTag = "kuma.io/unified-name"
+
 	// Optional tag that has a reserved meaning in Kuma.
 	// If absent, Kuma will treat application's protocol as opaque TCP.
 	ProtocolTag = "kuma.io/protocol"
-	// InstanceTag is set only for Dataplanes that implements headless services
-	InstanceTag = "kuma.io/instance"
-
-	// External service tag
-	ExternalServiceTag = "kuma.io/external-service-name"
-
-	// Listener tag is used to select Gateway listeners
-	ListenerTag = "gateways.kuma.io/listener-name"
-
-	// Port tag is used to select Gateway listeners
-	PortTag = "gateways.kuma.io/listener-port"
-
 	// Used for Service-less dataplanes
 	TCPPortReserved = 49151 // IANA Reserved
 
@@ -88,10 +77,6 @@ const (
 	// PolicyRoleLabel is a standard label that reflects the role of the policy. The value is automatically set by the
 	// Kuma CP based on the policy spec. Supported values are "producer", "consumer", "system" and "workload-owner".
 	PolicyRoleLabel = "kuma.io/policy-role"
-
-	// ProxyTypeLabel is a standard label that reflects the type of proxy. Supported values are "sidecar", "gateway",
-	// "zoneingress", "zoneegress"
-	ProxyTypeLabel = "kuma.io/proxy-type"
 
 	// ManagedByLabel is used when a MeshService is auto-generated
 	ManagedByLabel = "kuma.io/managed-by"
@@ -167,38 +152,16 @@ func (r PolicyRole) Compare(o PolicyRole) int {
 	return roleOrder[r] - roleOrder[o]
 }
 
-type ProxyTypeLabelValues string
-
-const (
-	SidecarLabel     ProxyTypeLabelValues = "sidecar"
-	GatewayLabel     ProxyTypeLabelValues = "gateway"
-	ZoneIngressLabel ProxyTypeLabelValues = "zoneingress"
-	ZoneEgressLabel  ProxyTypeLabelValues = "zoneegress"
-)
-
 type ProxyType string
 
-const (
-	DataplaneProxyType ProxyType = "dataplane"
-	IngressProxyType   ProxyType = "ingress"
-	EgressProxyType    ProxyType = "egress"
-)
-
-func (t ProxyType) IsValid() error {
-	switch t {
-	case DataplaneProxyType, IngressProxyType, EgressProxyType:
-		return nil
-	}
-	return errors.Errorf("%s is not a valid proxy type", t)
-}
+const DataplaneProxyType ProxyType = "dataplane"
 
 type InboundInterface struct {
-	DataplaneAdvertisedIP string
-	DataplaneIP           string
-	DataplanePort         uint32
-	WorkloadIP            string
-	WorkloadPort          uint32
-	InboundName           string
+	DataplaneIP   string
+	DataplanePort uint32
+	WorkloadIP    string
+	WorkloadPort  uint32
+	InboundName   string
 }
 
 // We need to implement TextMarshaler because InboundInterface is used
@@ -233,10 +196,6 @@ func (i OutboundInterface) MarshalText() ([]byte, error) {
 func (i OutboundInterface) String() string {
 	return net.JoinHostPort(i.DataplaneIP,
 		strconv.FormatUint(uint64(i.DataplanePort), 10))
-}
-
-func NonBackendRefFilter(outbound *Dataplane_Networking_Outbound) bool {
-	return outbound.BackendRef == nil
 }
 
 func BackendRefFilter(outbound *Dataplane_Networking_Outbound) bool {
@@ -277,20 +236,9 @@ func (n *Dataplane_Networking) ToOutboundInterface(outbound *Dataplane_Networkin
 	if outbound.Address != "" {
 		oface.DataplaneIP = outbound.Address
 	} else {
-		oface.DataplaneIP = "127.0.0.1"
+		oface.DataplaneIP = DefaultOutboundAddress
 	}
 	return oface
-}
-
-func (n *Dataplane_Networking) GetInboundInterface(service string) (*InboundInterface, error) {
-	for _, inbound := range n.Inbound {
-		if inbound.Tags[ServiceTag] != service {
-			continue
-		}
-		iface := n.ToInboundInterface(inbound)
-		return &iface, nil
-	}
-	return nil, errors.Errorf("Dataplane has no Inbound Interface for service %q", service)
 }
 
 func (n *Dataplane_Networking) GetInboundInterfaces() []InboundInterface {
@@ -346,11 +294,6 @@ func (n *Dataplane_Networking) ToInboundInterface(inbound *Dataplane_Networking_
 	} else {
 		iface.DataplaneIP = n.Address
 	}
-	if n.AdvertisedAddress != "" {
-		iface.DataplaneAdvertisedIP = n.AdvertisedAddress
-	} else {
-		iface.DataplaneAdvertisedIP = iface.DataplaneIP
-	}
 	if inbound.ServiceAddress != "" {
 		iface.WorkloadIP = inbound.ServiceAddress
 	} else {
@@ -379,55 +322,6 @@ func (n *Dataplane_Networking) GetHealthyInbounds() []*Dataplane_Networking_Inbo
 	return inbounds
 }
 
-// Matches is simply an alias for MatchTags to make source code more aesthetic.
-func (d *Dataplane) Matches(selector TagSelector) bool {
-	if d == nil {
-		return false
-	}
-	for _, inbound := range d.GetNetworking().GetInbound() {
-		if selector.Matches(inbound.Tags) {
-			return true
-		}
-	}
-	return selector.Matches(d.GetNetworking().GetGateway().GetTags())
-}
-
-func (d *Dataplane) MatchTagsFuzzy(selector TagSelector) bool {
-	if d == nil {
-		return false
-	}
-	for _, inbound := range d.GetNetworking().GetInbound() {
-		if selector.MatchesFuzzy(inbound.Tags) {
-			return true
-		}
-	}
-	return selector.MatchesFuzzy(d.GetNetworking().GetGateway().GetTags())
-}
-
-// GetService returns a service represented by this inbound interface.
-//
-// The purpose of this method is to encapsulate implementation detail
-// that service is modeled as a tag rather than a separate field.
-func (d *Dataplane_Networking_Inbound) GetService() string {
-	if d == nil {
-		return ""
-	}
-	return d.Tags[ServiceTag]
-}
-
-// GetProtocolFallback returns a protocol supported by this inbound interface.
-// It first checks the Protocol field, then falls back to the protocol tag
-// for backward compatibility.
-func (d *Dataplane_Networking_Inbound) GetProtocolFallback() string {
-	if d == nil {
-		return ""
-	}
-	if d.Protocol != "" {
-		return d.Protocol
-	}
-	return d.Tags[ProtocolTag]
-}
-
 // GetSectionName returns either inbound name or stringified port value
 func (d *Dataplane_Networking_Inbound) GetSectionName() string {
 	if d == nil {
@@ -448,17 +342,6 @@ func (l *Dataplane_Networking_Listener) GetSectionName() string {
 		return l.Name
 	}
 	return strconv.Itoa(int(l.Port))
-}
-
-// GetService returns a service name represented by this outbound interface.
-//
-// The purpose of this method is to encapsulate implementation detail
-// that service is modeled as a tag rather than a separate field.
-func (d *Dataplane_Networking_Outbound) GetService() string {
-	if d == nil || d.GetTags() == nil {
-		return ""
-	}
-	return d.GetTags()[ServiceTag]
 }
 
 const MatchAllTag = "*"
@@ -497,88 +380,11 @@ func (s TagSelector) MatchesFuzzy(tags map[string]string) bool {
 	return true
 }
 
-func (s TagSelector) Rank() TagSelectorRank {
-	var r TagSelectorRank
-
-	for _, value := range s {
-		if value == MatchAllTag {
-			r.WildcardMatches++
-		} else {
-			r.ExactMatches++
-		}
-	}
-	return r
-}
-
 func (s TagSelector) Equal(other TagSelector) bool {
 	return len(s) == 0 && len(other) == 0 || len(s) == len(other) && reflect.DeepEqual(s, other)
 }
 
-func MatchAnyService() TagSelector {
-	return MatchService(MatchAllTag)
-}
-
-func MatchService(service string) TagSelector {
-	return TagSelector{ServiceTag: service}
-}
-
-func MatchTags(tags map[string]string) TagSelector {
-	return TagSelector(tags)
-}
-
 // Set of tags that only allows a single value per key.
-type SingleValueTagSet map[string]string
-
-func (t SingleValueTagSet) Keys() []string {
-	keys := make([]string, 0, len(t))
-	for key := range t {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-func Merge[TagSet ~map[string]string](other ...TagSet) TagSet {
-	// Small optimization, to not iterate over the whole map if only one
-	// argument is provided
-	if len(other) == 1 {
-		return other[0]
-	}
-
-	merged := TagSet{}
-
-	for _, t := range other {
-		maps.Copy(merged, t)
-	}
-
-	return merged
-}
-
-// MergeAs is just syntactic sugar which converts merged result to assumed type
-func MergeAs[R ~map[string]string, T ~map[string]string](other ...T) R {
-	return R(Merge(other...))
-}
-
-func (t SingleValueTagSet) Exclude(key string) SingleValueTagSet {
-	rv := SingleValueTagSet{}
-	for k, v := range t {
-		if k == key {
-			continue
-		}
-		rv[k] = v
-	}
-	return rv
-}
-
-func (t SingleValueTagSet) String() string {
-	var tags []string
-	for tag, value := range t {
-		tags = append(tags, fmt.Sprintf("%s=%s", tag, value))
-	}
-	sort.Strings(tags)
-	return strings.Join(tags, " ")
-}
-
 // Set of tags that allows multiple values per key.
 type MultiValueTagSet map[string]map[string]bool
 
@@ -603,22 +409,6 @@ func (t MultiValueTagSet) Values(key string) []string {
 	return result
 }
 
-func (t MultiValueTagSet) UniqueValues(key string) []string {
-	if t == nil {
-		return nil
-	}
-	alreadyFound := map[string]bool{}
-	var result []string
-	for value := range t[key] {
-		if !alreadyFound[value] {
-			result = append(result, value)
-			alreadyFound[value] = true
-		}
-	}
-	sort.Strings(result)
-	return result
-}
-
 func MultiValueTagSetFrom(data map[string][]string) MultiValueTagSet {
 	set := MultiValueTagSet{}
 	for tagName, values := range data {
@@ -632,55 +422,6 @@ func MultiValueTagSetFrom(data map[string][]string) MultiValueTagSet {
 		}
 	}
 	return set
-}
-
-func (d *Dataplane) TagSet() MultiValueTagSet {
-	tags := MultiValueTagSet{}
-	for _, inbound := range d.GetNetworking().GetInbound() {
-		for tag, value := range inbound.Tags {
-			_, exists := tags[tag]
-			if !exists {
-				tags[tag] = map[string]bool{}
-			}
-			tags[tag][value] = true
-		}
-	}
-	for tag, value := range d.GetNetworking().GetGateway().GetTags() {
-		_, exists := tags[tag]
-		if !exists {
-			tags[tag] = map[string]bool{}
-		}
-		tags[tag][value] = true
-	}
-	return tags
-}
-
-func (d *Dataplane) SingleValueTagSets() []SingleValueTagSet {
-	var sets []SingleValueTagSet
-	for _, inbound := range d.GetNetworking().GetInbound() {
-		sets = append(sets, SingleValueTagSet(inbound.Tags))
-	}
-	if gateway := d.GetNetworking().GetGateway(); gateway != nil {
-		sets = append(sets, gateway.GetTags())
-	}
-	return sets
-}
-
-func (d *Dataplane) IsDelegatedGateway() bool {
-	return d.GetNetworking().GetGateway() != nil &&
-		d.GetNetworking().GetGateway().GetType() == Dataplane_Networking_Gateway_DELEGATED
-}
-
-func (d *Dataplane) IsBuiltinGateway() bool {
-	return d.GetNetworking().GetGateway() != nil &&
-		d.GetNetworking().GetGateway().GetType() == Dataplane_Networking_Gateway_BUILTIN
-}
-
-func (d *Dataplane) GetProxyType() ProxyTypeLabelValues {
-	if d.IsBuiltinGateway() {
-		return GatewayLabel
-	}
-	return SidecarLabel
 }
 
 func (t MultiValueTagSet) String() string {
@@ -728,20 +469,9 @@ func (n *Dataplane_Networking) HasZoneProxyListeners() bool {
 }
 
 // IsZoneProxyOnly returns true when the Dataplane has zone proxy listeners but
-// no regular inbounds and no gateway, meaning it acts exclusively as a zone proxy.
+// no regular inbounds, meaning it acts exclusively as a zone proxy.
 func (n *Dataplane_Networking) IsZoneProxyOnly() bool {
-	return n.HasZoneProxyListeners() && len(n.GetInbound()) == 0 && n.GetGateway() == nil
-}
-
-// GetReadyZoneIngressListeners returns all listeners of type ZoneIngress in Ready state.
-func (n *Dataplane_Networking) GetReadyZoneIngressListeners() []*Dataplane_Networking_Listener {
-	var result []*Dataplane_Networking_Listener
-	for _, l := range n.GetListeners() {
-		if l.Type == Dataplane_Networking_Listener_ZoneIngress && l.State == Dataplane_Networking_Listener_Ready {
-			result = append(result, l)
-		}
-	}
-	return result
+	return n.HasZoneProxyListeners() && len(n.GetInbound()) == 0
 }
 
 // GetReadyZoneEgressListeners returns all listeners of type ZoneEgress in Ready state.

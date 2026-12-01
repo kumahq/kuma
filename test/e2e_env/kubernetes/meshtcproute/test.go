@@ -7,32 +7,45 @@ import (
 	. "github.com/onsi/gomega"
 
 	meshexternalservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshexternalservice/api/v1alpha1"
+	meshhttproute_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtcproute/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/test/resources/samples"
 	. "github.com/kumahq/kuma/v3/test/framework"
 	"github.com/kumahq/kuma/v3/test/framework/client"
 	"github.com/kumahq/kuma/v3/test/framework/deployments/testserver"
+	"github.com/kumahq/kuma/v3/test/framework/deployments/zoneproxy"
 	"github.com/kumahq/kuma/v3/test/framework/envs/kubernetes"
 )
 
 func Test() {
 	meshName := "meshtcproute"
 	namespace := "meshtcproute"
+	identityName := "meshtcproute-identity"
 
 	BeforeAll(func() {
 		Expect(NewClusterSetup().
 			// MeshExternalService traffic is only ever routed through ZoneEgress
 			// (see docs/madr/decisions/062-meshexternalservice-and-zoneegress.md),
-			// so the mesh needs mTLS + egress routing enabled for the
-			// MeshTCPRoute-vs-MeshExternalService precedence case below to have
-			// a real backend to route to.
+			// so the mesh needs a workload identity plus an available ZoneEgress
+			// for the MeshTCPRoute-vs-MeshExternalService precedence case below
+			// to have a real backend to route to.
 			Install(Combine(
-				YamlK8s(samples.MeshMTLSBuilder().WithName(meshName).WithEgressRoutingEnabled().KubeYaml()),
+				YamlK8s(samples.MeshDefaultBuilder().WithName(meshName).KubeYaml()),
 				WaitMeshKubernetesReady(meshName),
 			)).
-			Install(MeshTrafficPermissionAllowAllKubernetes(meshName)).
+			Install(MeshIdentityBundledKubernetes(meshName, identityName)).
+			// The standalone zone CP runs under the "default" zone name.
+			Install(MeshTrafficPermissionAllowAllKubernetesWorkloadIdentity(
+				meshName,
+				fmt.Sprintf("%s.default.mesh.local", meshName),
+			)).
 			Install(NamespaceWithSidecarInjection(namespace)).
 			Install(Parallel(
+				zoneproxy.Install(
+					zoneproxy.WithNamespace(namespace),
+					zoneproxy.WithMesh(meshName),
+					zoneproxy.WithEgress(),
+				),
 				testserver.Install(
 					testserver.WithName("test-client"),
 					testserver.WithMesh(meshName),
@@ -72,6 +85,11 @@ func Test() {
 			kubernetes.Cluster,
 			meshName,
 			v1alpha1.MeshTCPRouteResourceTypeDescriptor,
+		)).To(Succeed())
+		Expect(DeleteMeshResources(
+			kubernetes.Cluster,
+			meshName,
+			meshhttproute_api.MeshHTTPRouteResourceTypeDescriptor,
 		)).To(Succeed())
 		Expect(DeleteMeshResources(
 			kubernetes.Cluster,
@@ -137,8 +155,9 @@ spec:
   to:
   - targetRef:
       kind: MeshService
-      name: test-http-server
-      namespace: %s
+      labels:
+        kuma.io/display-name: test-http-server
+        k8s.kuma.io/namespace: %s
     rules:
     - matches:
       - path:
@@ -147,8 +166,9 @@ spec:
       default:
         backendRefs:
         - kind: MeshService
-          name: test-http-server-2
-          namespace: %s
+          labels:
+            kuma.io/display-name: test-http-server-2
+            k8s.kuma.io/namespace: %s
           port: 80
 `, namespace, meshName, namespace, namespace)
 			meshTCPRoute := fmt.Sprintf(`
@@ -165,18 +185,17 @@ spec:
   to:
   - targetRef:
       kind: MeshService
-      name: test-http-server
-      namespace: %s
+      labels:
+        kuma.io/display-name: test-http-server
+        k8s.kuma.io/namespace: %s
     rules:
     - default:
         backendRefs:
         - kind: MeshExternalService
-          name: external-tcp-service-mtcpr
-          # MeshExternalService resources live in the CP's own namespace
-          # (see how it's installed above); without an explicit namespace
-          # here the backendRef falls back to this policy's namespace and
-          # silently fails to resolve, producing an empty outbound listener.
-          namespace: %s
+          labels:
+            kuma.io/display-name: external-tcp-service-mtcpr
+            # MeshExternalService resources live in the CP's own namespace.
+            k8s.kuma.io/namespace: %s
           port: 80
 `, namespace, meshName, namespace, Config.KumaNamespace)
 			return fmt.Sprintf("%s\n---%s", meshTCPRoute, meshHTTPRoute)
@@ -237,8 +256,9 @@ spec:
   to:
   - targetRef:
       kind: MeshService
-      name: test-tcp-server
-      namespace: %s
+      labels:
+        kuma.io/display-name: test-tcp-server
+        k8s.kuma.io/namespace: %s
     rules:
     - matches:
       - path:
@@ -247,8 +267,9 @@ spec:
       default:
         backendRefs:
         - kind: MeshService
-          name: test-http-server-2
-          namespace: %s
+          labels:
+            kuma.io/display-name: test-http-server-2
+            k8s.kuma.io/namespace: %s
           port: 80
 `, namespace, meshName, namespace, namespace)
 			meshTCPRoute := fmt.Sprintf(`
@@ -265,18 +286,17 @@ spec:
   to:
   - targetRef:
       kind: MeshService
-      name: test-tcp-server
-      namespace: %s
+      labels:
+        kuma.io/display-name: test-tcp-server
+        k8s.kuma.io/namespace: %s
     rules:
     - default:
         backendRefs:
         - kind: MeshExternalService
-          name: external-tcp-service-mtcpr
-          # MeshExternalService resources live in the CP's own namespace
-          # (see how it's installed above); without an explicit namespace
-          # here the backendRef falls back to this policy's namespace and
-          # silently fails to resolve, producing an empty outbound listener.
-          namespace: %s
+          labels:
+            kuma.io/display-name: external-tcp-service-mtcpr
+            # MeshExternalService resources live in the CP's own namespace.
+            k8s.kuma.io/namespace: %s
           port: 80
 `, namespace, meshName, namespace, Config.KumaNamespace)
 			return fmt.Sprintf("%s\n---%s", meshTCPRoute, meshHTTPRoute)

@@ -34,8 +34,9 @@ func NewStoreCounter(resManager manager.ReadOnlyResourceManager, metrics core_me
 	}, []string{"resource_type", "tenant"})
 
 	metric := prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name: "component_store_counter",
-		Help: "Summary of Store Counter component interval",
+		Name:    "component_store_counter",
+		Help:    "Summary of Store Counter component interval",
+		Buckets: core_metrics.MillisecondBuckets,
 	})
 	if err := metrics.BulkRegister(counts, metric); err != nil {
 		return nil, err
@@ -129,9 +130,8 @@ func (s *storeCounter) countMeshScopedResources(ctx context.Context, resourceCou
 		return err
 	}
 	for _, meshInsight := range insights.Items {
-		resourceCount[string(mesh.DataplaneType)] += meshInsight.Spec.GetDataplanes().GetTotal()
-		for policy, stats := range meshInsight.Spec.GetPolicies() {
-			resourceCount[policy] += stats.GetTotal()
+		for resType, stats := range meshInsight.Spec.GetResources() {
+			resourceCount[resType] += stats.GetTotal()
 		}
 	}
 	return nil

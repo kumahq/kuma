@@ -23,7 +23,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         http:
           requestTimeout: 3s
@@ -71,7 +72,7 @@ spec:
   targetRef:
     kind: Dataplane
     labels:
-      kuma.io/service: test-server
+      kuma.io/display-name: test-server
   rules:
     - matches:
         - spiffeID:
@@ -101,7 +102,7 @@ spec:
   targetRef:
     kind: Dataplane
     labels:
-      kuma.io/service: test-service-block-all-sources
+      service: test-service-block-all-sources
   rules:
     - default:
         http:
@@ -121,14 +122,13 @@ spec:
 			Install(TestServerUniversal(
 				"test-server", meshName,
 				WithArgs([]string{"echo", "--instance", "universal-1"}),
-				WithLabels(map[string]string{"kuma.io/service": "test-server"}),
+				WithLabels(map[string]string{"kuma.io/display-name": "test-server"}),
 				WithWorkload("test-server"),
 			)).
 			Install(TestServerUniversal(
 				"test-server-block-all-sources", meshName,
 				WithArgs([]string{"echo", "--instance", "universal-1"}),
 				WithServiceName("test-service-block-all-sources"),
-				WithLabels(map[string]string{"kuma.io/service": "test-service-block-all-sources"}),
 				WithWorkload("test-server-block-all-sources"),
 			)).
 			Install(DemoClientUniversal("demo-client", meshName, WithTransparentProxy(true), WithWorkload("demo-client"))).
@@ -170,17 +170,17 @@ spec:
 		}),
 		Entry("421 when requests from any client are blocked", testCase{
 			client:               "demo-client",
-			address:              "test-service-block-all-sources.svc.mesh.local",
+			address:              "test-server-block-all-sources.svc.mesh.local",
 			expectedResponseCode: 421,
 		}),
 		Entry("421 when requests from the demo-client-blocked", testCase{
 			client:               "demo-client-timeout",
-			address:              "test-service-block-all-sources.svc.mesh.local",
+			address:              "test-server-block-all-sources.svc.mesh.local",
 			expectedResponseCode: 421,
 		}),
 		Entry("421 when requests from the demo-client-blocked", testCase{
 			client:               "demo-client-blocked",
-			address:              "test-service-block-all-sources.svc.mesh.local",
+			address:              "test-server-block-all-sources.svc.mesh.local",
 			expectedResponseCode: 421,
 		}),
 	)

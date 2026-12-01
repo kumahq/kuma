@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 	kube_meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/config/core"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
@@ -15,6 +16,7 @@ import (
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	meshaccesslog_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshaccesslog/api/v1alpha1"
 	meshtimeout_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/api/v1alpha1"
+	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
 	"github.com/kumahq/kuma/v3/pkg/test/kds/samples"
 	"github.com/kumahq/kuma/v3/pkg/test/resources/builders"
 	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
@@ -24,13 +26,37 @@ var _ = Describe("ComputePolicyRole", func() {
 	type testCase struct {
 		policy       core_model.Policy
 		namespace    resource_labels.Namespace
+		zone         string
 		expectedRole mesh_proto.PolicyRole
 		expectedErr  string
 	}
 
+	// a to[] item that names one MeshService the way a producer policy has to
+	ownService := func(name, namespace, zone string) common_api.TargetRef {
+		return builders.TargetRefMeshServiceLabels(map[string]string{
+			mesh_proto.DisplayName:      name,
+			mesh_proto.KubeNamespaceTag: namespace,
+			mesh_proto.ZoneTag:          zone,
+		}, "")
+	}
+
+	idleTimeout := meshtimeout_api.Conf{
+		IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+	}
+
+	policyWithTo := func(refs ...common_api.TargetRef) core_model.Policy {
+		b := builders.MeshTimeout().
+			WithMesh("mesh-1").WithName("name-1").
+			WithTargetRef(builders.TargetRefMesh())
+		for _, ref := range refs {
+			b = b.AddTo(ref, idleTimeout)
+		}
+		return b.Build().Spec
+	}
+
 	DescribeTable("should compute the correct policy role",
 		func(given testCase) {
-			role, err := resource_labels.ComputePolicyRole(given.policy, given.namespace)
+			role, err := resource_labels.ComputePolicyRole(given.policy, given.namespace, given.zone)
 			if given.expectedErr != "" {
 				Expect(err.Error()).To(Equal(given.expectedErr))
 			} else {
@@ -39,118 +65,101 @@ var _ = Describe("ComputePolicyRole", func() {
 			Expect(role).To(Equal(given.expectedRole))
 		},
 		Entry("consumer policy", testCase{
-			policy: builders.MeshTimeout().
-				WithMesh("mesh-1").WithName("name-1").
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMesh(), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				Build().Spec,
+			policy:       policyWithTo(builders.TargetRefMesh()),
 			namespace:    resource_labels.NewNamespace("kuma-demo", false),
-			expectedRole: mesh_proto.ConsumerPolicyRole,
-		}),
-		Entry("consumer policy with labels", testCase{
-			policy: builders.MeshTimeout().
-				WithMesh("mesh-1").WithName("name-1").
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMeshServiceLabels(map[string]string{
-					"kuma.io/display-name":  "test",
-					"kuma.io/zone":          "zone-1",
-					"k8s.kuma.io/namespace": "kuma-demo",
-				}, ""), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				Build().Spec,
-			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
 			expectedRole: mesh_proto.ConsumerPolicyRole,
 		}),
 		Entry("producer policy", testCase{
-			policy: builders.MeshTimeout().
-				WithMesh("mesh-1").WithName("name-1").
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMeshService("backend", "kuma-demo", ""), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				Build().Spec,
+			policy:       policyWithTo(ownService("backend", "kuma-demo", "zone-1")),
 			namespace:    resource_labels.NewNamespace("kuma-demo", false),
-			expectedRole: mesh_proto.ProducerPolicyRole,
-		}),
-		Entry("producer policy with no namespace in to[]", testCase{
-			policy: builders.MeshTimeout().
-				WithMesh("mesh-1").WithName("name-1").
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMeshService("backend", "", ""), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				Build().Spec,
-			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
 			expectedRole: mesh_proto.ProducerPolicyRole,
 		}),
 		Entry("producer policy for MeshHTTPRoute", testCase{
-			policy: builders.MeshTimeout().
-				WithMesh("mesh-1").WithName("name-1").
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMeshHTTPRoute("route-1", "kuma-demo"), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				Build().Spec,
+			policy: policyWithTo(builders.TargetRefMeshHTTPRouteLabels(map[string]string{
+				mesh_proto.DisplayName:      "route-1",
+				mesh_proto.KubeNamespaceTag: "kuma-demo",
+				mesh_proto.ZoneTag:          "zone-1",
+			})),
 			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
 			expectedRole: mesh_proto.ProducerPolicyRole,
 		}),
-		Entry("workload-owner policy with from", testCase{
+		// See selectsOwnResource in compute.go: only a to[] item naming one
+		// resource in the policy's own namespace and zone is a producer item.
+		Entry("consumer policy when to[] omits the namespace and the zone", testCase{
+			policy: policyWithTo(builders.TargetRefMeshServiceLabels(map[string]string{
+				mesh_proto.DisplayName: "backend",
+			}, "")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("consumer policy when to[] omits the zone", testCase{
+			policy: policyWithTo(builders.TargetRefMeshServiceLabels(map[string]string{
+				mesh_proto.DisplayName:      "backend",
+				mesh_proto.KubeNamespaceTag: "kuma-demo",
+			}, "")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("consumer policy when to[] omits the namespace", testCase{
+			policy: policyWithTo(builders.TargetRefMeshServiceLabels(map[string]string{
+				mesh_proto.DisplayName: "backend",
+				mesh_proto.ZoneTag:     "zone-1",
+			}, "")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("consumer policy when to[] names another namespace", testCase{
+			policy:       policyWithTo(ownService("backend", "other-ns", "zone-1")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("consumer policy when to[] names another zone", testCase{
+			policy:       policyWithTo(ownService("backend", "kuma-demo", "zone-2")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("consumer policy when to[] carries an extra selector label", testCase{
+			policy: policyWithTo(builders.TargetRefMeshServiceLabels(map[string]string{
+				mesh_proto.DisplayName:      "backend",
+				mesh_proto.KubeNamespaceTag: "kuma-demo",
+				mesh_proto.ZoneTag:          "zone-1",
+				"app":                       "backend",
+			}, "")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("consumer policy when the policy has no zone of its own", testCase{
+			policy:       policyWithTo(ownService("backend", "kuma-demo", "zone-1")),
+			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "",
+			expectedRole: mesh_proto.ConsumerPolicyRole,
+		}),
+		Entry("workload-owner policy with rules", testCase{
 			policy: builders.MeshAccessLog().
 				WithTargetRef(builders.TargetRefMesh()).
-				AddFrom(builders.TargetRefMesh(), builders.MeshAccessLogConf().
+				AddRule(builders.MeshAccessLogConf().
 					AddBackends(make([]meshaccesslog_api.Backend, 0))).
 				Build().Spec,
 			namespace:    resource_labels.NewNamespace("kuma-demo", false),
+			zone:         "zone-1",
 			expectedRole: mesh_proto.WorkloadOwnerPolicyRole,
 		}),
-		Entry("workload-owner policy with both from and to", testCase{
-			policy: builders.MeshAccessLog().
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMesh(), builders.MeshAccessLogConf().
-					AddBackends(make([]meshaccesslog_api.Backend, 0))).
-				AddFrom(builders.TargetRefMesh(), builders.MeshAccessLogConf().
-					AddBackends(make([]meshaccesslog_api.Backend, 0))).
-				Build().Spec,
-			namespace:   resource_labels.NewNamespace("kuma-demo", false),
-			expectedErr: "it's not allowed to mix 'to' and 'from' arrays in the same policy",
-		}),
-		Entry("consumer policy with from", testCase{
-			policy: builders.MeshAccessLog().
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMeshService("backend", "backend-ns", ""), builders.MeshAccessLogConf().
-					AddBackends(make([]meshaccesslog_api.Backend, 0))).
-				AddFrom(builders.TargetRefMesh(), builders.MeshAccessLogConf().
-					AddBackends(make([]meshaccesslog_api.Backend, 0))).
-				Build().Spec,
-			namespace:   resource_labels.NewNamespace("kuma-demo", false),
-			expectedErr: "it's not allowed to mix 'to' and 'from' arrays in the same policy",
-		}),
-		Entry("system policy with both from and to", testCase{
-			policy: builders.MeshAccessLog().
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMesh(), builders.MeshAccessLogConf().
-					AddBackends(make([]meshaccesslog_api.Backend, 0))).
-				AddFrom(builders.TargetRefMesh(), builders.MeshAccessLogConf().
-					AddBackends(make([]meshaccesslog_api.Backend, 0))).
-				Build().Spec,
-			namespace:    resource_labels.NewNamespace("kuma-system", true),
-			expectedRole: mesh_proto.SystemPolicyRole,
-		}),
 		Entry("policy with consumer and producer to-items", testCase{
-			policy: builders.MeshTimeout().
-				WithMesh("mesh-1").WithName("name-1").
-				WithTargetRef(builders.TargetRefMesh()).
-				AddTo(builders.TargetRefMeshService("backend-1", "backend-1-ns", ""), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				AddTo(builders.TargetRefMeshService("backend-2", "backend-2-ns", ""), meshtimeout_api.Conf{
-					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
-				}).
-				Build().Spec,
-			namespace:   resource_labels.NewNamespace("backend-1-ns", false),
+			policy: policyWithTo(
+				ownService("backend-1", "kuma-demo", "zone-1"),
+				ownService("backend-2", "other-ns", "zone-1"),
+			),
+			namespace:   resource_labels.NewNamespace("kuma-demo", false),
+			zone:        "zone-1",
 			expectedErr: "it's not allowed to mix producer and consumer items in the same policy",
 		}),
 	)
@@ -162,22 +171,21 @@ var _ = Describe("Compute", func() {
 		mode           core.CpMode
 		isK8s          bool
 		localZone      string
+		trusted        bool
 		expectedLabels map[string]string
 	}
 
 	DescribeTable("should return correct label map",
 		func(given testCase) {
-			labels, err := resource_labels.Compute(
-				given.r.Descriptor(),
-				given.r.GetSpec(),
-				given.r.GetMeta().GetLabels(),
-				given.r.GetMeta().GetMesh(),
-				given.r.GetMeta().GetName(),
-				resource_labels.WithNamespace(resource_labels.GetNamespace(given.r.GetMeta(), "kuma-system")),
-				resource_labels.WithMode(given.mode),
-				resource_labels.WithK8s(given.isK8s),
-				resource_labels.WithZone(given.localZone),
-			)
+			labels, err := resource_labels.Compute(resource_labels.Write{
+				Descriptor:    given.r.Descriptor(),
+				Spec:          given.r.GetSpec(),
+				Namespace:     resource_labels.GetNamespace(given.r.GetMeta(), "kuma-system"),
+				Mesh:          given.r.GetMeta().GetMesh(),
+				DisplayName:   given.r.GetMeta().GetName(),
+				Labels:        given.r.GetMeta().GetLabels(),
+				TrustedWriter: given.trusted,
+			}, resource_labels.ControlPlane{Mode: given.mode, IsK8s: given.isK8s, Zone: given.localZone})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(labels).To(Equal(given.expectedLabels))
 		},
@@ -197,6 +205,7 @@ var _ = Describe("Compute", func() {
 				"kuma.io/env":          "kubernetes",
 				"kuma.io/mesh":         "mesh-1",
 				"kuma.io/origin":       "zone",
+				"kuma.io/policy-role":  "system",
 				"kuma.io/zone":         "zone-1",
 			},
 		}),
@@ -243,6 +252,7 @@ var _ = Describe("Compute", func() {
 				"kuma.io/display-name": "idle-timeout",
 				"kuma.io/mesh":         "mesh-1",
 				"kuma.io/origin":       "global",
+				"kuma.io/policy-role":  "system",
 			},
 		}),
 		Entry("plugin originated policy on zone-k8s on custom namespace", testCase{
@@ -268,31 +278,221 @@ var _ = Describe("Compute", func() {
 				"kuma.io/env":           "kubernetes",
 			},
 		}),
-		Entry("gateway dataplane proxy", testCase{
+		Entry("plugin originated producer policy on zone-k8s", testCase{
 			mode:      core.Zone,
 			isK8s:     true,
 			localZone: "zone-1",
-			r: &mesh.DataplaneResource{
-				Meta: &test_model.ResourceMeta{Mesh: "mesh-1", Name: "dp-1"},
-				Spec: &mesh_proto.Dataplane{
-					Networking: &mesh_proto.Dataplane_Networking{
-						Address: "127.0.0.1",
-						Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-							Type: mesh_proto.Dataplane_Networking_Gateway_BUILTIN,
-							Tags: map[string]string{
-								mesh_proto.ServiceTag: "test-gateway",
-							},
-						},
-					},
-				},
-			},
+			r: builders.MeshTimeout().
+				WithMesh("mesh-1").
+				WithName("idle-timeout").
+				WithNamespace("custom-ns").
+				WithTargetRef(builders.TargetRefMesh()).
+				AddTo(builders.TargetRefMeshServiceLabels(map[string]string{
+					mesh_proto.DisplayName:      "backend",
+					mesh_proto.KubeNamespaceTag: "custom-ns",
+					mesh_proto.ZoneTag:          "zone-1",
+				}, ""), meshtimeout_api.Conf{
+					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+				}).
+				Build(),
 			expectedLabels: map[string]string{
-				"kuma.io/display-name": "dp-1",
+				"k8s.kuma.io/namespace": "custom-ns",
+				"kuma.io/display-name":  "idle-timeout",
+				"kuma.io/policy-role":   "producer",
+				"kuma.io/mesh":          "mesh-1",
+				"kuma.io/origin":        "zone",
+				"kuma.io/zone":          "zone-1",
+				"kuma.io/env":           "kubernetes",
+			},
+		}),
+		Entry("a to[] item without the zone is stored as consumer", testCase{
+			mode:      core.Zone,
+			isK8s:     true,
+			localZone: "zone-1",
+			r: builders.MeshTimeout().
+				WithMesh("mesh-1").
+				WithName("idle-timeout").
+				WithNamespace("custom-ns").
+				WithTargetRef(builders.TargetRefMesh()).
+				AddTo(builders.TargetRefMeshServiceLabels(map[string]string{
+					mesh_proto.DisplayName:      "backend",
+					mesh_proto.KubeNamespaceTag: "custom-ns",
+				}, ""), meshtimeout_api.Conf{
+					IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+				}).
+				Build(),
+			expectedLabels: map[string]string{
+				"k8s.kuma.io/namespace": "custom-ns",
+				"kuma.io/display-name":  "idle-timeout",
+				"kuma.io/policy-role":   "consumer",
+				"kuma.io/mesh":          "mesh-1",
+				"kuma.io/origin":        "zone",
+				"kuma.io/zone":          "zone-1",
+				"kuma.io/env":           "kubernetes",
+			},
+		}),
+		Entry("user-supplied k8s.kuma.io/namespace label is overwritten with the real namespace", testCase{
+			mode:      core.Zone,
+			isK8s:     true,
+			localZone: "zone-1",
+			// lives in app-ns, carries a label pointing at other-ns
+			r: func() core_model.Resource {
+				r := builders.MeshTimeout().
+					WithMesh("mesh-1").
+					WithName("idle-timeout").
+					WithNamespace("app-ns").
+					WithTargetRef(builders.TargetRefMesh()).
+					AddTo(builders.TargetRefMesh(), meshtimeout_api.Conf{
+						IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+					}).
+					Build()
+				r.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag] = "other-ns"
+				return r
+			}(),
+			expectedLabels: map[string]string{
+				"k8s.kuma.io/namespace": "app-ns",
+				"kuma.io/display-name":  "idle-timeout",
+				"kuma.io/policy-role":   "consumer",
+				"kuma.io/mesh":          "mesh-1",
+				"kuma.io/origin":        "zone",
+				"kuma.io/zone":          "zone-1",
+				"kuma.io/env":           "kubernetes",
+			},
+		}),
+		Entry("spoofed env, namespace and service-account labels are cleaned on universal zone", testCase{
+			mode:      core.Zone,
+			isK8s:     false,
+			localZone: "zone-1",
+			r: func() core_model.Resource {
+				r := builders.MeshTimeout().
+					WithMesh("mesh-1").
+					WithName("idle-timeout").
+					WithTargetRef(builders.TargetRefMesh()).
+					AddTo(builders.TargetRefMesh(), meshtimeout_api.Conf{
+						IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+					}).
+					Build()
+				r.GetMeta().GetLabels()[mesh_proto.EnvTag] = "kubernetes"
+				r.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag] = "victim"
+				r.GetMeta().GetLabels()[metadata.KumaServiceAccount] = "admin"
+				return r
+			}(),
+			expectedLabels: map[string]string{
+				"kuma.io/display-name": "idle-timeout",
+				"kuma.io/env":          "universal",
+				"kuma.io/mesh":         "mesh-1",
+				"kuma.io/origin":       "zone",
+				"kuma.io/policy-role":  "system",
+				"kuma.io/zone":         "zone-1",
+			},
+		}),
+		Entry("spoofed env label is overwritten on k8s zone", testCase{
+			mode:      core.Zone,
+			isK8s:     true,
+			localZone: "zone-1",
+			r: func() core_model.Resource {
+				r := builders.MeshTimeout().
+					WithMesh("mesh-1").
+					WithName("idle-timeout").
+					WithTargetRef(builders.TargetRefMesh()).
+					AddTo(builders.TargetRefMesh(), meshtimeout_api.Conf{
+						IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+					}).
+					Build()
+				r.GetMeta().GetLabels()[mesh_proto.EnvTag] = "universal"
+				return r
+			}(),
+			expectedLabels: map[string]string{
+				"kuma.io/display-name": "idle-timeout",
+				"kuma.io/env":          "kubernetes",
+				"kuma.io/mesh":         "mesh-1",
+				"kuma.io/origin":       "zone",
+				"kuma.io/policy-role":  "system",
+				"kuma.io/zone":         "zone-1",
+			},
+		}),
+		Entry("spoofed zone label is overwritten with the local zone", testCase{
+			mode:      core.Zone,
+			isK8s:     false,
+			localZone: "zone-1",
+			r: builders.Dataplane().
+				WithName("backend-1").
+				WithServices("backend").
+				WithMesh("mesh-1").
+				WithLabels(map[string]string{mesh_proto.ZoneTag: "other-zone"}).
+				Build(),
+			expectedLabels: map[string]string{
+				"kuma.io/display-name": "backend-1",
 				"kuma.io/mesh":         "mesh-1",
 				"kuma.io/origin":       "zone",
 				"kuma.io/zone":         "zone-1",
-				"kuma.io/env":          "kubernetes",
-				"kuma.io/proxy-type":   "gateway",
+				"kuma.io/env":          "universal",
+			},
+		}),
+		Entry("zone label is omitted when the zone has no name", testCase{
+			mode:  core.Zone,
+			isK8s: false,
+			r: builders.Dataplane().
+				WithName("backend-1").
+				WithServices("backend").
+				WithMesh("mesh-1").
+				WithLabels(map[string]string{mesh_proto.ZoneTag: "other-zone"}).
+				Build(),
+			expectedLabels: map[string]string{
+				"kuma.io/display-name": "backend-1",
+				"kuma.io/mesh":         "mesh-1",
+				"kuma.io/origin":       "zone",
+				"kuma.io/env":          "universal",
+			},
+		}),
+		Entry("service-account label supplied by an untrusted writer is removed on k8s zone", testCase{
+			mode:      core.Zone,
+			isK8s:     true,
+			localZone: "zone-1",
+			r: func() core_model.Resource {
+				r := builders.MeshTimeout().
+					WithMesh("mesh-1").
+					WithName("idle-timeout").
+					WithNamespace("app-ns").
+					WithTargetRef(builders.TargetRefMesh()).
+					AddTo(builders.TargetRefMesh(), meshtimeout_api.Conf{
+						IdleTimeout: &kube_meta.Duration{Duration: 123 * time.Second},
+					}).
+					Build()
+				r.GetMeta().GetLabels()[metadata.KumaServiceAccount] = "sa-1"
+				return r
+			}(),
+			expectedLabels: map[string]string{
+				"k8s.kuma.io/namespace": "app-ns",
+				"kuma.io/display-name":  "idle-timeout",
+				"kuma.io/policy-role":   "consumer",
+				"kuma.io/mesh":          "mesh-1",
+				"kuma.io/origin":        "zone",
+				"kuma.io/zone":          "zone-1",
+				"kuma.io/env":           "kubernetes",
+			},
+		}),
+		Entry("service-account label is kept for a trusted writer on k8s zone", testCase{
+			mode:      core.Zone,
+			isK8s:     true,
+			localZone: "zone-1",
+			trusted:   true,
+			r: builders.Dataplane().
+				WithName("backend-1").
+				WithServices("backend").
+				WithMesh("mesh-1").
+				WithLabels(map[string]string{
+					mesh_proto.ResourceOriginLabel: "zone",
+					metadata.KumaServiceAccount:    "sa-1",
+				}).
+				Build(),
+			expectedLabels: map[string]string{
+				"k8s.kuma.io/service-account": "sa-1",
+				"kuma.io/display-name":        "backend-1",
+				"kuma.io/mesh":                "mesh-1",
+				"kuma.io/origin":              "zone",
+				"kuma.io/zone":                "zone-1",
+				"kuma.io/env":                 "kubernetes",
 			},
 		}),
 		Entry("dataplane proxy", testCase{
@@ -310,22 +510,6 @@ var _ = Describe("Compute", func() {
 				"kuma.io/origin":       "zone",
 				"kuma.io/zone":         "zone-1",
 				"kuma.io/env":          "kubernetes",
-				"kuma.io/proxy-type":   "sidecar",
-			},
-		}),
-		Entry("zone egress proxy", testCase{
-			mode:      core.Zone,
-			isK8s:     true,
-			localZone: "zone-1",
-			r: builders.ZoneEgress().
-				WithPort(1001).
-				Build(),
-			expectedLabels: map[string]string{
-				"kuma.io/display-name": "zoneegress-1",
-				"kuma.io/origin":       "zone",
-				"kuma.io/zone":         "zone-1",
-				"kuma.io/env":          "kubernetes",
-				"kuma.io/proxy-type":   "zoneegress",
 			},
 		}),
 		Entry("dataplane with ZoneIngress listener", testCase{
@@ -350,7 +534,6 @@ var _ = Describe("Compute", func() {
 				"kuma.io/origin":               "zone",
 				"kuma.io/zone":                 "zone-1",
 				"kuma.io/env":                  "kubernetes",
-				"kuma.io/proxy-type":           "sidecar",
 				"kuma.io/listener-zoneingress": "enabled",
 			},
 		}),
@@ -376,7 +559,6 @@ var _ = Describe("Compute", func() {
 				"kuma.io/origin":              "zone",
 				"kuma.io/zone":                "zone-1",
 				"kuma.io/env":                 "kubernetes",
-				"kuma.io/proxy-type":          "sidecar",
 				"kuma.io/listener-zoneegress": "enabled",
 			},
 		}),
@@ -407,7 +589,6 @@ var _ = Describe("Compute", func() {
 				"kuma.io/origin":               "zone",
 				"kuma.io/zone":                 "zone-1",
 				"kuma.io/env":                  "kubernetes",
-				"kuma.io/proxy-type":           "sidecar",
 				"kuma.io/listener-zoneingress": "enabled",
 				"kuma.io/listener-zoneegress":  "enabled",
 			},
@@ -430,7 +611,6 @@ var _ = Describe("Compute", func() {
 				"kuma.io/origin":       "zone",
 				"kuma.io/zone":         "zone-1",
 				"kuma.io/env":          "kubernetes",
-				"kuma.io/proxy-type":   "sidecar",
 			},
 		}),
 	)
@@ -453,17 +633,14 @@ var _ = Describe("Compute", func() {
 			mesh_proto.DisplayName:         "name-from-origin-cp",
 		}
 
-		labels, err := resource_labels.Compute(
-			res.Descriptor(),
-			res.GetSpec(),
-			existing,
-			"mesh-1",
-			"recomputed-name",
-			resource_labels.WithMode(core.Zone),
-			resource_labels.WithK8s(true),
-			resource_labels.WithZone("zone-1"),
-			resource_labels.WithPrivileged(true),
-		)
+		labels, err := resource_labels.Compute(resource_labels.Write{
+			Descriptor:    res.Descriptor(),
+			Spec:          res.GetSpec(),
+			Mesh:          "mesh-1",
+			DisplayName:   "recomputed-name",
+			Labels:        existing,
+			TrustedWriter: true,
+		}, resource_labels.ControlPlane{Mode: core.Zone, IsK8s: true, Zone: "zone-1"})
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(labels).To(Equal(existing))
@@ -487,19 +664,50 @@ var _ = Describe("Compute", func() {
 			mesh_proto.DisplayName:         "stale-name",
 		}
 
-		labels, err := resource_labels.Compute(
-			res.Descriptor(),
-			res.GetSpec(),
-			existing,
-			"mesh-1",
-			"recomputed-name",
-			resource_labels.WithMode(core.Zone),
-			resource_labels.WithK8s(true),
-			resource_labels.WithZone("zone-1"),
-			resource_labels.WithPrivileged(true),
-		)
+		labels, err := resource_labels.Compute(resource_labels.Write{
+			Descriptor:    res.Descriptor(),
+			Spec:          res.GetSpec(),
+			Mesh:          "mesh-1",
+			DisplayName:   "recomputed-name",
+			Labels:        existing,
+			TrustedWriter: true,
+		}, resource_labels.ControlPlane{Mode: core.Zone, IsK8s: true, Zone: "zone-1"})
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(labels).To(HaveKeyWithValue(mesh_proto.DisplayName, "recomputed-name"))
 	})
+
+	DescribeTable("control-plane-only labels",
+		func(trusted bool, expectKept bool) {
+			res := builders.MeshService().WithMesh("mesh-1").WithName("backend").Build()
+			supplied := map[string]string{
+				mesh_proto.ResourceOriginLabel:             string(mesh_proto.ZoneResourceOrigin),
+				mesh_proto.ManagedByLabel:                  "k8s-controller",
+				mesh_proto.DeletionGracePeriodStartedLabel: "2026-01-01T00.00.00Z",
+				metadata.KumaServiceName:                   "backend",
+				metadata.HeadlessService:                   "false",
+			}
+
+			labels, err := resource_labels.Compute(resource_labels.Write{
+				Descriptor:    res.Descriptor(),
+				Spec:          res.GetSpec(),
+				Namespace:     resource_labels.NewNamespace("kuma-demo", false),
+				Mesh:          "mesh-1",
+				DisplayName:   "backend",
+				Labels:        supplied,
+				TrustedWriter: trusted,
+			}, resource_labels.ControlPlane{Mode: core.Zone, IsK8s: true, Zone: "zone-1"})
+
+			Expect(err).ToNot(HaveOccurred())
+			for _, key := range []string{mesh_proto.ManagedByLabel, mesh_proto.DeletionGracePeriodStartedLabel, metadata.KumaServiceName, metadata.HeadlessService} {
+				if expectKept {
+					Expect(labels).To(HaveKeyWithValue(key, supplied[key]))
+				} else {
+					Expect(labels).ToNot(HaveKey(key))
+				}
+			}
+		},
+		Entry("are kept as supplied by a trusted writer", true, true),
+		Entry("are dropped when supplied by a user", false, false),
+	)
 })

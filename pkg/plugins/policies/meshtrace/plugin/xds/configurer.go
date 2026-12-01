@@ -3,7 +3,6 @@ package xds
 import (
 	net_url "net/url"
 	"strings"
-	"time"
 
 	envoy_core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoy_listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
@@ -12,7 +11,6 @@ import (
 	tracingv3 "github.com/envoyproxy/go-control-plane/envoy/type/tracing/v3"
 	envoy_type "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/pkg/errors"
-	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -30,31 +28,19 @@ type Configurer struct {
 
 	// Opaque string which envoy will assign to tracer collector cluster, on those
 	// which support association of named "service" tags on traces. Consumed by datadog.
-	Service               string
-	TrafficDirection      envoy_core.TrafficDirection
-	Destination           string
-	IsGateway             bool
-	UnifiedResourceNaming bool
-	Mesh                  string
-	Zone                  string
-	WorkloadKRI           string
+	Service          string
+	TrafficDirection envoy_core.TrafficDirection
+	Destination      string
+	Mesh             string
+	Zone             string
+	WorkloadKRI      string
 	// ResolvedOtelName is the resolved MeshOpenTelemetryBackend name for OTel, used for naming.
 	ResolvedOtelName string
-	// ResolvedOtelUseHTTP is true when the resolved backend uses HTTP protocol.
-	ResolvedOtelUseHTTP bool
-	// ResolvedOtelURI is the full HTTP URI for the OTel collector (only used when ResolvedOtelUseHTTP is true).
-	ResolvedOtelURI string
 	// SkipOpenTelemetry prevents injecting an OTel tracing provider when backend resolution fails.
 	SkipOpenTelemetry bool
 }
 
 var _ v3.FilterChainConfigurer = &Configurer{}
-
-const (
-	ZipkinProviderName        = "zipkin"
-	DatadogProviderName       = "datadog"
-	OpenTelemetryProviderName = "opentelemetry"
-)
 
 func (c *Configurer) Configure(filterChain *envoy_listener.FilterChain) error {
 	var backend api.Backend
@@ -63,11 +49,10 @@ func (c *Configurer) Configure(filterChain *envoy_listener.FilterChain) error {
 	} else {
 		backend = backends[0]
 	}
-	getNameOrDefault := core_system_names.GetNameOrDefault(c.UnifiedResourceNaming)
 
 	return v3.UpdateHTTPConnectionManager(filterChain, func(hcm *envoy_hcm.HttpConnectionManager) error {
 		hcm.Tracing = &envoy_hcm.HttpConnectionManager_Tracing{
-			SpawnUpstreamSpan: wrapperspb.Bool(c.IsGateway),
+			SpawnUpstreamSpan: wrapperspb.Bool(false),
 		}
 
 		if c.Conf.Sampling != nil {
@@ -119,10 +104,7 @@ func (c *Configurer) Configure(filterChain *envoy_listener.FilterChain) error {
 		}
 
 		if backend.Zipkin != nil {
-			name := getNameOrDefault(
-				core_system_names.AsSystemName(core_system_names.JoinSections("meshtrace_zipkin", core_system_names.CleanName(backend.Zipkin.Url))),
-				GetTracingClusterName(ZipkinProviderName),
-			)
+			name := core_system_names.AsSystemName(core_system_names.JoinSections("meshtrace_zipkin", core_system_names.CleanName(backend.Zipkin.Url)))
 			tracing, err := c.zipkinConfig(name)
 			if err != nil {
 				return err
@@ -131,10 +113,7 @@ func (c *Configurer) Configure(filterChain *envoy_listener.FilterChain) error {
 		}
 
 		if backend.Datadog != nil {
-			name := getNameOrDefault(
-				core_system_names.AsSystemName(core_system_names.JoinSections("meshtrace_datadog", core_system_names.CleanName(backend.Datadog.Url))),
-				GetTracingClusterName(DatadogProviderName),
-			)
+			name := core_system_names.AsSystemName(core_system_names.JoinSections("meshtrace_datadog", core_system_names.CleanName(backend.Datadog.Url)))
 			tracing, err := c.datadogConfig(name)
 			if err != nil {
 				return err
@@ -143,17 +122,8 @@ func (c *Configurer) Configure(filterChain *envoy_listener.FilterChain) error {
 		}
 
 		if backend.OpenTelemetry != nil && !c.SkipOpenTelemetry {
-			name := getNameOrDefault(
-				core_system_names.AsSystemName(core_system_names.JoinSections("meshtrace_otel", core_system_names.CleanName(c.ResolvedOtelName))),
-				GetTracingClusterName(OpenTelemetryProviderName),
-			)
-			var tracing *envoy_trace.Tracing_Http
-			var err error
-			if c.ResolvedOtelUseHTTP {
-				tracing, err = openTelemetryHTTPConfig(name, c.Service, c.ResolvedOtelURI)
-			} else {
-				tracing, err = c.opentelemetryConfig(name)
-			}
+			name := core_system_names.AsSystemName(core_system_names.JoinSections("meshtrace_otel", core_system_names.CleanName(c.ResolvedOtelName)))
+			tracing, err := c.opentelemetryConfig(name)
 			if err != nil {
 				return err
 			}
@@ -216,33 +186,6 @@ func (c *Configurer) opentelemetryConfig(clusterName string) (*envoy_trace.Traci
 	}, nil
 }
 
-// openTelemetryHTTPConfig builds the Envoy OTel tracer config for an HTTP/HTTPS endpoint.
-// Used when resolving a MeshOpenTelemetryBackend with HTTP protocol.
-func openTelemetryHTTPConfig(clusterName, serviceName, uri string) (*envoy_trace.Tracing_Http, error) {
-	otelConfig := envoy_trace.OpenTelemetryConfig{
-		ServiceName: serviceName,
-		HttpService: &envoy_core.HttpService{
-			HttpUri: &envoy_core.HttpUri{
-				Uri: uri,
-				HttpUpstreamType: &envoy_core.HttpUri_Cluster{
-					Cluster: clusterName,
-				},
-				Timeout: durationpb.New(10 * time.Second),
-			},
-		},
-	}
-	otelConfigAny, err := proto.MarshalAnyDeterministic(&otelConfig)
-	if err != nil {
-		return nil, err
-	}
-	return &envoy_trace.Tracing_Http{
-		Name: "envoy.tracers.opentelemetry",
-		ConfigType: &envoy_trace.Tracing_Http_TypedConfig{
-			TypedConfig: otelConfigAny,
-		},
-	}, nil
-}
-
 func (c *Configurer) zipkinConfig(clusterName string) (*envoy_trace.Tracing_Http, error) {
 	zipkin := pointer.Deref(c.Conf.Backends)[0].Zipkin
 	url, err := net_url.ParseRequestURI(zipkin.Url)
@@ -258,7 +201,6 @@ func (c *Configurer) zipkinConfig(clusterName string) (*envoy_trace.Tracing_Http
 		CollectorEndpointVersion: apiVersion(zipkin),
 		SharedSpanContext:        ssc,
 		CollectorHostname:        url.Host,
-		SplitSpansForRequest:     c.IsGateway,
 	}
 	zipkinConfigAny, err := proto.MarshalAnyDeterministic(&zipkinConfig)
 	if err != nil {
@@ -338,8 +280,4 @@ func mapHeaderTag(name string, header *api.HeaderTag) *tracingv3.CustomTag {
 			},
 		},
 	}
-}
-
-func GetTracingClusterName(provider string) string {
-	return "meshtrace:" + provider
 }

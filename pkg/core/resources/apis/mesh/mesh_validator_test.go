@@ -1,175 +1,23 @@
 package mesh
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
 
-	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
+	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
+	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
 )
 
 var _ = Describe("Mesh", func() {
-	type testCase struct {
-		mesh     string
-		expected string
-	}
 	Describe("Validate()", func() {
-		DescribeTable("should pass validation",
-			func(given testCase) {
+		DescribeTable("should validate that name conforms to RFC 1035",
+			func(name string, expected string) {
 				// given
 				mesh := NewMeshResource()
-
-				// when
-				err := util_proto.FromYAML([]byte(given.mesh), mesh.Spec)
-				// then
-				Expect(err).ToNot(HaveOccurred())
-
-				// when
-				err = mesh.Validate()
-
-				// then
-				Expect(err).ToNot(HaveOccurred())
-			},
-			Entry("multiple ca backends of the same name and tls prometheus config", testCase{
-				mesh: `
-            mtls:
-              enabledBackend: builtin-1
-              backends:
-              - name: builtin-1
-                type: builtin
-                dpCert:
-                  rotation:
-                    expiration: 2y
-            logging:
-              backends:
-              - name: file-1
-                type: file
-                conf:
-                  path: /path/to/file
-              - name: file-2
-                format: '%START_TIME% %KUMA_SOURCE_SERVICE%'
-                type: file
-                conf:
-                  path: /path/to/file2
-              - name: tcp-1
-                type: tcp
-                conf:
-                  address: kibana:1234
-              - name: tcp-2
-                format: '%START_TIME% %KUMA_DESTINATION_SERVICE%'
-                type: tcp
-                conf:
-                  address: kibana:1234
-              defaultBackend: tcp-1
-            metrics:
-              enabledBackend: prom-1
-              backends:
-              - name: prom-1
-                type: prometheus
-                conf:
-                  port: 5670
-                  path: /metrics
-                  envoy:
-                    filterRegex: ^server[0-9]+
-                    usedOnly: true
-                  aggregate:
-                  - name: application
-                    port: 1234
-                    path: "/stats"
-                  - name: sidecar
-                    port: 12345
-                    path: "/stats/sidecar"
-                  tls:
-                    mode: providedTLS
-            constraints:
-              dataplaneProxy:
-                requirements:
-                - tags:
-                    k8s.kuma.io/namespace: ns-1
-                    kuma.io/zone: east
-                restrictions:
-                - tags:
-                    k8s.kuma.io/namespace: ns-1
-                    kuma.io/zone: west
-            routing:
-              zoneEgress: true`,
-				expected: "",
-			}),
-			Entry("multiple ca backends of the same name", testCase{
-				mesh: `
-            mtls:
-              enabledBackend: builtin-1
-              backends:
-              - name: builtin-1
-                type: builtin
-                dpCert:
-                  rotation:
-                    expiration: 2y
-            logging:
-              backends:
-              - name: file-1
-                type: file
-                conf:
-                  path: /path/to/file
-              - name: file-2
-                format: '%START_TIME% %KUMA_SOURCE_SERVICE%'
-                type: file
-                conf:
-                  path: /path/to/file2
-              - name: tcp-1
-                type: tcp
-                conf:
-                  address: kibana:1234
-              - name: tcp-2
-                format: '%START_TIME% %KUMA_DESTINATION_SERVICE%'
-                type: tcp
-                conf:
-                  address: kibana:1234
-              defaultBackend: tcp-1
-            metrics:
-              enabledBackend: prom-1
-              backends:
-              - name: prom-1
-                type: prometheus
-                conf:
-                  skipMTLS: false
-                  port: 5670
-                  path: /metrics
-                  envoy:
-                    filterRegex: ^server[0-9]+
-                    usedOnly: true
-                  aggregate:
-                  - name: application
-                    port: 1234
-                    path: "/stats"
-                  - name: sidecar
-                    port: 12345
-                    path: "/stats/sidecar"
-            constraints:
-              dataplaneProxy:
-                requirements:
-                - tags:
-                    k8s.kuma.io/namespace: ns-1
-                    kuma.io/zone: east
-                restrictions:
-                - tags:
-                    k8s.kuma.io/namespace: ns-1
-                    kuma.io/zone: west
-            routing:
-              zoneEgress: true`,
-				expected: "",
-			}),
-		)
-
-		DescribeTable("should validate fields",
-			func(given testCase) {
-				// given
-				mesh := NewMeshResource()
-
-				// when
-				err := util_proto.FromYAML([]byte(given.mesh), mesh.Spec)
-				// then
-				Expect(err).ToNot(HaveOccurred())
+				mesh.SetMeta(&test_model.ResourceMeta{Name: name})
 
 				// when
 				verr := mesh.Validate()
@@ -179,280 +27,114 @@ var _ = Describe("Mesh", func() {
 				// then
 				Expect(err).ToNot(HaveOccurred())
 				// and
-				Expect(actual).To(MatchYAML(given.expected))
+				Expect(actual).To(MatchYAML(expected))
 			},
-			Entry("multiple ca backends of the same name", testCase{
-				mesh: `
-                mtls:
-                  enabledBackend: backend-1
-                  backends:
-                  - name: backend-1
-                    type: builtin
-                  - name: backend-1
-                    type: builtin`,
-				expected: `
+			Entry("valid name", "mesh-1", "null"),
+			Entry("name with a dot", "mesh.1", `
                 violations:
-                - field: mtls.backends
-                  message: cannot have more than 1 backends
-                - field: mtls.backends[1].name
-                  message: '"backend-1" name is already used for another backend'`,
-			}),
-			Entry("enabledBackend of unknown name", testCase{
-				mesh: `
-                mtls:
-                  enabledBackend: backend-2
-                  backends:
-                  - name: backend-1
-                    type: builtin`,
-				expected: `
+                - field: name
+                  message: a DNS-1035 label must consist of lower case alphanumeric characters
+                    or '-', start with an alphabetic character, and end with an alphanumeric
+                    character (e.g. 'my-name',  or 'abc-123', regex used for validation is
+                    '[a-z]([-a-z0-9]*[a-z0-9])?')`),
+			Entry("name starting with a digit", "1mesh", `
                 violations:
-                - field: mtls.enabledBackend
-                  message: has to be set to one of the backends in the mesh`,
-			}),
-			Entry("dpCert rotation invalid expiration time", testCase{
-				mesh: `
-                mtls:
-                  enabledBackend: backend-3
-                  backends:
-                  - name: backend-3
-                    type: builtin
-                    dpCert:
-                      rotation:
-                        expiration: 2e`,
-				expected: `
+                - field: name
+                  message: a DNS-1035 label must consist of lower case alphanumeric characters
+                    or '-', start with an alphabetic character, and end with an alphanumeric
+                    character (e.g. 'my-name',  or 'abc-123', regex used for validation is
+                    '[a-z]([-a-z0-9]*[a-z0-9])?')`),
+			Entry("name with an underscore", "mesh_1", `
                 violations:
-                - field: mtls.dpcert.rotation.expiration
-                  message: has to be a valid format`,
-			}),
-			Entry("multiple metrics backends of the same name", testCase{
-				mesh: `
-                metrics:
-                  enabledBackend: backend-1
-                  backends:
-                  - name: backend-1
-                    type: prometheus
-                  - name: backend-1
-                    type: prometheus`,
-				expected: `
+                - field: name
+                  message: a DNS-1035 label must consist of lower case alphanumeric characters
+                    or '-', start with an alphabetic character, and end with an alphanumeric
+                    character (e.g. 'my-name',  or 'abc-123', regex used for validation is
+                    '[a-z]([-a-z0-9]*[a-z0-9])?')`),
+			Entry("name of 63 characters", strings.Repeat("m", 63), "null"),
+			Entry("name of 64 characters", strings.Repeat("m", 64), `
                 violations:
-                - field: metrics.backends[1].name
-                  message: '"backend-1" name is already used for another backend'`,
-			}),
-			Entry("enabledBackend of unknown name", testCase{
-				mesh: `
-                metrics:
-                  enabledBackend: backend-2
-                  backends:
-                  - name: backend-1
-                    type: prometheus`,
-				expected: `
-                violations:
-                - field: metrics.enabledBackend
-                  message: has to be set to one of the backends in the mesh`,
-			}),
-			Entry("unknown backend types", testCase{
-				mesh: `
-                metrics:
-                  backends:
-                  - name: backend-1
-                    type: xxx
-`,
-				expected: `violations:
-                - field: metrics.backends[0].type
-                  message: 'unknown backend type. Available backends: "prometheus"'`,
-			}),
-			Entry("constraints dataplaneProxy with invalid tags", testCase{
-				mesh: `
-                constraints:
-                  dataplaneProxy:
-                    requirements:
-                    - {}
-                    - tags:
-                        '': ''
-                    - tags:
-                        '!@#$': '!@#$'
-                    restrictions:
-                    - {}
-                    - tags:
-                        '': ''
-                    - tags:
-                        '!@#$': '!@#$'
-`,
-				expected: `
-                violations:
-                - field: constraints.dataplaneProxy.requirements[0].tags
-                  message: must have at least one tag
-                - field: constraints.dataplaneProxy.requirements[1].tags
-                  message: tag name must be non-empty
-                - field: constraints.dataplaneProxy.requirements[1].tags[""]
-                  message: tag value must be non-empty
-                - field: constraints.dataplaneProxy.requirements[2].tags["!@#$"]
-                  message: tag name must consist of alphanumeric characters, dots, dashes, slashes
-                    and underscores
-                - field: constraints.dataplaneProxy.requirements[2].tags["!@#$"]
-                  message: tag value must consist of alphanumeric characters, dots, dashes, slashes
-                    and underscores or be "*"
-                - field: constraints.dataplaneProxy.restrictions[0].tags
-                  message: must have at least one tag
-                - field: constraints.dataplaneProxy.restrictions[1].tags
-                  message: tag name must be non-empty
-                - field: constraints.dataplaneProxy.restrictions[1].tags[""]
-                  message: tag value must be non-empty
-                - field: constraints.dataplaneProxy.restrictions[2].tags["!@#$"]
-                  message: tag name must consist of alphanumeric characters, dots, dashes, slashes
-                    and underscores
-                - field: constraints.dataplaneProxy.restrictions[2].tags["!@#$"]
-                  message: tag value must consist of alphanumeric characters, dots, dashes, slashes
-                    and underscores or be "*"`,
-			}),
-			Entry("multiple errors", testCase{
-				mesh: `
-                mtls:
-                  enabledBackend: invalid-backend`,
-				expected: `
-                violations:
-                - field: mtls.enabledBackend
-                  message: has to be set to one of the backends in the mesh`,
-			}),
-			Entry("zoneEgress enabled but mtls not defined", testCase{
-				mesh: `
-                routing:
-                  zoneEgress: true`,
-				expected: `
-                violations:
-                - field: mtls
-                  message: has to be set when zoneEgress enabled`,
-			}),
-			Entry("zoneEgress enabled but multiple ca backends of the same name", testCase{
-				mesh: `
-                mtls:
-                  enabledBackend: backend-1
-                  backends:
-                  - name: backend-1
-                    type: builtin
-                  - name: backend-1
-                    type: builtin
-                routing:
-                  zoneEgress: true`,
-				expected: `
-                violations:
-                - field: mtls.backends
-                  message: cannot have more than 1 backends
-                - field: mtls.backends[1].name
-                  message: '"backend-1" name is already used for another backend'`,
-			}),
-			Entry("zoneEgress and mTLS enabled but no enabledBackend provided", testCase{
-				mesh: `
-                mtls:
-                  backends:
-                  - name: backend-1
-                    type: builtin
-                routing:
-                  zoneEgress: true`,
-				expected: `
-                violations:
-                - field: mtls
-                  message: has to be set when zoneEgress enabled`,
-			}),
-			Entry("metrics aggregate configuration contains duplicate entries", testCase{
-				mesh: `
-                metrics:
-                  backends:
-                  - name: backend-1
-                    type: prometheus
-                    conf:
-                      aggregate:
-                      - name: app
-                        path: "/stats/"
-                        port: 123
-                      - name: app
-                        path: "/stats" 
-                      - name: sidecar
-                        port: 12345
-                      - name: sidecar  
-                  - name: backend-2
-                    type: prometheus
-                    conf:
-                      aggregate:
-                      - name: app
-                        path: "/stats/"
-                        port: 123
-                      - name: app
-                        path: "/stats" 
-                `,
-				expected: `
-                violations:
-                - field: metrics.backends[0].conf.aggregate[1].name
-                  message: 'duplicate entry: app, values have to be unique'
-                - field: metrics.backends[0].conf.aggregate[3].name
-                  message: 'duplicate entry: sidecar, values have to be unique'
-                - field: metrics.backends[1].conf.aggregate[1].name
-                  message: 'duplicate entry: app, values have to be unique'`,
-			}),
-			Entry("metrics contains skipMTLS and tls configuration", testCase{
-				mesh: `
-                metrics:
-                  backends:
-                  - name: backend-1
-                    type: prometheus
-                    conf:
-                      skipMTLS: true
-                      tls:
-                        mode: providedTLS
-                `,
-				expected: `
-                violations:
-                - field: metrics.backends[0].conf
-                  message: 'skipMTLS and tls configuration cannot be defined together'`,
-			}),
-			Entry("metrics contains skipMTLS with different value and tls configuration", testCase{
-				mesh: `
-                metrics:
-                  backends:
-                  - name: backend-1
-                    type: prometheus
-                    conf:
-                      skipMTLS: false
-                      tls:
-                        mode: providedTLS
-                `,
-				expected: `
-                violations:
-                - field: metrics.backends[0].conf
-                  message: 'skipMTLS and tls configuration cannot be defined together'`,
-			}),
-			Entry("metrics contains not skipMTLS and disabled", testCase{
-				mesh: `
-                metrics:
-                  backends:
-                  - name: backend-1
-                    type: prometheus
-                    conf:
-                      skipMTLS: false
-                      tls:
-                        mode: disabled
-                `,
-				expected: `
-                violations:
-                - field: metrics.backends[0].conf
-                  message: 'skipMTLS and tls configuration cannot be defined together'`,
-			}),
-			Entry("metrics contains skipMTLS and activeMTLSBackend", testCase{
-				mesh: `
-                metrics:
-                  backends:
-                  - name: backend-1
-                    type: prometheus
-                    conf:
-                      skipMTLS: true
-                      tls:
-                        mode: activeMTLSBackend
-                `,
-				expected: `
-                violations:
-                - field: metrics.backends[0].conf
-                  message: 'skipMTLS and tls configuration cannot be defined together'`,
-			}),
+                - field: name
+                  message: must be no more than 63 characters`),
 		)
+
+		DescribeTable("should validate meshServices.mode",
+			func(meshServices *mesh_proto.Mesh_MeshServices, expected string) {
+				// given
+				mesh := NewMeshResource()
+				mesh.SetMeta(&test_model.ResourceMeta{Name: "mesh-1"})
+				mesh.Spec.MeshServices = meshServices //nolint:staticcheck // deprecated on purpose
+
+				// when
+				verr := mesh.Validate()
+				// and
+				actual, err := yaml.Marshal(verr)
+
+				// then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(actual).To(MatchYAML(expected))
+			},
+			Entry("field not set", nil, "null"),
+			Entry("Exclusive is accepted", &mesh_proto.Mesh_MeshServices{
+				Mode: mesh_proto.Mesh_MeshServices_Exclusive,
+			}, "null"),
+			Entry("Disabled is rejected", &mesh_proto.Mesh_MeshServices{
+				Mode: mesh_proto.Mesh_MeshServices_Disabled,
+			}, `
+                violations:
+                - field: meshServices.mode
+                  message: removed in 3.0 and every mesh behaves as Exclusive; remove the
+                    field or set it to Exclusive`),
+			Entry("ReachableBackends is rejected", &mesh_proto.Mesh_MeshServices{
+				Mode: mesh_proto.Mesh_MeshServices_ReachableBackends,
+			}, `
+                violations:
+                - field: meshServices.mode
+                  message: removed in 3.0 and every mesh behaves as Exclusive; remove the
+                    field or set it to Exclusive`),
+		)
+
+		It("should reject other modes even when the mesh carries the global origin label", func() {
+			// the origin label is stamped on the global's own writes and on
+			// KDS-ingested meshes alike, so it must not exempt the check
+			mesh := NewMeshResource()
+			mesh.SetMeta(&test_model.ResourceMeta{
+				Name: "mesh-1",
+				Labels: map[string]string{
+					mesh_proto.ResourceOriginLabel: string(mesh_proto.GlobalResourceOrigin),
+				},
+			})
+			mesh.Spec.MeshServices = &mesh_proto.Mesh_MeshServices{ //nolint:staticcheck // deprecated on purpose
+				Mode: mesh_proto.Mesh_MeshServices_Disabled,
+			}
+
+			// when
+			verr := mesh.Validate()
+
+			// then
+			actual, err := yaml.Marshal(verr)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(actual).To(MatchYAML(`
+                violations:
+                - field: meshServices.mode
+                  message: removed in 3.0 and every mesh behaves as Exclusive; remove the
+                    field or set it to Exclusive`))
+		})
+
+		It("should warn on write when the deprecated field is set", func() {
+			// given
+			mesh := NewMeshResource()
+			mesh.Spec.MeshServices = &mesh_proto.Mesh_MeshServices{ //nolint:staticcheck // deprecated on purpose
+				Mode: mesh_proto.Mesh_MeshServices_Exclusive,
+			}
+
+			// when/then
+			Expect(mesh.Deprecations()).To(ConsistOf(
+				"meshServices was removed in 3.0 and is ignored: every mesh behaves as Exclusive. Drop the field before it is reserved again in a future release.",
+			))
+
+			// and not when the field is absent
+			Expect(NewMeshResource().Deprecations()).To(BeEmpty())
+		})
 	})
 })

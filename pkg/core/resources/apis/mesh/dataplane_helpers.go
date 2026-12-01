@@ -14,10 +14,20 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	k8s_metadata "github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
-	tproxy_config "github.com/kumahq/kuma/v3/pkg/transparentproxy/config"
 	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
-	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 )
+
+// Default fills in the outbound address so that every Dataplane the API serves
+// carries one, which is what the OpenAPI schema promises. It is called by the
+// Kubernetes defaulting webhook and by the Dataplane resource manager.
+func (d *DataplaneResource) Default() error {
+	for _, outbound := range d.Spec.GetNetworking().GetOutbound() {
+		if outbound.GetAddress() == "" {
+			outbound.Address = mesh_proto.DefaultOutboundAddress
+		}
+	}
+	return nil
+}
 
 func (d *DataplaneResource) UsesInterface(address net.IP, port uint32) bool {
 	return d.UsesInboundInterface(address, port) || d.UsesOutboundInterface(address, port)
@@ -62,63 +72,6 @@ func overlap(address1 net.IP, address2 net.IP) bool {
 	return address1.Equal(address2)
 }
 
-func (d *DataplaneResource) GetPrometheusConfig(mesh *MeshResource) (*mesh_proto.PrometheusMetricsBackendConfig, error) {
-	if d == nil || mesh == nil || mesh.Meta.GetName() != d.Meta.GetMesh() || !mesh.HasPrometheusMetricsEnabled() {
-		return nil, nil
-	}
-	cfg := mesh_proto.PrometheusMetricsBackendConfig{}
-	strCfg := mesh.GetEnabledMetricsBackend().Conf
-	if err := util_proto.ToTyped(strCfg, &cfg); err != nil {
-		return nil, err
-	}
-
-	if d.Spec.GetMetrics().GetType() == mesh_proto.MetricsPrometheusType {
-		dpCfg := mesh_proto.PrometheusMetricsBackendConfig{}
-		if err := util_proto.ToTyped(d.Spec.Metrics.Conf, &dpCfg); err != nil {
-			return nil, err
-		}
-		d.mergeLists(&cfg, &dpCfg)
-		proto.Merge(&cfg, &dpCfg)
-	}
-	return &cfg, nil
-}
-
-// After proto.Merge called two lists are merged and we cannot be sure
-// of order of the elements and if the element is from the Mesh or from
-// the Dataplane resource.
-func (d *DataplaneResource) mergeLists(
-	meshCfg *mesh_proto.PrometheusMetricsBackendConfig,
-	dpCfg *mesh_proto.PrometheusMetricsBackendConfig,
-) {
-	aggregate := make(map[string]*mesh_proto.PrometheusAggregateMetricsConfig)
-	for _, conf := range meshCfg.Aggregate {
-		aggregate[conf.Name] = conf
-	}
-	// override Mesh aggregate configuration with Dataplane
-	for _, conf := range dpCfg.Aggregate {
-		aggregate[conf.Name] = conf
-	}
-	// contains all the elements for Dataplane configuration
-	var unduplicatedConfig []*mesh_proto.PrometheusAggregateMetricsConfig
-	for _, value := range aggregate {
-		unduplicatedConfig = append(unduplicatedConfig, value)
-	}
-	// we cannot set the same values because they are going to be appended
-	meshCfg.Aggregate = []*mesh_proto.PrometheusAggregateMetricsConfig{}
-	dpCfg.Aggregate = unduplicatedConfig
-}
-
-func (d *DataplaneResource) GetIP() string {
-	if d == nil {
-		return ""
-	}
-	if d.Spec.Networking.AdvertisedAddress != "" {
-		return d.Spec.Networking.AdvertisedAddress
-	} else {
-		return d.Spec.Networking.Address
-	}
-}
-
 func (d *DataplaneResource) IsIPv6() bool {
 	return d != nil && govalidator.IsIPv6(d.Spec.GetNetworking().GetAddress())
 }
@@ -131,29 +84,38 @@ func (d *DataplaneResource) GetAddress() string {
 	return d.Spec.GetNetworking().GetAddress()
 }
 
-func (d *DataplaneResource) GetTransparentProxy() *tproxy_dp.DataplaneConfig {
-	if d == nil {
-		return &tproxy_dp.DataplaneConfig{}
+// GetLegacyTransparentProxy builds a config out of the deprecated redirect
+// port fields, which is all a sidecar injected before 3.0 leaves behind. The
+// IP family mode is left unset: the caller takes it from the proxy's metadata.
+func (d *DataplaneResource) GetLegacyTransparentProxy() *tproxy_dp.DataplaneConfig {
+	if d == nil || d.Spec == nil {
+		return nil
 	}
 
-	if tp := d.Spec.GetNetworking().GetTransparentProxying(); tp != nil {
-		return &tproxy_dp.DataplaneConfig{
-			IPFamilyMode: tproxy_config.IPFamilyModeFromStringer(tp.GetIpFamilyMode()),
-			Redirect: tproxy_dp.DataplaneRedirect{
-				Inbound:  tproxy_dp.DataplaneTrafficFlowFromPortLike(tp.GetRedirectPortInbound()),
-				Outbound: tproxy_dp.DataplaneTrafficFlowFromPortLike(tp.GetRedirectPortOutbound()),
-			},
-		}
+	tp := d.Spec.GetNetworking().GetTransparentProxying()
+	if tp == nil {
+		return nil
 	}
 
-	return &tproxy_dp.DataplaneConfig{}
+	inbound := tp.GetRedirectPortInbound()   //nolint:staticcheck // deprecated on purpose
+	outbound := tp.GetRedirectPortOutbound() //nolint:staticcheck // deprecated on purpose
+	if inbound == 0 && outbound == 0 {
+		return nil
+	}
+
+	return &tproxy_dp.DataplaneConfig{
+		Redirect: tproxy_dp.DataplaneRedirect{
+			Inbound:  tproxy_dp.DataplaneTrafficFlowFromPortLike(inbound),
+			Outbound: tproxy_dp.DataplaneTrafficFlowFromPortLike(outbound),
+		},
+	}
 }
 
 func (d *DataplaneResource) AdminAddress(defaultAdminPort uint32) string {
 	if d == nil {
 		return ""
 	}
-	ip := d.GetIP()
+	ip := d.GetAddress()
 	adminPort := d.AdminPort(defaultAdminPort)
 	return net.JoinHostPort(ip, strconv.FormatUint(uint64(adminPort), 10))
 }
@@ -203,31 +165,42 @@ func (d *DataplaneResource) hash(includeVersion bool) []byte {
 	return hasher.Sum(nil)
 }
 
-// InboundIdentifyingName returns a dataplane KRI with portName as section name
-// when inbound tags are disabled, falling back to IdentifyingName otherwise.
-func (d *DataplaneResource) InboundIdentifyingName(inboundTagsDisabled bool, portName string) string {
-	if inboundTagsDisabled && portName != "" {
+// InboundIdentifyingName returns a dataplane KRI with the inbound name as
+// section name, falling back to IdentifyingName.
+func (d *DataplaneResource) InboundIdentifyingName(inbound *mesh_proto.Dataplane_Networking_Inbound) string {
+	if portName := inbound.GetName(); portName != "" {
 		id := kri.WithSectionName(kri.FromResourceMeta(d.GetMeta(), DataplaneType), portName)
 		if !id.IsEmpty() {
 			return id.String()
 		}
 	}
-	return d.IdentifyingName(inboundTagsDisabled)
+	return d.IdentifyingName()
 }
 
-// IdentifyingName returns the workload label when inbound tags are disabled,
-// falling back to the identifying service name.
-func (d *DataplaneResource) IdentifyingName(inboundTagsDisabled bool) string {
-	if inboundTagsDisabled {
-		if workload := d.GetMeta().GetLabels()[k8s_metadata.KumaWorkload]; workload != "" {
-			return workload
-		}
-	}
-	services := d.Spec.TagSet().Values(mesh_proto.ServiceTag)
-	if len(services) > 0 {
-		return services[0]
+// IdentifyingName returns the workload label when set, falling back to
+// ServiceUnknown.
+func (d *DataplaneResource) IdentifyingName() string {
+	if workload := d.GetMeta().GetLabels()[k8s_metadata.KumaWorkload]; workload != "" {
+		return workload
 	}
 	return mesh_proto.ServiceUnknown
+}
+
+// DisplayTags returns the dataplane's resource labels formatted for CLI/API
+// display (the TAGS column and the `?tag=` filter).
+func (d *DataplaneResource) DisplayTags() mesh_proto.MultiValueTagSet {
+	return DisplayTags(d.GetMeta().GetLabels())
+}
+
+// DisplayTags formats labels for CLI/API display. Split from the
+// DataplaneResource method so overview endpoints, which carry the labels
+// separately, can call it too.
+func DisplayTags(labels map[string]string) mesh_proto.MultiValueTagSet {
+	tags := mesh_proto.MultiValueTagSet{}
+	for key, value := range labels {
+		tags[key] = map[string]bool{value: true}
+	}
+	return tags
 }
 
 // SortDataplanes sorts dataplanes by creation time, then by name.

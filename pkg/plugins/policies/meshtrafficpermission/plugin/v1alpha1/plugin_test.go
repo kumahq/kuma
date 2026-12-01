@@ -12,16 +12,10 @@ import (
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/plugins"
-	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/core/destinationname"
-	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
-	meshexternalservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshexternalservice/api/v1alpha1"
-	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/common"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/inbound"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	policies_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtrafficpermission/api/v1alpha1"
 	meshtrafficpermission "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtrafficpermission/plugin/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/test/matchers"
@@ -29,28 +23,35 @@ import (
 	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/test/resources/samples"
 	xds_builders "github.com/kumahq/kuma/v3/pkg/test/xds/builders"
-	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
-	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	"github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
+// kumaDownstreamTLS marks a filter chain as protected by Kuma's TLS, which is
+// the only property MeshTrafficPermission keys off when placing RBAC filters.
+func kumaDownstreamTLS() listeners.FilterChainBuilderOpt {
+	return listeners.DownstreamTlsContext(&envoy_tls.DownstreamTlsContext{
+		CommonTlsContext:         &envoy_tls.CommonTlsContext{},
+		RequireClientCertificate: util_proto.Bool(true),
+	})
+}
+
 var _ = Describe("RBAC", func() {
 	Context("for Dataplane", func() {
-		It("should enrich matching listener with RBAC filter", func() {
+		It("should default-deny every TLS inbound listener with no rules", func() {
 			// given
 			rs := core_xds.NewResourceSet()
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
 			// listener that matches
-			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP, true).
+			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -63,10 +64,10 @@ var _ = Describe("RBAC", func() {
 			// listener that is originated from inbound proxy generator but won't match: proves the
 			// fail-closed default-deny fallback (mTLS inbound + zero MeshTrafficPermission rules still
 			// gets an empty-policy, deny-all envoy.filters.network.rbac filter; see apply.golden.yaml)
-			listener2, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8081, core_xds.SocketAddressProtocolTCP, true).
+			listener2, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8081, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener2").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener2", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -77,10 +78,10 @@ var _ = Describe("RBAC", func() {
 			})
 
 			// listener that matches but is not originated from inbound proxy generator
-			listener3, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8082, core_xds.SocketAddressProtocolTCP, true).
+			listener3, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8082, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener3").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener3", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -91,7 +92,7 @@ var _ = Describe("RBAC", func() {
 			})
 
 			// listener that matches but it does not have mTLS
-			listener4, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8083, core_xds.SocketAddressProtocolTCP, true).
+			listener4, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8083, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener4").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
 					Configure(listeners.HttpConnectionManager("test_listener", false, nil, true)))).
@@ -110,24 +111,10 @@ var _ = Describe("RBAC", func() {
 						WithMesh("mesh-1").
 						WithServices("backend"),
 				).
+				WithWorkloadIdentity(&core_xds.WorkloadIdentity{}).
 				WithPolicies(
 					xds_builders.MatchedPolicies().
-						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{
-							Rules: map[core_rules.InboundListener]core_rules.Rules{
-								{
-									Address: "192.168.0.1", Port: 8080,
-								}: {
-									{
-										Subset: []subsetutils.Tag{
-											{Key: mesh_proto.ServiceTag, Value: "frontend"},
-										},
-										Conf: policies_api.Conf{
-											Action: pointer.To[policies_api.Action]("Allow"),
-										},
-									},
-								},
-							},
-						}),
+						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{}),
 				).
 				Build()
 			// when
@@ -143,17 +130,17 @@ var _ = Describe("RBAC", func() {
 			Expect(bytes).To(matchers.MatchGoldenYAML(path.Join("testdata", "apply.golden.yaml")))
 		})
 
-		It("should ignore legacy 'from' MTP and default-deny under WorkloadIdentity", func() {
+		It("should default-deny under WorkloadIdentity when no rules match", func() {
 			// given
 			rs := core_xds.NewResourceSet()
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
-			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP, true).
+			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -168,16 +155,7 @@ var _ = Describe("RBAC", func() {
 				WithWorkloadIdentity(&core_xds.WorkloadIdentity{}).
 				WithPolicies(
 					xds_builders.MatchedPolicies().
-						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{
-							Rules: map[core_rules.InboundListener]core_rules.Rules{
-								{Address: "192.168.0.1", Port: 8080}: {
-									{
-										Subset: []subsetutils.Tag{{Key: mesh_proto.ServiceTag, Value: "frontend"}},
-										Conf:   policies_api.Conf{Action: pointer.To[policies_api.Action]("Allow")},
-									},
-								},
-							},
-						}),
+						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{}),
 				).
 				Build()
 
@@ -197,14 +175,14 @@ var _ = Describe("RBAC", func() {
 			// given
 			rs := core_xds.NewResourceSet()
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
 			// listener that matches
-			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP, true).
+			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -215,10 +193,10 @@ var _ = Describe("RBAC", func() {
 			})
 
 			// listener that is originated from inbound proxy generator but won't match
-			listener2, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8081, core_xds.SocketAddressProtocolTCP, true).
+			listener2, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8081, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener2").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener2", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -229,10 +207,10 @@ var _ = Describe("RBAC", func() {
 			})
 
 			// listener that matches but is not originated from inbound proxy generator
-			listener3, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8082, core_xds.SocketAddressProtocolTCP, true).
+			listener3, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8082, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener3").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener3", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -242,7 +220,7 @@ var _ = Describe("RBAC", func() {
 				Resource: listener3,
 			})
 
-			listener4, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8083, core_xds.SocketAddressProtocolTCP, true).
+			listener4, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8083, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener4").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
 					Configure(listeners.HttpConnectionManager("test_listener4", false, nil, true)))).
@@ -261,6 +239,7 @@ var _ = Describe("RBAC", func() {
 						WithMesh("mesh-1").
 						WithServices("backend"),
 				).
+				WithWorkloadIdentity(&core_xds.WorkloadIdentity{}).
 				WithPolicies(
 					xds_builders.MatchedPolicies().
 						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{
@@ -328,13 +307,13 @@ var _ = Describe("RBAC", func() {
 			// given
 			rs := core_xds.NewResourceSet()
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
-			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP, true).
+			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -346,6 +325,7 @@ var _ = Describe("RBAC", func() {
 
 			proxy := xds_builders.Proxy().
 				WithDataplane(builders.Dataplane().WithName("dp1").WithMesh("mesh-1").WithServices("backend")).
+				WithWorkloadIdentity(&core_xds.WorkloadIdentity{}).
 				WithPolicies(
 					xds_builders.MatchedPolicies().
 						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{
@@ -382,13 +362,13 @@ var _ = Describe("RBAC", func() {
 			// given
 			rs := core_xds.NewResourceSet()
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
-			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP, true).
+			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP).
 				WithOverwriteName("test_listener").
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, envoy.AnonymousResource).
-					Configure(listeners.ServerSideMTLS(ctx.Mesh.Resource, envoy.NewSecretsTracker(ctx.Mesh.Resource.Meta.GetName(), nil), nil, nil, false, false)).
+					Configure(kumaDownstreamTLS()).
 					Configure(listeners.HttpConnectionManager("test_listener", false, nil, true)))).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -400,6 +380,7 @@ var _ = Describe("RBAC", func() {
 
 			proxy := xds_builders.Proxy().
 				WithDataplane(builders.Dataplane().WithName("dp1").WithMesh("mesh-1").WithServices("backend")).
+				WithWorkloadIdentity(&core_xds.WorkloadIdentity{}).
 				WithPolicies(
 					xds_builders.MatchedPolicies().
 						WithFromPolicy(policies_api.MeshTrafficPermissionType, core_rules.FromRules{
@@ -435,7 +416,7 @@ var _ = Describe("RBAC", func() {
 	Context("for DPP with ZoneEgress listener", func() {
 		buildZEListener := func(address string, port uint32, name string) func() *core_xds.Resource {
 			return func() *core_xds.Resource {
-				listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, address, port, core_xds.SocketAddressProtocolTCP, true).
+				listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, address, port, core_xds.SocketAddressProtocolTCP).
 					WithOverwriteName(name).
 					Configure(
 						listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, "mes-1").Configure(
@@ -467,7 +448,7 @@ var _ = Describe("RBAC", func() {
 			rs.Add(buildZEListener("192.168.0.1", 10002, "ze-listener")())
 
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
 			proxy := xds_builders.Proxy().
@@ -493,7 +474,7 @@ var _ = Describe("RBAC", func() {
 			rs.Add(buildZEListener("192.168.0.1", 10002, "ze-listener")())
 
 			ctx := xds_builders.Context().
-				WithMeshBuilder(samples.MeshMTLSBuilder().WithName("mesh-1")).
+				WithMeshBuilder(samples.MeshDefaultBuilder().WithName("mesh-1")).
 				Build()
 
 			proxy := xds_builders.Proxy().
@@ -538,99 +519,6 @@ var _ = Describe("RBAC", func() {
 			bytes, err := util_proto.ToYAML(resp)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(bytes).To(matchers.MatchGoldenYAML(path.Join("testdata", "apply-ze-listener-with-mtp.golden.yaml")))
-		})
-	})
-
-	Context("for ZoneEgress proxy", func() {
-		It("should attach RBAC filter chain when unified naming is enabled", func() {
-			// given a MeshExternalService whose egress filter chain is named using the
-			// unified (KRI) scheme, not the legacy one
-			mes := builders.MeshExternalService().WithMesh("mesh-1").WithName("es-1").Build()
-			filterChainName := destinationname.MustResolve(true, mes, mes.Spec.Match)
-
-			rs := core_xds.NewResourceSet()
-			listener, err := listeners.NewInboundListenerBuilder(envoy.APIV3, "192.168.0.1", 10002, core_xds.SocketAddressProtocolTCP, true).
-				WithOverwriteName("egress-listener").
-				Configure(
-					listeners.FilterChain(listeners.NewFilterChainBuilder(envoy.APIV3, filterChainName).Configure(
-						listeners.MatchTransportProtocol("tls"),
-						listeners.TCPProxy(filterChainName),
-					)),
-				).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-			rs.Add(&core_xds.Resource{
-				Name:     listener.GetName(),
-				Origin:   metadata.OriginEgress,
-				Resource: listener,
-			})
-
-			meshRes := builders.Mesh().WithName("mesh-1").WithBuiltinMTLSBackend("builtin-1").WithEnabledMTLSBackend("builtin-1").Build()
-			// ctx.Mesh.Resource is deliberately left nil here: zone-egress proxies
-			// aren't scoped to a single mesh, so this is what production actually
-			// passes. A non-nil ctx.Mesh would make unified_naming.Enabled() return
-			// true even on the old buggy code, masking the regression this test
-			// exists to catch.
-			ctx := &xds_context.Context{}
-
-			proxy := &core_xds.Proxy{
-				APIVersion: envoy.APIV3,
-				Metadata: &core_xds.DataplaneMetadata{
-					Features: xds_types.Features{xds_types.FeatureUnifiedResourceNaming: true},
-				},
-				ZoneEgressProxy: &core_xds.ZoneEgressProxy{
-					ZoneEgressResource: &core_mesh.ZoneEgressResource{
-						Meta: &test_model.ResourceMeta{Name: "ze1", Mesh: "mesh-1"},
-						Spec: &mesh_proto.ZoneEgress{
-							Networking: &mesh_proto.ZoneEgress_Networking{
-								Address: "192.168.0.1",
-								Port:    10002,
-							},
-						},
-					},
-					MeshResourcesList: []*core_xds.MeshResources{
-						{
-							Mesh: meshRes,
-							Resources: map[core_model.ResourceType]core_model.ResourceList{
-								meshexternalservice_api.MeshExternalServiceType: &meshexternalservice_api.MeshExternalServiceResourceList{
-									Items: []*meshexternalservice_api.MeshExternalServiceResource{mes},
-								},
-							},
-						},
-					},
-				},
-			}
-
-			// when
-			p := meshtrafficpermission.NewPlugin().(plugins.PolicyPlugin)
-			Expect(p.Apply(rs, *ctx, proxy)).To(Succeed())
-
-			// then the RBAC filter must have attached to the unified-named filter chain:
-			// ctx.Mesh.Resource is always nil for zone-egress proxies, so a naive
-			// unified_naming.Enabled(proxy.Metadata, ctx.Mesh.Resource) call would always
-			// report unified naming as disabled and this filter chain (named per the
-			// unified scheme) would never match, silently skipping RBAC entirely.
-			var egressListener *envoy_listener.Listener
-			for _, r := range rs.List() {
-				if r.Name == "egress-listener" {
-					egressListener = r.Resource.(*envoy_listener.Listener)
-				}
-			}
-			Expect(egressListener).ToNot(BeNil())
-			var matched *envoy_listener.FilterChain
-			for _, fc := range egressListener.GetFilterChains() {
-				if fc.GetName() == filterChainName {
-					matched = fc
-				}
-			}
-			Expect(matched).ToNot(BeNil())
-			hasRBAC := false
-			for _, filter := range matched.GetFilters() {
-				if filter.GetName() == "envoy.filters.network.rbac" {
-					hasRBAC = true
-				}
-			}
-			Expect(hasRBAC).To(BeTrue())
 		})
 	})
 })

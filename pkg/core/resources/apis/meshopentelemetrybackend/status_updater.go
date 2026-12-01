@@ -46,8 +46,9 @@ func NewStatusUpdater(
 	metrics core_metrics.Metrics,
 ) (component.Component, error) {
 	metric := prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name: "component_motb_status_updater",
-		Help: "Summary of MeshOpenTelemetryBackend Updater component",
+		Name:    "component_motb_status_updater",
+		Help:    "Summary of MeshOpenTelemetryBackend Updater component",
+		Buckets: core_metrics.MillisecondBuckets,
 	})
 	if err := metrics.Register(metric); err != nil {
 		return nil, err
@@ -287,7 +288,7 @@ func buildBackendRefsResolvedCondition(
 		return common_api.Condition{
 			Type:    conditionType,
 			Status:  kube_meta.ConditionTrue,
-			Reason:  resolvedReason,
+			Reason:  common_api.NoBackendRefsConfiguredReason,
 			Message: "No MeshOpenTelemetryBackend references configured",
 		}
 	}
@@ -340,9 +341,6 @@ func meshAccessLogRefs(mal *meshaccesslog_api.MeshAccessLogResource) []*common_a
 	}
 	for _, to := range pointer.Deref(mal.Spec.To) {
 		collectFromConf(to.Default)
-	}
-	for _, from := range pointer.Deref(mal.Spec.From) {
-		collectFromConf(from.Default)
 	}
 	for _, rule := range pointer.Deref(mal.Spec.Rules) {
 		collectFromConf(rule.Default)

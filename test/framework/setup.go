@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"time"
 
 	"github.com/gruntwork-io/terratest/modules/k8s"
@@ -149,46 +148,6 @@ metadata:
 	)
 }
 
-func MTLSMeshKubernetes(name string) InstallFunc {
-	mesh := fmt.Sprintf(`
-apiVersion: kuma.io/v1alpha1
-kind: Mesh
-metadata:
-  name: %s
-spec:
-  mtls:
-    enabledBackend: ca-1
-    backends:
-      - name: ca-1
-        type: builtin
-`, name)
-	return Combine(
-		YamlK8s(mesh),
-		WaitMeshKubernetesReady(name),
-	)
-}
-
-func MTLSMeshKubernetesWithEgressRouting(name string) InstallFunc {
-	mesh := fmt.Sprintf(`
-apiVersion: kuma.io/v1alpha1
-kind: Mesh
-metadata:
-  name: %s
-spec:
-  routing:
-    zoneEgress: true
-  mtls:
-    enabledBackend: ca-1
-    backends:
-      - name: ca-1
-        type: builtin
-`, name)
-	return Combine(
-		YamlK8s(mesh),
-		WaitMeshKubernetesReady(name),
-	)
-}
-
 func WaitMeshKubernetesReady(name string) InstallFunc {
 	return func(cluster Cluster) error {
 		_, err := retry.DoWithRetryContextE(
@@ -236,31 +195,9 @@ func WaitMeshKubernetesReady(name string) InstallFunc {
 	}
 }
 
-func MeshTrafficPermissionAllowAllKubernetes(name string) InstallFunc {
-	mtp := fmt.Sprintf(`
-apiVersion: kuma.io/v1alpha1
-kind: MeshTrafficPermission
-metadata:
-  namespace: %[2]s
-  name: allow-all-%[1]s.%[2]s
-  labels:
-    kuma.io/mesh: %[1]s
-spec:
-  targetRef:
-    kind: Mesh
-  from:
-    - targetRef:
-        kind: Mesh
-      default:
-        action: Allow`, name, Config.KumaNamespace)
-	return YamlK8s(mtp)
-}
-
-// MeshTrafficPermissionAllowAllKubernetesWorkloadIdentity is the 'rules'-based
-// counterpart of MeshTrafficPermissionAllowAllKubernetes for meshes using
-// MeshIdentity, where the legacy 'from' form is ignored. See
-// MeshTrafficPermissionAllowAllUniversalWorkloadIdentity for the SPIFFE ID
-// prefix constraints.
+// MeshTrafficPermissionAllowAllKubernetesWorkloadIdentity is the Kubernetes
+// counterpart of MeshTrafficPermissionAllowAllUniversalWorkloadIdentity, see
+// there for the SPIFFE ID prefix constraints.
 func MeshTrafficPermissionAllowAllKubernetesWorkloadIdentity(name string, trustDomains ...string) InstallFunc {
 	fns := make([]InstallFunc, 0, len(trustDomains))
 	for i, td := range trustDomains {
@@ -286,59 +223,13 @@ spec:
 	return Combine(fns...)
 }
 
-func MTLSMeshUniversal(name string) InstallFunc {
-	mesh := fmt.Sprintf(`
-type: Mesh
-name: %s
-mtls:
-  enabledBackend: ca-1
-  backends:
-    - name: ca-1
-      type: builtin
-`, name)
-	return YamlUniversal(mesh)
-}
-
-func MTLSMeshWithMeshServicesUniversal(name string, meshServicesEnabled string) InstallFunc {
-	mesh := fmt.Sprintf(`
-type: Mesh
-name: %s
-meshServices:
-  mode: %s
-mtls:
-  enabledBackend: ca-1
-  backends:
-    - name: ca-1
-      type: builtin
-`, name, meshServicesEnabled)
-	return YamlUniversal(mesh)
-}
-
-func MeshTrafficPermissionAllowAllUniversal(name string) InstallFunc {
-	mtp := fmt.Sprintf(`
-type: MeshTrafficPermission
-name: allow-all-%[1]s
-mesh: %[1]s
-spec:
-  targetRef:
-    kind: Mesh
-  from:
-    - targetRef:
-        kind: Mesh
-      default:
-        action: Allow`, name)
-	return YamlUniversal(mtp)
-}
-
 // MeshTrafficPermissionAllowAllUniversalWorkloadIdentity installs an allow-all
-// MeshTrafficPermission using the 'rules' field. Under MeshIdentity the legacy
-// 'from' form is ignored, so meshes with MeshIdentity must use 'rules' with a
-// SPIFFE ID prefix. The value must be a valid SPIFFE ID, i.e. carry the full
-// trust domain and no trailing slash (a bare "spiffe://" or a trailing slash
-// fails validation). One MeshTrafficPermission is installed per trust domain
-// (they're merged anyway), which lets multizone meshes (per-zone trust domains)
-// and migrations (legacy mTLS trust domain "<mesh>" plus identity trust domains)
-// allow every expected client.
+// MeshTrafficPermission using the 'rules' field with a SPIFFE ID prefix. The
+// value must be a valid SPIFFE ID, i.e. carry the full trust domain and no
+// trailing slash (a bare "spiffe://" or a trailing slash fails validation). One
+// MeshTrafficPermission is installed per trust domain (they're merged anyway),
+// which lets multizone meshes with their per-zone trust domains allow every
+// expected client.
 func MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(name string, trustDomains ...string) InstallFunc {
 	fns := make([]InstallFunc, 0, len(trustDomains))
 	for i, td := range trustDomains {
@@ -373,16 +264,12 @@ func YamlUniversal(yaml string) InstallFunc {
 
 func ConfigMapKubernetes(name, namespace string, labels, data map[string]string) InstallFunc {
 	return YamlK8sObject(&corev1.ConfigMap{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "ConfigMap",
-			APIVersion: "v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels:    labels,
-		},
-		Data: data,
+		Kind:       "ConfigMap",
+		APIVersion: "v1",
+		Name:       name,
+		Namespace:  namespace,
+		Labels:     labels,
+		Data:       data,
 	})
 }
 
@@ -511,112 +398,6 @@ func WaitUntilJobSucceed(namespace, app string) InstallFunc {
 	}
 }
 
-func universalZoneProxyRelatedResource(
-	tokenProvider func(zone string) (string, error),
-	dpName string,
-	appType AppMode,
-	resourceManifestFunc func(address string, port int) (string, error),
-	concurrency int,
-) func(cluster Cluster) error {
-	return func(cluster Cluster) error {
-		uniCluster := cluster.(*UniversalCluster)
-
-		app, err := NewUniversalApp(
-			cluster.GetTesting(),
-			uniCluster.name,
-			dpName,
-			"",
-			appType,
-			UniversalAppRunOptions{
-				DockerBackend: uniCluster.GetDockerBackend(),
-				DPConcurrency: concurrency,
-				EnableIPv6:    Config.IPV6,
-			},
-		)
-		if err != nil {
-			return err
-		}
-
-		app.CreateMainApp("")
-
-		err = app.mainApp.Start()
-		if err != nil {
-			return err
-		}
-
-		uniCluster.apps[dpName] = app
-		publicAddress := app.GetIP()
-		dpYAML, err := resourceManifestFunc(publicAddress, UniversalZoneIngressPort)
-		if err != nil {
-			return err
-		}
-
-		token, err := tokenProvider(uniCluster.name)
-		if err != nil {
-			return err
-		}
-
-		switch appType {
-		case AppIngress:
-			return uniCluster.CreateZoneIngress(app, dpName, publicAddress, dpYAML, token, false)
-		case AppEgress:
-			return uniCluster.CreateZoneEgress(app, dpName, publicAddress, dpYAML, token, false)
-		default:
-			return errors.Errorf("unsupported appType: %s", appType)
-		}
-	}
-}
-
-// ingressPortAllocator hands out unique advertised ports for universal ZoneIngress
-// instances so that no two ingresses share the same IP:port when running in a
-// Docker/k3d environment where all zones resolve to the same host address.
-var ingressPortAllocator atomic.Int32
-
-func init() {
-	ingressPortAllocator.Store(int32(UniversalZoneIngressPort) - 1)
-}
-
-// AllocateIngressPort returns the next unique advertised port for a universal
-// ZoneIngress. It is safe to call from multiple goroutines.
-func AllocateIngressPort() int {
-	return int(ingressPortAllocator.Add(1))
-}
-
-func IngressUniversal(tokenProvider func(zone string) (string, error), opt ...AppDeploymentOption) InstallFunc {
-	return MultipleIngressUniversal(AllocateIngressPort(), AppIngress, tokenProvider, opt...)
-}
-
-func MultipleIngressUniversal(advertisedPort int, name string, tokenProvider func(zone string) (string, error), opt ...AppDeploymentOption) InstallFunc {
-	manifestFunc := func(address string, _ int) (string, error) {
-		zi := ZoneIngressTemplateData{
-			Name:              name,
-			AdvertisedAddress: address,
-			AdvertisedPort:    advertisedPort,
-			Port:              advertisedPort,
-		}
-		return RenderZoneIngressTemplate(zi)
-	}
-
-	var opts appDeploymentOptions
-	opts.apply(opt...)
-
-	return universalZoneProxyRelatedResource(tokenProvider, name, AppIngress, manifestFunc, opts.concurrency)
-}
-
-func EgressUniversal(tokenProvider func(zone string) (string, error), opt ...AppDeploymentOption) InstallFunc {
-	manifestFunc := func(_ string, port int) (string, error) {
-		ze := ZoneEgressTemplateData{
-			Port: port,
-		}
-		return RenderZoneEgressTemplate(ze)
-	}
-
-	var opts appDeploymentOptions
-	opts.apply(opt...)
-
-	return universalZoneProxyRelatedResource(tokenProvider, AppEgress, AppEgress, manifestFunc, opts.concurrency)
-}
-
 func NamespaceWithSidecarInjection(namespace string) InstallFunc {
 	return YamlK8s(fmt.Sprintf(`
 apiVersion: v1
@@ -631,15 +412,11 @@ metadata:
 func DemoClientJobK8s(namespace, mesh, destination string) InstallFunc {
 	const name = "demo-job-client"
 	job := &batchv1.Job{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Job",
-			APIVersion: batchv1.SchemeGroupVersion.String(),
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels:    map[string]string{"app": name},
-		},
+		Kind:       "Job",
+		APIVersion: batchv1.SchemeGroupVersion.String(),
+		Name:       name,
+		Namespace:  namespace,
+		Labels:     map[string]string{"app": name},
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
@@ -675,7 +452,6 @@ func DemoClientUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 		args := []string{"ncat", "-lvk", "-p", "3000"}
 		appYaml := opts.appYaml
 
-		// Determine service name
 		serviceName := getValueOrDefault(opts.serviceName, name)
 		transparent := opts.transparent != nil && *opts.transparent // default false
 		var err error
@@ -687,13 +463,14 @@ func DemoClientUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 		if opts.appLabel != "" {
 			labels["app"] = opts.appLabel
 		}
+		if opts.workload == "" && !opts.omitWorkloadLabel {
+			opts.workload = serviceName
+		}
 		if opts.workload != "" {
 			labels[metadata.KumaWorkload] = opts.workload
 		}
 
-		// Build dataplane YAML if not provided
 		if appYaml == "" {
-			// Initialize template data with common fields
 			dpp := DataplaneTemplateData{
 				Mesh:           mesh,
 				ServiceName:    serviceName,
@@ -702,15 +479,11 @@ func DemoClientUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 				Labels:         labels,
 			}
 
-			// Configure based on mode
 			switch {
 			case transparent:
 				dpp.InboundPort = "3000"
 				dpp.TransparentProxy = &TransparentProxyConfig{
-					RedirectPortInbound:  redirectPortInbound,
-					RedirectPortOutbound: redirectPortOutbound,
-					ReachableServices:    opts.reachableServices,
-					ReachableBackends:    opts.reachableBackends,
+					ReachableBackends: opts.reachableBackends,
 				}
 			case opts.bindOutbounds:
 				dpp.InboundPort = "13000"
@@ -719,11 +492,6 @@ func DemoClientUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 				dpp.InboundPort = "13000"
 				dpp.InboundServicePort = "3000"
 				dpp.ServiceProbe = opts.serviceProbe
-				dpp.Outbounds = []OutboundConfig{
-					{Port: "4000", Service: "echo-server_kuma-test_svc_80"},
-					{Port: "4001", Service: "echo-server_kuma-test_svc_8080"},
-					{Port: "5000", Service: "external-service"},
-				}
 			}
 
 			appYaml, err = RenderDataplaneTemplate(dpp)
@@ -812,10 +580,8 @@ func TestServerUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 		var opts appDeploymentOptions
 		opts.apply(opt...)
 
-		// Determine service name and defaults
 		serviceName := getValueOrDefault(opts.serviceName, "test-server")
 
-		// Build labels map, merging opts.labels with appLabel
 		labels := opts.labels
 		if labels == nil {
 			labels = make(map[string]string)
@@ -823,11 +589,13 @@ func TestServerUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 		if opts.appLabel != "" {
 			labels["app"] = opts.appLabel
 		}
+		if opts.workload == "" && !opts.omitWorkloadLabel {
+			opts.workload = serviceName
+		}
 		if opts.workload != "" {
 			labels[metadata.KumaWorkload] = opts.workload
 		}
 
-		// Initialize dataplane template data
 		dpp := DataplaneTemplateData{
 			Mesh:               mesh,
 			ServiceName:        serviceName,
@@ -844,14 +612,7 @@ func TestServerUniversal(name string, mesh string, opt ...AppDeploymentOption) I
 			AppendConfig:       opts.appendDataplaneConfig,
 		}
 
-		// Add transparent proxy configuration
 		transparent := opts.transparent == nil || *opts.transparent // default true
-		if transparent {
-			dpp.TransparentProxy = &TransparentProxyConfig{
-				RedirectPortInbound:  redirectPortInbound,
-				RedirectPortOutbound: redirectPortOutbound,
-			}
-		}
 
 		// Build args
 		args := []string{"test-server"}

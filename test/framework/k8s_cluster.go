@@ -35,6 +35,7 @@ import (
 
 	"github.com/kumahq/kuma/v3/pkg/config/core"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	resources_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
 	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	kuma_version "github.com/kumahq/kuma/v3/pkg/version"
@@ -45,10 +46,7 @@ import (
 )
 
 type K8sNetworkingState struct {
-	ZoneEgress  portforward.Tunnel `json:"zoneEgress"`
-	ZoneIngress portforward.Tunnel `json:"zoneIngress"`
-	KumaCp      portforward.Tunnel `json:"kumaCp"`
-	MADS        portforward.Tunnel `json:"mads"`
+	KumaCp portforward.Tunnel `json:"kumaCp"`
 }
 
 type K8sCluster struct {
@@ -254,14 +252,6 @@ func (c *K8sCluster) ClosePortForwards(specs ...portforward.Spec) {
 			}
 		}
 	}
-}
-
-func (c *K8sCluster) GetZoneEgressEnvoyTunnel() envoy_admin.Tunnel {
-	return c.GetEnvoyAdminTunnel(Config.ZoneEgressApp, Config.KumaNamespace)
-}
-
-func (c *K8sCluster) GetZoneIngressEnvoyTunnel() envoy_admin.Tunnel {
-	return c.GetEnvoyAdminTunnel(Config.ZoneIngressApp, Config.KumaNamespace)
 }
 
 // GetEnvoyAdminTunnel creates or returns an Envoy admin tunnel for any named
@@ -509,20 +499,6 @@ func (c *K8sCluster) yamlForKumaViaKubectl(mode string) (string, error) {
 		argsMap["--use-node-port"] = ""
 	}
 
-	if c.opts.zoneIngress {
-		argsMap["--ingress-enabled"] = ""
-		argsMap["--ingress-use-node-port"] = ""
-		args = append(args, "--set", fmt.Sprintf("%singress.resources.limits.cpu=null", Config.HelmSubChartPrefix))
-	}
-
-	if c.opts.zoneEgress {
-		argsMap["--egress-enabled"] = ""
-		args = append(args, "--set", fmt.Sprintf("%segress.resources.limits.cpu=null", Config.HelmSubChartPrefix))
-		if Config.Debug {
-			args = append(args, "--set", fmt.Sprintf("%segress.logLevel=debug", Config.HelmSubChartPrefix))
-		}
-	}
-
 	if c.opts.cni {
 		argsMap["--cni-enabled"] = ""
 		argsMap["--cni-chained"] = ""
@@ -732,6 +708,9 @@ func (c *K8sCluster) DeployKuma(mode core.CpMode, opt ...KumaDeploymentOption) e
 	if mode == core.Zone {
 		c.opts.env["KUMA_MULTIZONE_ZONE_KDS_TLS_SKIP_VERIFY"] = "true"
 	}
+	if _, ok := c.opts.env["KUMA_XDS_SERVER_DATAPLANE_CONFIGURATION_REFRESH_INTERVAL"]; !ok {
+		c.opts.env["KUMA_XDS_SERVER_DATAPLANE_CONFIGURATION_REFRESH_INTERVAL"] = "3s"
+	}
 
 	if Config.Debug {
 		dpEnvVarKey := "KUMA_RUNTIME_KUBERNETES_INJECTOR_SIDECAR_CONTAINER_ENV_VARS"
@@ -780,12 +759,6 @@ func (c *K8sCluster) DeployKuma(mode core.CpMode, opt ...KumaDeploymentOption) e
 		}
 		appsToInstall = append(appsToInstall, appInstallation{Config.CNIApp, namespace, 1, nil})
 	}
-	if c.opts.zoneIngress {
-		appsToInstall = append(appsToInstall, appInstallation{Config.ZoneIngressApp, Config.KumaNamespace, 1, nil})
-	}
-	if c.opts.zoneEgress {
-		appsToInstall = append(appsToInstall, appInstallation{Config.ZoneEgressApp, Config.KumaNamespace, 1, nil})
-	}
 
 	for i := range appsToInstall {
 		idx := i
@@ -802,32 +775,6 @@ func (c *K8sCluster) DeployKuma(mode core.CpMode, opt ...KumaDeploymentOption) e
 	}
 	if err != nil {
 		return err
-	}
-
-	if c.opts.zoneEgressEnvoyAdminTunnel {
-		if !c.opts.zoneEgress {
-			return errors.New("cannot create tunnel to zone egress's envoy admin without egress")
-		}
-
-		if _, err := c.GetOrCreateAdminTunnel(portforward.Spec{
-			AppName:   Config.ZoneEgressApp,
-			Namespace: Config.KumaNamespace,
-		}); err != nil {
-			return err
-		}
-	}
-
-	if c.opts.zoneIngressEnvoyAdminTunnel {
-		if !c.opts.zoneIngress {
-			return errors.New("cannot create tunnel to zone ingress' envoy admin without ingress")
-		}
-
-		if _, err := c.GetOrCreateAdminTunnel(portforward.Spec{
-			AppName:   Config.ZoneIngressApp,
-			Namespace: Config.KumaNamespace,
-		}); err != nil {
-			return err
-		}
 	}
 
 	if !c.opts.skipDefaultMesh {
@@ -849,7 +796,7 @@ func (c *K8sCluster) DeployKuma(mode core.CpMode, opt ...KumaDeploymentOption) e
 		return err
 	}
 
-	converter := resources_k8s.NewSimpleConverter()
+	converter := resources_k8s.NewSimpleConverter(Config.KumaNamespace, resource_labels.ControlPlane{})
 	for name, updateFuncs := range c.opts.meshUpdateFuncs {
 		for _, f := range updateFuncs {
 			Logf("applying update function to mesh %q", name)
@@ -939,102 +886,36 @@ func (c *K8sCluster) UpgradeKuma(mode string, opt ...KumaDeploymentOption) error
 	return nil
 }
 
-// StartZoneIngress scales the replicas of a zone ingress to 1 and wait for it to complete.
-func (c *K8sCluster) StartZoneIngress() error {
-	if err := k8s.RunKubectlContextE(c.GetTesting(), context.Background(), c.GetKubectlOptions(Config.KumaNamespace), "scale", "--replicas=1", fmt.Sprintf("deployment/%s", Config.ZoneIngressApp)); err != nil {
+// ScaleApp scales a Deployment and waits for the cluster to settle on the
+// requested number of pods. Scaling to 0 waits for the pods to be gone.
+func (c *K8sCluster) ScaleApp(namespace, app string, replicas int) error {
+	if err := k8s.RunKubectlContextE(
+		c.GetTesting(), context.Background(),
+		c.GetKubectlOptions(namespace),
+		"scale", fmt.Sprintf("--replicas=%d", replicas), fmt.Sprintf("deployment/%s", app),
+	); err != nil {
 		return err
 	}
-	if err := c.WaitApp(Config.ZoneIngressApp, Config.KumaNamespace, 1); err != nil {
+	if replicas == 0 {
+		_, err := retry.DoWithRetryContextE(c.t, context.Background(),
+			fmt.Sprintf("wait for %s to be down", app),
+			c.defaultRetries,
+			c.defaultTimeout,
+			func() (string, error) {
+				pods := c.getPods(namespace, app)
+				if len(pods) == 0 {
+					return "Done", nil
+				}
+				names := []string{}
+				for _, p := range pods {
+					names = append(names, p.Name)
+				}
+				return "", fmt.Errorf("some pods are still present count: '%s'", strings.Join(names, ","))
+			},
+		)
 		return err
 	}
-
-	if _, err := c.GetOrCreateAdminTunnel(portforward.Spec{
-		AppName:   Config.ZoneIngressApp,
-		Namespace: Config.KumaNamespace,
-	}); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// StopZoneIngress scales the replicas of a zone ingress to 0 and wait for it to complete. Useful for testing behavior when traffic goes through ingress but there is no instance.
-func (c *K8sCluster) StopZoneIngress() error {
-	if err := k8s.RunKubectlContextE(c.GetTesting(), context.Background(), c.GetKubectlOptions(Config.KumaNamespace), "scale", "--replicas=0", fmt.Sprintf("deployment/%s", Config.ZoneIngressApp)); err != nil {
-		return err
-	}
-
-	c.ClosePortForwards(portforward.Spec{
-		AppName:   Config.ZoneIngressApp,
-		Namespace: Config.KumaNamespace,
-	})
-
-	_, err := retry.DoWithRetryContextE(c.t, context.Background(),
-		"wait for zone ingress to be down",
-		c.defaultRetries,
-		c.defaultTimeout,
-		func() (string, error) {
-			pods := c.getPods(Config.KumaNamespace, Config.ZoneIngressApp)
-			if len(pods) == 0 {
-				return "Done", nil
-			}
-			var names []string
-			for _, p := range pods {
-				names = append(names, p.Name)
-			}
-			return "", fmt.Errorf("some pods are still present count: '%s'", strings.Join(names, ","))
-		},
-	)
-	return err
-}
-
-// StartZoneEngress scales the replicas of a zone engress to 1 and wait for it to complete.
-func (c *K8sCluster) StartZoneEgress() error {
-	if err := k8s.RunKubectlContextE(c.GetTesting(), context.Background(), c.GetKubectlOptions(Config.KumaNamespace), "scale", "--replicas=1", fmt.Sprintf("deployment/%s", Config.ZoneEgressApp)); err != nil {
-		return err
-	}
-	if err := c.WaitApp(Config.ZoneEgressApp, Config.KumaNamespace, 1); err != nil {
-		return err
-	}
-
-	if _, err := c.GetOrCreateAdminTunnel(portforward.Spec{
-		AppName:   Config.ZoneEgressApp,
-		Namespace: Config.KumaNamespace,
-	}); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// StopZoneEgress scales the replicas of a zone egress to 0 and wait for it to complete. Useful for testing behavior when traffic goes through egress but there is no instance.
-func (c *K8sCluster) StopZoneEgress() error {
-	if err := k8s.RunKubectlContextE(c.GetTesting(), context.Background(), c.GetKubectlOptions(Config.KumaNamespace), "scale", "--replicas=0", fmt.Sprintf("deployment/%s", Config.ZoneEgressApp)); err != nil {
-		return err
-	}
-
-	c.ClosePortForwards(portforward.Spec{
-		AppName:   Config.ZoneEgressApp,
-		Namespace: Config.KumaNamespace,
-	})
-
-	_, err := retry.DoWithRetryContextE(c.t, context.Background(),
-		"wait for zone egress to be down",
-		c.defaultRetries,
-		c.defaultTimeout,
-		func() (string, error) {
-			pods := c.getPods(Config.KumaNamespace, Config.ZoneEgressApp)
-			if len(pods) == 0 {
-				return "Done", nil
-			}
-			names := []string{}
-			for _, p := range pods {
-				names = append(names, p.Name)
-			}
-			return "", fmt.Errorf("some pods are still present count: '%s'", strings.Join(names, ","))
-		},
-	)
-	return err
+	return c.WaitApp(app, namespace, replicas)
 }
 
 // StopControlPlane scales the replicas of a control plane to 0 and wait for it to complete. Useful for testing restarts in combination with RestartControlPlane.
@@ -1735,18 +1616,61 @@ func (c *K8sCluster) CreateNode(name string, label string) error {
 	}
 }
 
-func (c *K8sCluster) LoadImages(names ...string) error {
-	// 3 retries with 0 backoff was too tight: a single transient docker
-	// daemon hiccup blew through all attempts before recovery. Bumped to
-	// 5 attempts with 5s backoff so a brief image-import failure does
-	// not fail the whole test suite.
-	_, err := retry.DoWithRetryContextE(c.GetTesting(), context.Background(), "load images", 5, 5*time.Second, func() (string, error) {
-		err := c.loadImages(names...)
-		return "Loaded images " + strings.Join(names, ", "), err
+// retryKeepingLastError is retry.DoWithRetryContextE with the most informative
+// error kept. terratest returns a bare MaxRetriesExceeded and reports each attempt's
+// error through the logger, which a Silent cluster discards. An attempt cut short by
+// ctx reports whatever the killed command did - `signal: killed` for one already
+// running - so the cause is the last error from an attempt the clock had not run
+// out on, not the last error that looks like a deadline.
+func retryKeepingLastError(
+	ctx context.Context,
+	t testing.TestingT,
+	description string,
+	retries int,
+	sleep time.Duration,
+	action func() error,
+) error {
+	// terratest reads its output as a string without checking, so a context that is
+	// already done panics rather than returning.
+	if err := ctx.Err(); err != nil {
+		return errors.Wrap(err, description)
+	}
+
+	var last, lastCause error
+	_, err := retry.DoWithRetryContextE(t, ctx, description, retries, sleep, func() (string, error) {
+		last = action()
+		if last != nil && ctx.Err() == nil {
+			lastCause = last
+		}
+		return description, last
 	})
-	return err
+
+	if err == nil {
+		return nil
+	}
+
+	if lastCause == nil {
+		lastCause = last
+	}
+
+	return std_errors.Join(err, lastCause)
 }
 
+func (c *K8sCluster) LoadImages(names ...string) error {
+	// 3 retries with 0 backoff was too tight: a single transient docker
+	// daemon hiccup blew through all attempts before recovery. 3 attempts
+	// with 5s backoff cover that without burning minutes of wall clock when
+	// the import is slow rather than broken.
+	return retryKeepingLastError(context.Background(), c.GetTesting(), "load images", 2, 5*time.Second, func() error {
+		return c.loadImages(names...)
+	})
+}
+
+// Imports by reference rather than through an archive, unlike PreloadImages. It only
+// ever handles images this build just produced, and mk/docker.mk builds each with
+// `--platform=linux/$(1)` and `--provenance=false`, so none of them carries the
+// multi-platform index that `ctr images import --all-platforms` cannot walk. Build a
+// multi-arch image locally and this path breaks the way PreloadImages used to.
 func (c *K8sCluster) loadImages(names ...string) error {
 	switch Config.K8sType {
 	case K3dK8sType, K3dCalicoK8sType:
@@ -1759,14 +1683,18 @@ func (c *K8sCluster) loadImages(names ...string) error {
 		defaultArgs := []string{"image", "import", "-m", "direct", "-c", c.name}
 		allArgs := append(defaultArgs, fullImageNames...)
 
-		// Put a timeout of 1 minute to this command, because for some reason the command can be stuck with
+		// Bound the command, because for some reason it can get stuck with
 		// ERRO[0004] Failed to copy read stream. write unix @->/run/docker.sock: use of closed network connection
-		ctx, cancelFn := context.WithTimeout(context.Background(), 1*time.Minute)
+		// 5 minutes, because k3d streams every image into every node of the
+		// cluster serially and callers add nodes before loading images.
+		ctx, cancelFn := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancelFn()
 		importCmd := exec.CommandContext(ctx, "k3d", allArgs...)
-		importCmd.Stdout = os.Stdout
-		importCmd.Stderr = os.Stderr
-		return importCmd.Run()
+		out, err := importCmd.CombinedOutput()
+		if err != nil {
+			return errors.Wrapf(err, "k3d image import (images=%v): %s", fullImageNames, strings.TrimSpace(string(out)))
+		}
+		return nil
 	case KindK8sType, AwsK8sType, AzureK8sType:
 		return errors.New("loading new images to a node not available for " + string(Config.K8sType))
 	default:
@@ -1781,8 +1709,8 @@ func (c *K8sCluster) loadImages(names ...string) error {
 // on CI runners where ghcr.io / docker.io return slow or cancel the request,
 // surfacing as ImagePullBackOff after the test's wait budget is exhausted.
 //
-// Only k3d (incl. calico variant) and kind are supported because
-// `k3d image import` / `kind load docker-image` are local-runtime operations.
+// Only k3d (incl. calico variant) and kind are supported because importing into a
+// node is a local-runtime operation.
 // On other cluster types (AWS/Azure, used in downstream smoke tests like
 // kong-mesh-smoke / mink-charts) this is a no-op: those nodes pull from the
 // registry directly and the helper has nothing to shortcut.
@@ -1878,32 +1806,48 @@ func (c *K8sCluster) PreloadImages(images ...string) error {
 	// hiccup shouldn't fail the whole preload. 5 attempts with 5s backoff.
 	switch Config.K8sType {
 	case K3dK8sType, K3dCalicoK8sType:
-		_, err := retry.DoWithRetryContextE(c.GetTesting(), context.Background(), "k3d image import", 5, 5*time.Second, func() (string, error) {
-			args := append([]string{"image", "import", "-m", "direct", "-c", c.name}, importImages...)
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		// One deadline over save and import together. Each carries its own retry
+		// budget, and without a ceiling their product is what a wedged daemon
+		// spends before anything reports it.
+		budget, cancelBudget := context.WithTimeout(context.Background(), 12*time.Minute)
+		defer cancelBudget()
+
+		archive, cleanup, err := c.saveArchive(budget, importImages)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+
+		return retryKeepingLastError(budget, c.GetTesting(), "k3d image import", 5, 5*time.Second, func() error {
+			ctx, cancel := context.WithTimeout(budget, 2*time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "k3d", args...)
+			cmd := exec.CommandContext(ctx, "k3d", "image", "import", "-m", "direct", "-c", c.name, archive)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
-				return "", errors.Wrapf(err, "k3d image import (images=%v): %s", importImages, strings.TrimSpace(string(out)))
+				return errors.Wrapf(err, "k3d image import (images=%v): %s", importImages, strings.TrimSpace(string(out)))
 			}
-			return "imported " + strings.Join(importImages, ", "), nil
+			return nil
 		})
-		return err
 	case KindK8sType:
-		_, err := retry.DoWithRetryContextE(c.GetTesting(), context.Background(), "kind load docker-image", 5, 5*time.Second, func() (string, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		budget, cancelBudget := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancelBudget()
+
+		archive, cleanup, err := c.saveArchive(budget, importImages)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+
+		return retryKeepingLastError(budget, c.GetTesting(), "kind load image-archive", 5, 5*time.Second, func() error {
+			ctx, cancel := context.WithTimeout(budget, 5*time.Minute)
 			defer cancel()
-			for _, img := range importImages {
-				cmd := exec.CommandContext(ctx, "kind", "load", "docker-image", img, "--name", c.name)
-				out, err := cmd.CombinedOutput()
-				if err != nil {
-					return "", errors.Wrapf(err, "kind load %s: %s", img, strings.TrimSpace(string(out)))
-				}
+			cmd := exec.CommandContext(ctx, "kind", "load", "image-archive", archive, "--name", c.name)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return errors.Wrapf(err, "kind load image-archive (images=%v): %s", importImages, strings.TrimSpace(string(out)))
 			}
-			return "loaded " + strings.Join(importImages, ", "), nil
+			return nil
 		})
-		return err
 	default:
 		return nil
 	}
@@ -2029,19 +1973,11 @@ func (c *K8sCluster) GetOrCreateAdminTunnel(args portforward.Spec) (envoy_admin.
 	}
 	proxyName := fmt.Sprintf("%s.%s", pod.Name, args.Namespace)
 
-	var prefix string
-	switch args.AppName {
-	case Config.ZoneEgressApp:
-		prefix = fmt.Sprintf("/zoneegresses/%s", proxyName)
-	case Config.ZoneIngressApp:
-		prefix = fmt.Sprintf("/zoneingresses/%s", proxyName)
-	default:
-		mesh := pod.Labels["kuma.io/mesh"]
-		if mesh == "" {
-			mesh = "default"
-		}
-		prefix = fmt.Sprintf("/meshes/%s/dataplanes/%s", mesh, proxyName)
+	mesh := pod.Labels["kuma.io/mesh"]
+	if mesh == "" {
+		mesh = "default"
 	}
+	prefix := fmt.Sprintf("/meshes/%s/dataplanes/%s", mesh, proxyName)
 
 	tnl = tunnel.NewCPTunnel(func(inspectionPath string, query url.Values) ([]byte, error) {
 		return c.controlplane.InspectEnvoyProxy(fmt.Sprintf("%s/%s", prefix, inspectionPath), query)

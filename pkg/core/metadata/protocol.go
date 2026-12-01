@@ -10,6 +10,10 @@ import (
 // Protocol identifies a protocol supported by a service.
 type Protocol string
 
+// Deliberately not a schema enum: the set spans values a mesh only observes
+// (<unknown>, raw_buffer) as well as the ones a user sets, and it reaches a
+// global control plane over KDS from zones that may be older, where an enum
+// would reject the sync.
 const (
 	ProtocolUnknown   Protocol = "<unknown>"
 	ProtocolTCP       Protocol = "tcp"
@@ -17,7 +21,6 @@ const (
 	ProtocolHTTP      Protocol = "http"
 	ProtocolHTTP2     Protocol = "http2"
 	ProtocolGRPC      Protocol = "grpc"
-	ProtocolKafka     Protocol = "kafka"
 	ProtocolMysql     Protocol = "mysql"
 	ProtocolRawBuffer Protocol = "raw_buffer"
 )
@@ -26,7 +29,7 @@ func (p Protocol) String() string { return string(p) }
 
 func ParseProtocol[T ~string](protocol T) Protocol {
 	switch proto := Protocol(strings.ToLower(string(protocol))); proto {
-	case ProtocolHTTP, ProtocolHTTP2, ProtocolTCP, ProtocolTLS, ProtocolGRPC, ProtocolKafka, ProtocolMysql:
+	case ProtocolHTTP, ProtocolHTTP2, ProtocolTCP, ProtocolTLS, ProtocolGRPC, ProtocolMysql:
 		return proto
 	default:
 		return ProtocolUnknown
@@ -53,7 +56,6 @@ var SupportedProtocols = ProtocolList{
 	ProtocolGRPC,
 	ProtocolHTTP,
 	ProtocolHTTP2,
-	ProtocolKafka,
 	ProtocolTCP,
 }
 
@@ -84,7 +86,6 @@ var protocolStacks = map[Protocol]ProtocolList{
 	ProtocolGRPC:  {ProtocolGRPC, ProtocolHTTP2, ProtocolTCP},
 	ProtocolHTTP2: {ProtocolHTTP2, ProtocolTCP},
 	ProtocolHTTP:  {ProtocolHTTP, ProtocolTCP},
-	ProtocolKafka: {ProtocolKafka, ProtocolTCP},
 	ProtocolTLS:   {ProtocolTCP},
 	ProtocolTCP:   {ProtocolTCP},
 }

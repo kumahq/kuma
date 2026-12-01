@@ -20,12 +20,12 @@ var _ = Describe("MultiValueTagSet", func() {
 			},
 			Entry("`service` and `services` tags", testCase{
 				value: MultiValueTagSet{
-					"versions":        map[string]bool{},
-					"version":         map[string]bool{},
-					"services":        map[string]bool{},
-					"kuma.io/service": map[string]bool{},
+					"versions":             map[string]bool{},
+					"version":              map[string]bool{},
+					"services":             map[string]bool{},
+					"kuma.io/display-name": map[string]bool{},
 				},
-				expected: []string{"kuma.io/service", "services", "version", "versions"},
+				expected: []string{"kuma.io/display-name", "services", "version", "versions"},
 			}),
 		)
 	})
@@ -131,8 +131,8 @@ var _ = Describe("Dataplane_Networking", func() {
 						},
 					},
 					expected: []InboundInterface{
-						{DataplaneAdvertisedIP: "192.168.0.1", DataplaneIP: "192.168.0.1", DataplanePort: 80, WorkloadIP: "192.168.0.1", WorkloadPort: 80, InboundName: "test-port"},
-						{DataplaneAdvertisedIP: "192.168.0.2", DataplaneIP: "192.168.0.2", DataplanePort: 443, WorkloadIP: "192.168.0.3", WorkloadPort: 8443, InboundName: "443"},
+						{DataplaneIP: "192.168.0.1", DataplanePort: 80, WorkloadIP: "192.168.0.1", WorkloadPort: 80, InboundName: "test-port"},
+						{DataplaneIP: "192.168.0.2", DataplanePort: 443, WorkloadIP: "192.168.0.3", WorkloadPort: 8443, InboundName: "443"},
 					},
 				}),
 			)
@@ -147,13 +147,14 @@ var _ = Describe("Dataplane_Networking", func() {
 
 		DescribeTable("should select inbounds regardless of their state",
 			func(given testCase) {
+				// given
 				networking := &Dataplane_Networking{
 					Address: "192.168.0.1",
 					Inbound: []*Dataplane_Networking_Inbound{
 						{
 							Name:  "main-port",
 							Port:  80,
-							State: Dataplane_Networking_Inbound_Ignored,
+							State: Dataplane_Networking_Inbound_NotReady,
 						},
 						{
 							Name:  "secondary-port",
@@ -163,40 +164,39 @@ var _ = Describe("Dataplane_Networking", func() {
 					},
 				}
 
+				// when
 				selectedInbounds := networking.InboundsSelectedBySectionName(given.sectionName)
 
+				// then
 				Expect(selectedInbounds).To(ConsistOf(given.expected))
 			},
 			Entry("empty sectionName selects all inbounds", testCase{
 				expected: []InboundInterface{
 					{
-						DataplaneAdvertisedIP: "192.168.0.1",
-						DataplaneIP:           "192.168.0.1",
-						DataplanePort:         80,
-						WorkloadIP:            "192.168.0.1",
-						WorkloadPort:          80,
-						InboundName:           "main-port",
+						DataplaneIP:   "192.168.0.1",
+						DataplanePort: 80,
+						WorkloadIP:    "192.168.0.1",
+						WorkloadPort:  80,
+						InboundName:   "main-port",
 					},
 					{
-						DataplaneAdvertisedIP: "192.168.0.1",
-						DataplaneIP:           "192.168.0.1",
-						DataplanePort:         443,
-						WorkloadIP:            "192.168.0.1",
-						WorkloadPort:          443,
-						InboundName:           "secondary-port",
+						DataplaneIP:   "192.168.0.1",
+						DataplanePort: 443,
+						WorkloadIP:    "192.168.0.1",
+						WorkloadPort:  443,
+						InboundName:   "secondary-port",
 					},
 				},
 			}),
-			Entry("matching sectionName selects ignored inbound", testCase{
+			Entry("matching sectionName selects not-ready inbound", testCase{
 				sectionName: "main-port",
 				expected: []InboundInterface{
 					{
-						DataplaneAdvertisedIP: "192.168.0.1",
-						DataplaneIP:           "192.168.0.1",
-						DataplanePort:         80,
-						WorkloadIP:            "192.168.0.1",
-						WorkloadPort:          80,
-						InboundName:           "main-port",
+						DataplaneIP:   "192.168.0.1",
+						DataplanePort: 80,
+						WorkloadIP:    "192.168.0.1",
+						WorkloadPort:  80,
+						InboundName:   "main-port",
 					},
 				},
 			}),
@@ -209,6 +209,7 @@ var _ = Describe("Dataplane_Networking", func() {
 
 	Describe("GetHealthyInbounds()", func() {
 		It("should return only healty inbounds", func() {
+			// given
 			networking := &Dataplane_Networking{
 				Inbound: []*Dataplane_Networking_Inbound{
 					{
@@ -235,15 +236,13 @@ var _ = Describe("Dataplane_Networking", func() {
 						Port:        9092,
 						ServicePort: 92,
 					},
-					{
-						State:       Dataplane_Networking_Inbound_Ignored,
-						Port:        9093,
-						ServicePort: 93,
-					},
 				},
 			}
 
+			// when
 			actual := networking.GetHealthyInbounds()
+
+			// then
 			Expect(actual).To(HaveLen(3))
 			Expect(actual).To(ConsistOf(
 				&Dataplane_Networking_Inbound{
@@ -266,50 +265,21 @@ var _ = Describe("Dataplane_Networking", func() {
 })
 
 var _ = Describe("Dataplane_Networking_Inbound", func() {
-	Describe("GetService()", func() {
+	Describe("GetProtocol()", func() {
 		type testCase struct {
 			inbound  *Dataplane_Networking_Inbound
 			expected string
 		}
 
-		DescribeTable("should infer service name from `service` tag",
+		DescribeTable("should return protocol from field",
 			func(given testCase) {
-				Expect(given.inbound.GetService()).To(Equal(given.expected))
+				Expect(given.inbound.GetProtocol()).To(Equal(given.expected))
 			},
 			Entry("inbound is `nil`", testCase{
 				inbound:  nil,
 				expected: "",
 			}),
-			Entry("inbound has no `service` tag", testCase{
-				inbound:  &Dataplane_Networking_Inbound{},
-				expected: "",
-			}),
-			Entry("inbound has `service` tag", testCase{
-				inbound: &Dataplane_Networking_Inbound{
-					Tags: map[string]string{
-						"kuma.io/service": "backend",
-					},
-				},
-				expected: "backend",
-			}),
-		)
-	})
-
-	Describe("GetProtocolFallback()", func() {
-		type testCase struct {
-			inbound  *Dataplane_Networking_Inbound
-			expected string
-		}
-
-		DescribeTable("should return protocol from field or fall back to tag",
-			func(given testCase) {
-				Expect(given.inbound.GetProtocolFallback()).To(Equal(given.expected))
-			},
-			Entry("inbound is `nil`", testCase{
-				inbound:  nil,
-				expected: "",
-			}),
-			Entry("inbound has no protocol field or tag", testCase{
+			Entry("inbound has no protocol field", testCase{
 				inbound:  &Dataplane_Networking_Inbound{},
 				expected: "",
 			}),
@@ -319,141 +289,7 @@ var _ = Describe("Dataplane_Networking_Inbound", func() {
 				},
 				expected: "grpc",
 			}),
-			Entry("inbound has `protocol` tag with a known value", testCase{
-				inbound: &Dataplane_Networking_Inbound{
-					Tags: map[string]string{
-						"kuma.io/protocol": "http",
-					},
-				},
-				expected: "http",
-			}),
-			Entry("inbound has both protocol field and tag - field takes precedence", testCase{
-				inbound: &Dataplane_Networking_Inbound{
-					Protocol: "grpc",
-					Tags: map[string]string{
-						"kuma.io/protocol": "http",
-					},
-				},
-				expected: "grpc",
-			}),
-			Entry("inbound has `protocol` tag with an unknown value", testCase{
-				inbound: &Dataplane_Networking_Inbound{
-					Tags: map[string]string{
-						"kuma.io/protocol": "not-yet-supported-protocol",
-					},
-				},
-				expected: "not-yet-supported-protocol",
-			}),
 		)
-	})
-})
-
-var _ = Describe("Dataplane with inbound", func() {
-	d := Dataplane{
-		Networking: &Dataplane_Networking{
-			Inbound: []*Dataplane_Networking_Inbound{
-				{
-					Tags: map[string]string{
-						"kuma.io/service": "backend",
-						"version":         "v1",
-					},
-				},
-				{
-					Tags: map[string]string{
-						"kuma.io/service": "backend-metrics",
-						"version":         "v1",
-						"role":            "metrics",
-					},
-				},
-			},
-		},
-	}
-
-	Describe("TagSet()", func() {
-		It("should provide combined tags", func() {
-			// when
-			tags := d.TagSet()
-
-			// then
-			Expect(tags.Values("kuma.io/service")).To(Equal([]string{"backend", "backend-metrics"}))
-			Expect(tags.Values("version")).To(Equal([]string{"v1"}))
-			Expect(tags.Values("role")).To(Equal([]string{"metrics"}))
-		})
-	})
-})
-
-var _ = Describe("Dataplane classification", func() {
-	Describe("with normal networking", func() {
-		It("should be a dataplane", func() {
-			dp := Dataplane{
-				Networking: &Dataplane_Networking{},
-			}
-			Expect(dp.IsDelegatedGateway()).To(BeFalse())
-			Expect(dp.IsBuiltinGateway()).To(BeFalse())
-		})
-	})
-
-	Describe("with gateway networking", func() {
-		It("should be a gateway", func() {
-			gw := Dataplane{
-				Networking: &Dataplane_Networking{
-					Gateway: &Dataplane_Networking_Gateway{},
-				},
-			}
-			Expect(gw.IsDelegatedGateway()).To(BeTrue())
-			Expect(gw.IsBuiltinGateway()).To(BeFalse())
-		})
-	})
-
-	Describe("with delegated gateway networking", func() {
-		It("should be a gateway", func() {
-			gw := Dataplane{
-				Networking: &Dataplane_Networking{
-					Gateway: &Dataplane_Networking_Gateway{
-						Type: Dataplane_Networking_Gateway_DELEGATED,
-					},
-				},
-			}
-			Expect(gw.IsDelegatedGateway()).To(BeTrue())
-			Expect(gw.IsBuiltinGateway()).To(BeFalse())
-		})
-	})
-
-	Describe("with builtin gateway networking", func() {
-		It("should be a gateway", func() {
-			gw := Dataplane{
-				Networking: &Dataplane_Networking{
-					Gateway: &Dataplane_Networking_Gateway{
-						Type: Dataplane_Networking_Gateway_BUILTIN,
-					},
-				},
-			}
-			Expect(gw.IsDelegatedGateway()).To(BeFalse())
-			Expect(gw.IsBuiltinGateway()).To(BeTrue())
-		})
-	})
-})
-
-var _ = Describe("Dataplane with gateway", func() {
-	d := Dataplane{
-		Networking: &Dataplane_Networking{
-			Gateway: &Dataplane_Networking_Gateway{
-				Tags: map[string]string{
-					"kuma.io/service": "backend",
-					"version":         "v1",
-				},
-			},
-		},
-	}
-
-	Describe("Tags()", func() {
-		It("should provide combined tags", func() {
-			// when
-			tags := d.TagSet()
-
-			// then
-			Expect(tags.Values("kuma.io/service")).To(Equal([]string{"backend"}))
-		})
 	})
 })
 
@@ -467,8 +303,8 @@ var _ = Describe("TagSelector", func() {
 			func(given testCase) {
 				// given
 				dpTags := map[string]string{
-					"kuma.io/service": "mobile",
-					"version":         "v1",
+					"kuma.io/display-name": "mobile",
+					"version":              "v1",
 				}
 
 				// when
@@ -482,24 +318,24 @@ var _ = Describe("TagSelector", func() {
 				match: true,
 			}),
 			Entry("should match 1 tag", testCase{
-				tags:  map[string]string{"kuma.io/service": "mobile"},
+				tags:  map[string]string{"kuma.io/display-name": "mobile"},
 				match: true,
 			}),
 			Entry("should match all tags", testCase{
 				tags: map[string]string{
-					"kuma.io/service": "mobile",
-					"version":         "v1",
+					"kuma.io/display-name": "mobile",
+					"version":              "v1",
 				},
 				match: true,
 			}),
 			Entry("should match * tag", testCase{
-				tags:  map[string]string{"kuma.io/service": "*"},
+				tags:  map[string]string{"kuma.io/display-name": "*"},
 				match: true,
 			}),
 			Entry("should not match on one mismatch", testCase{
 				tags: map[string]string{
-					"kuma.io/service": "backend",
-					"version":         "v1",
+					"kuma.io/display-name": "backend",
+					"version":              "v1",
 				},
 				match: false,
 			}),
@@ -539,23 +375,23 @@ var _ = Describe("TagSelector", func() {
 				expected: true,
 			}),
 			Entry("equal selectors of 1 tag", testCase{
-				one:      TagSelector{"kuma.io/service": "backend"},
-				another:  TagSelector{"kuma.io/service": "backend"},
+				one:      TagSelector{"kuma.io/display-name": "backend"},
+				another:  TagSelector{"kuma.io/display-name": "backend"},
 				expected: true,
 			}),
 			Entry("equal selectors of 2 tag", testCase{
-				one:      TagSelector{"kuma.io/service": "backend", "version": "v1"},
-				another:  TagSelector{"kuma.io/service": "backend", "version": "v1"},
+				one:      TagSelector{"kuma.io/display-name": "backend", "version": "v1"},
+				another:  TagSelector{"kuma.io/display-name": "backend", "version": "v1"},
 				expected: true,
 			}),
 			Entry("unequal selectors of 1 tag", testCase{
-				one:      TagSelector{"kuma.io/service": "backend"},
-				another:  TagSelector{"kuma.io/service": "redis"},
+				one:      TagSelector{"kuma.io/display-name": "backend"},
+				another:  TagSelector{"kuma.io/display-name": "redis"},
 				expected: false,
 			}),
 			Entry("one 1 tag selector and one 2 tags selector", testCase{
-				one:      TagSelector{"kuma.io/service": "backend"},
-				another:  TagSelector{"kuma.io/service": "redis", "version": "v1"},
+				one:      TagSelector{"kuma.io/display-name": "backend"},
+				another:  TagSelector{"kuma.io/display-name": "redis", "version": "v1"},
 				expected: false,
 			}),
 		)
@@ -566,7 +402,7 @@ var _ = Describe("Tags", func() {
 	It("should print tags", func() {
 		// given
 		tags := map[string]map[string]bool{
-			"kuma.io/service": {
+			"kuma.io/display-name": {
 				"backend-api":   true,
 				"backend-admin": true,
 			},
@@ -579,7 +415,7 @@ var _ = Describe("Tags", func() {
 		result := MultiValueTagSet(tags).String()
 
 		// then
-		Expect(result).To(Equal("kuma.io/service=backend-admin,backend-api version=v1"))
+		Expect(result).To(Equal("kuma.io/display-name=backend-admin,backend-api version=v1"))
 	})
 })
 
@@ -697,7 +533,7 @@ var _ = Describe("IsReservedLabelKey", func() {
 		func(given testCase) {
 			Expect(IsReservedLabelKey(given.key)).To(Equal(given.expected))
 		},
-		Entry("kuma.io/ prefix", testCase{key: "kuma.io/service", expected: true}),
+		Entry("kuma.io/ prefix", testCase{key: "kuma.io/mesh", expected: true}),
 		Entry("k8s.kuma.io/ prefix", testCase{key: "k8s.kuma.io/namespace", expected: true}),
 		Entry("bare kuma.io/", testCase{key: "kuma.io/", expected: true}),
 		Entry("bare k8s.kuma.io/", testCase{key: "k8s.kuma.io/", expected: true}),

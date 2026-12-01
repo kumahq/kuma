@@ -21,7 +21,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: backend_kuma-demo_svc_3001
+        labels:
+          kuma.io/display-name: backend_kuma-demo_svc_3001
       rules:
         - matches:
             - path:
@@ -29,10 +30,9 @@ spec:
                 value: /api
           default:
             backendRefs:
-              - kind: MeshServiceSubset
-                name: backend_kuma-demo_svc_3001
-                tags:
-                  version: "1.0"
+              - kind: MeshService
+                labels:
+                  kuma.io/display-name: backend_kuma-demo_svc_3001
 ---
 type: Dataplane
 name: dp-1
@@ -42,7 +42,7 @@ networking:
   inbound:
     - port: 1234
       tags:
-        kuma.io/service: svc-1
+        kuma.io/display-name: svc-1
 ---
 type: Dataplane
 name: dp-3
@@ -52,4 +52,4 @@ networking:
   inbound:
     - port: 1234
       tags:
-        kuma.io/service: svc-2
+        kuma.io/display-name: svc-2

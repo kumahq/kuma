@@ -8,7 +8,6 @@
  },
  "rules": [
   {
-   "fromRules": [],
    "inboundRules": [],
    "toResourceRules": [
     {
@@ -34,7 +33,8 @@
      ],
      "resourceMeta": {
       "labels": {
-       "env": "prod"
+       "env": "prod",
+       "kuma.io/display-name": "backend-4"
       },
       "mesh": "mesh-1",
       "name": "backend-4",
@@ -43,7 +43,6 @@
      "resourceSectionName": "super-port"
     }
    ],
-   "toRules": [],
    "type": "MeshTimeout",
    "warnings": []
   }

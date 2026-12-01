@@ -16,14 +16,14 @@ K3S_IMAGE   ?= rancher/k3s:$(K3S_VERSION)
 # --- MetalLB ---
 
 # renovate: datasource=github-tags depName=metallb packageName=metallb/metallb versioning=semver
-METALLB_VERSION ?= v0.16.1
+METALLB_VERSION ?= v0.16.2
 METALLB_MANIFESTS ?= https://raw.githubusercontent.com/metallb/metallb/$(METALLB_VERSION)/config/manifests/metallb-native.yaml
 METALLB_NAMESPACE ?= metallb-system
 
 # --- Calico ---
 
 # renovate: datasource=github-releases depName=projectcalico/tigera-operator packageName=projectcalico/calico versioning=semver
-CALICO_VERSION ?= v3.32.1
+CALICO_VERSION ?= v3.33.1
 CALICO_NAMESPACE ?= tigera-operator
 CALICO_HELM_REPO_ADDR ?= https://docs.tigera.io/calico/charts
 CALICO_HELM_REPO_NAME ?= projectcalico
@@ -61,7 +61,7 @@ endif
 
 # --- Component disable list ---
 
-K3D_DISABLE_DEFAULT := traefik servicelb metrics-server
+K3D_DISABLE_DEFAULT := traefik servicelb metrics-server gateway-api-crd
 # Re-enable components: K3D_ENABLE="traefik metrics-server"
 K3D_ENABLE ?=
 K3D_DISABLE := $(filter-out $(strip $(K3D_ENABLE)),$(K3D_DISABLE_DEFAULT))
@@ -190,7 +190,7 @@ ifndef K3D_HELM_DEPLOY_NO_CNI
 		--set $(KUMA_SETTINGS_PREFIX)cni.enabled=true \
 		--set $(KUMA_SETTINGS_PREFIX)cni.chained=true \
 		--set $(KUMA_SETTINGS_PREFIX)cni.netDir=/var/lib/rancher/k3s/agent/etc/cni/net.d/ \
-		--set $(KUMA_SETTINGS_PREFIX)cni.binDir=/bin/ \
+		--set $(KUMA_SETTINGS_PREFIX)cni.binDir=/var/lib/rancher/k3s/data/cni/ \
 		--set $(KUMA_SETTINGS_PREFIX)cni.confName=10-flannel.conflist
 endif
 
@@ -384,9 +384,6 @@ k3d/clusters/destroy:
 k3d/destroy: k3d/docker/credentials/cleanup k3d/clusters/destroy k3d/docker/network/destroy
 	$(Q)echo "k3d environment cleaned up"
 
-.PHONY: k3d/teardown k3d/nuke k3d/kill
-k3d/teardown k3d/nuke k3d/kill: k3d/destroy
-
 # --- Deploy: wait helpers ---
 
 .PHONY: k3d/cluster/deploy/wait/cp
@@ -395,7 +392,6 @@ k3d/cluster/deploy/wait/cp: \
   k3d/cluster/deploy/wait/Ready/pods/$(PROJECT_NAME)-control-plane \
   k3d/cluster/deploy/wait/mesh
 
-.PHONY: k3d/cluster/deploy/wait/%
 k3d/cluster/deploy/wait/%: CONDITION = $(word 1,$(subst /, ,$*))
 k3d/cluster/deploy/wait/%: KIND      = $(word 2,$(subst /, ,$*))
 k3d/cluster/deploy/wait/%: APP       = $(word 3,$(subst /, ,$*))
@@ -416,13 +412,22 @@ k3d/cluster/deploy/wait/mesh:
 	  sleep 1; \
 	done
 
+.PHONY: k3d/cluster/deploy/wait/cni
+k3d/cluster/deploy/wait/cni:
+ifndef K3D_HELM_DEPLOY_NO_CNI
+	$(Q)echo "Waiting for $(PROJECT_NAME)-cni-node DaemonSet to be ready..."
+	$(Q)$(KUBECTL) rollout status daemonset/$(PROJECT_NAME)-cni-node \
+		--namespace kube-system \
+		--timeout 120s >/dev/null
+endif
+
 # --- Deploy: kumactl ---
 
 .PHONY: k3d/cluster/deploy/kumactl/install
 k3d/cluster/deploy/kumactl/install:
 	$(Q)$(KUMACTL) install --mode $(KUMA_MODE) control-plane $(KUMACTL_INSTALL_CONTROL_PLANE_IMAGES) \
 	  | $(KUBECTL) apply --filename - \
-	  | grep --invert-match 'unchanged'
+	  | { grep --invert-match 'unchanged' || true; }
 	$(Q)printf '\n'
 
 .PHONY: k3d/cluster/deploy/kumactl/clean
@@ -491,6 +496,7 @@ k3d/cluster/deploy/helm:
 	$(Q)$(MAKE) k3d/cluster/load
 	$(Q)$(MAKE) k3d/cluster/deploy/helm/clean
 	$(Q)$(MAKE) k3d/cluster/deploy/helm/upgrade
+	$(Q)$(MAKE) k3d/cluster/deploy/wait/cni
 	$(Q)$(MAKE) k3d/cluster/deploy/wait/cp
 
 # --- Deploy: demo ---

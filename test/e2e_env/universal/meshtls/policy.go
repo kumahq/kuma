@@ -6,7 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/kumahq/kuma/v3/pkg/test/resources/samples"
+	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 	. "github.com/kumahq/kuma/v3/test/framework"
 	"github.com/kumahq/kuma/v3/test/framework/client"
 	"github.com/kumahq/kuma/v3/test/framework/envoy_admin/stats"
@@ -17,21 +17,38 @@ func Policy() {
 	var testServerContainerName string
 	var testServer2ContainerName string
 	meshName := "mesh-tls"
+	identityName := "mesh-tls-identity"
 	testServerName := "mesh-tls-test-server"
 	testServer2Name := "mesh-tls-test-server-2"
+
+	// Mesh-wide permissive mode, the baseline the Strict case starts from.
+	meshPermissive := fmt.Sprintf(`
+type: MeshTLS
+mesh: %s
+name: mesh-tls-mesh-default
+spec:
+  targetRef:
+    kind: Mesh
+  rules:
+    - default:
+        mode: Permissive`, meshName)
 
 	BeforeAll(func() {
 		testServerContainerName = fmt.Sprintf("%s_%s", universal.Cluster.Name(), testServerName)
 		testServer2ContainerName = fmt.Sprintf("%s_%s", universal.Cluster.Name(), testServer2Name)
 		Expect(NewClusterSetup().
-			Install(ResourceUniversal(samples.MeshMTLSBuilder().WithName(meshName).Build())).
-			Install(MeshTrafficPermissionAllowAllUniversal(meshName)).
+			Install(MeshUniversal(meshName)).
+			Install(MeshIdentityBundled(meshName, identityName)).
+			Install(MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(
+				meshName,
+				MeshIdentityTrustDomain(meshName, universal.Cluster),
+			)).
 			Install(TestServerUniversal(
 				testServerName, meshName,
 				WithArgs([]string{"echo", "--instance", "test-server"}),
 				WithServiceName("mesh-tls-test-server"),
 				WithDockerContainerName(testServerContainerName),
-				WithLabels(map[string]string{"kuma.io/service": "mesh-tls-test-server"}),
+				WithLabels(map[string]string{"kuma.io/display-name": "mesh-tls-test-server"}),
 			)).
 			Install(TestServerUniversal(
 				testServer2Name, meshName,
@@ -48,6 +65,21 @@ func Policy() {
 		DebugUniversal(universal.Cluster, meshName)
 	})
 
+	E2EAfterEach(func() {
+		// Every case starts from the default strict mode. Each one names its
+		// MeshTLS differently on purpose: the mesh hash the control plane uses
+		// to decide whether to regenerate a proxy's config covers a resource's
+		// name and version but not its spec, and the universal store hands a
+		// re-created resource version 1 again. Reusing one name across cases
+		// therefore lets a later spec hash the same as an earlier one, and the
+		// proxy keeps serving the earlier config.
+		items, err := universal.Cluster.GetKumactlOptions().KumactlList("meshtlses", meshName)
+		Expect(err).ToNot(HaveOccurred())
+		for _, item := range items {
+			Expect(universal.Cluster.GetKumactlOptions().KumactlDelete("meshtls", item, meshName)).To(Succeed())
+		}
+	})
+
 	E2EAfterAll(func() {
 		Expect(universal.Cluster.DeleteMeshApps(meshName)).To(Succeed())
 		Expect(universal.Cluster.DeleteMesh(meshName)).To(Succeed())
@@ -57,19 +89,16 @@ func Policy() {
 		policy := fmt.Sprintf(`
 type: MeshTLS
 mesh: %s
-name: mesh-tls-policy
+name: mesh-tls-dpp-permissive
 spec:
   targetRef:
     kind: Dataplane
-    name: %s
+    labels:
+      kuma.io/display-name: %s
   rules:
     - default:
         mode: Permissive`, meshName, testServerName)
-		// when
-		// default strict mode on mesh
-		Expect(universal.Cluster.Install(
-			ResourceUniversal(samples.MeshMTLSBuilder().WithName(meshName).Build()),
-		)).To(Succeed())
+		// given the mesh in its default strict mode
 
 		// then
 		// can access test-server from service in the mesh
@@ -154,19 +183,18 @@ spec:
 		policy := fmt.Sprintf(`
 type: MeshTLS
 mesh: %s
-name: mesh-tls-policy
+name: mesh-tls-dpp-strict
 spec:
   targetRef:
     kind: Dataplane
-    name: %s
+    labels:
+      kuma.io/display-name: %s
   rules:
     - default:
         mode: Strict`, meshName, testServerName)
 		// when
-		// default strict mode on mesh
-		Expect(universal.Cluster.Install(
-			ResourceUniversal(samples.MeshMTLSBuilder().WithPermissiveMTLSBackends().WithName(meshName).Build()),
-		)).To(Succeed())
+		// permissive mode on the whole mesh
+		Expect(universal.Cluster.Install(YamlUniversal(meshPermissive))).To(Succeed())
 
 		// then
 		// can access test-server from service in the mesh
@@ -247,27 +275,23 @@ spec:
 		}, "30s", "500ms").Should(Succeed())
 	})
 
-	It("should tls version for 1.3", func() {
+	It("should negotiate tls 1.3 with only the minimum version set", func() {
 		// given
 		admin := universal.Cluster.GetApp(testServerName).GetEnvoyAdminTunnel()
+		clientAdmin := universal.Cluster.GetApp("mesh-tls-demo-client").GetEnvoyAdminTunnel()
 
 		policy := fmt.Sprintf(`
 type: MeshTLS
 mesh: %s
-name: mesh-tls-policy
+name: mesh-tls-min-version-13
 spec:
   targetRef:
     kind: Mesh
   rules:
     - default:
         tlsVersion:
-          min: TLS13
-          max: TLS13`, meshName)
-		// when
-		// default strict mode on mesh
-		Expect(universal.Cluster.Install(
-			ResourceUniversal(samples.MeshMTLSBuilder().WithName(meshName).Build()),
-		)).To(Succeed())
+          min: TLS13`, meshName)
+		// given the mesh in its default strict mode
 
 		// then
 		// can access test-server from service in the mesh
@@ -280,19 +304,30 @@ spec:
 		}, "30s", "1s").Should(Succeed())
 
 		// and
-		// uses tls version 1.2
+		// uses tls version 1.3
 		Eventually(func(g Gomega) {
-			s, err := admin.GetStats("listener.(.*)_80.ssl.versions.TLSv1.2")
+			s, err := admin.GetStats("listener.(.*)_80.ssl.versions.TLSv1.3")
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(s).To(stats.BeGreaterThanZero())
 		}, "30s", "1s").Should(Succeed())
 
 		// when
-		// applied MeshTLS policy to set 1.3 version on test-server
+		// applied MeshTLS policy with only the minimum version
 		Expect(universal.Cluster.Install(YamlUniversal(policy))).To(Succeed())
 
 		// then
-		// can access test-server from service in the mesh
+		// the demo client received the policy
+		Eventually(func(g Gomega) {
+			cd, err := clientAdmin.GetConfigDump()
+			g.Expect(err).ToNot(HaveOccurred())
+			clusters, err := util_proto.ToJSON(&cd.Cluster)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(string(clusters)).To(ContainSubstring(`"tlsMinimumProtocolVersion":"TLSv1_3"`))
+		}, "30s", "1s").Should(Succeed())
+		Expect(admin.ResetCounters()).To(Succeed())
+
+		// and
+		// can access test-server from service in the mesh over tls 1.3
 		Eventually(func(g Gomega) {
 			responses, err := client.CollectEchoResponse(
 				universal.Cluster, "mesh-tls-demo-client", "mesh-tls-test-server.svc.mesh.local",
@@ -300,8 +335,6 @@ spec:
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(responses.Instance).To(Equal("test-server"))
 
-			// and
-			// uses tls version 1.3
 			s, err := admin.GetStats("listener.(.*)_80.ssl.versions.TLSv1.3")
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(s).To(stats.BeGreaterThanZero())
@@ -315,7 +348,7 @@ spec:
 		policy := fmt.Sprintf(`
 type: MeshTLS
 mesh: %s
-name: mesh-tls-policy
+name: mesh-tls-version-12-ciphers
 spec:
   targetRef:
     kind: Mesh
@@ -326,11 +359,7 @@ spec:
           max: TLS12
         tlsCiphers:
         - "ECDHE-RSA-AES256-GCM-SHA384"`, meshName)
-		// when
-		// default strict mode on mesh
-		Expect(universal.Cluster.Install(
-			ResourceUniversal(samples.MeshMTLSBuilder().WithName(meshName).Build()),
-		)).To(Succeed())
+		// given the mesh in its default strict mode
 
 		// then
 		// can access test-server from service in the mesh
@@ -343,9 +372,9 @@ spec:
 		}, "30s", "1s").Should(Succeed())
 
 		// and
-		// uses tls version 1.2
+		// uses tls version 1.3
 		Eventually(func(g Gomega) {
-			s, err := admin.GetStats("listener.(.*)_80.ssl.versions.TLSv1.2")
+			s, err := admin.GetStats("listener.(.*)_80.ssl.versions.TLSv1.3")
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(s).To(stats.BeGreaterThanZero())
 		}, "30s", "1s").Should(Succeed())

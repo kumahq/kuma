@@ -12,7 +12,6 @@ import (
 	api_server "github.com/kumahq/kuma/v3/pkg/api-server/customization"
 	kuma_cp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
 	"github.com/kumahq/kuma/v3/pkg/core"
-	core_ca "github.com/kumahq/kuma/v3/pkg/core/ca"
 	config_manager "github.com/kumahq/kuma/v3/pkg/core/config/manager"
 	"github.com/kumahq/kuma/v3/pkg/core/datasource"
 	"github.com/kumahq/kuma/v3/pkg/core/dns/lookup"
@@ -30,10 +29,10 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/metrics"
 	"github.com/kumahq/kuma/v3/pkg/multitenant"
 	"github.com/kumahq/kuma/v3/pkg/plugins/resources/postgres/config"
+	util_tls "github.com/kumahq/kuma/v3/pkg/tls"
 	"github.com/kumahq/kuma/v3/pkg/tokens/builtin"
 	"github.com/kumahq/kuma/v3/pkg/xds/cache/mesh"
 	xds_runtime "github.com/kumahq/kuma/v3/pkg/xds/runtime"
-	"github.com/kumahq/kuma/v3/pkg/xds/secrets"
 )
 
 // BuilderContext provides access to Builder's interim state.
@@ -52,7 +51,6 @@ type BuilderContext interface {
 	Metrics() metrics.Metrics
 	EventBus() events.EventBus
 	APIManager() api_server.APIManager
-	CAProvider() secrets.CaProvider
 	DpServer() *dp_server.DpServer
 	ResourceValidators() ResourceValidators
 	KDSContext() *kds_context.Context
@@ -78,7 +76,6 @@ type Builder struct {
 	rm             core_manager.CustomizableResourceManager
 	rom            core_manager.ReadOnlyResourceManager
 	gis            globalinsight.GlobalInsightService
-	cam            core_ca.Managers
 	dsl            datasource.Loader
 	ext            context.Context
 	configm        config_manager.ConfigManager
@@ -89,12 +86,12 @@ type Builder struct {
 	erf            events.EventBus
 	apim           api_server.APIManager
 	xds            xds_runtime.XDSRuntimeContext
-	cap            secrets.CaProvider
 	dps            *dp_server.DpServer
 	kdsctx         *kds_context.Context
 	rv             ResourceValidators
 	au             authn.Authenticator
 	acc            Access
+	certWatchers   *util_tls.Watchers
 	appCtx         context.Context
 	extraReportsFn ExtraReportsFn
 	tokenIssuers   builtin.TokenIssuers
@@ -117,8 +114,8 @@ func BuilderFor(appCtx context.Context, cfg kuma_cp.Config) (*Builder, error) {
 	return &Builder{
 		cfg:               cfg,
 		ext:               context.Background(),
-		cam:               core_ca.Managers{},
 		RuntimeInfo:       NewRuntimeInfo(fmt.Sprintf("%s-%s", hostname, suffix), cfg.Mode),
+		certWatchers:      util_tls.NewWatchers(appCtx, core.Log.WithName("cert-watcher")),
 		appCtx:            appCtx,
 		identityProviders: providers.IdentityProviders{},
 	}, nil
@@ -164,16 +161,6 @@ func (b *Builder) WithReadOnlyResourceManager(rom core_manager.ReadOnlyResourceM
 	return b
 }
 
-func (b *Builder) WithCaManagers(cam core_ca.Managers) *Builder {
-	b.cam = cam
-	return b
-}
-
-func (b *Builder) WithCaManager(name string, cam core_ca.Manager) *Builder {
-	b.cam[name] = cam
-	return b
-}
-
 func (b *Builder) WithDataSourceLoader(loader datasource.Loader) *Builder {
 	b.dsl = loader
 	return b
@@ -181,11 +168,6 @@ func (b *Builder) WithDataSourceLoader(loader datasource.Loader) *Builder {
 
 func (b *Builder) WithExtensions(ext context.Context) *Builder {
 	b.ext = ext
-	return b
-}
-
-func (b *Builder) WithExtension(key any, value any) *Builder {
-	b.ext = context.WithValue(b.ext, key, value)
 	return b
 }
 
@@ -224,11 +206,6 @@ func (b *Builder) WithAPIManager(apim api_server.APIManager) *Builder {
 	return b
 }
 
-func (b *Builder) WithCAProvider(c secrets.CaProvider) *Builder {
-	b.cap = c
-	return b
-}
-
 func (b *Builder) WithDpServer(dps *dp_server.DpServer) *Builder {
 	b.dps = dps
 	return b
@@ -259,6 +236,7 @@ func (b *Builder) WithAccess(acc Access) *Builder {
 	return b
 }
 
+// WithExtraReportsFn is used by Kong Mesh to attach license reports.
 func (b *Builder) WithExtraReportsFn(fn ExtraReportsFn) *Builder {
 	b.extraReportsFn = fn
 	return b
@@ -294,7 +272,8 @@ func (b *Builder) WithAPIWebServiceCustomize(customize func(*restful.WebService)
 	return b
 }
 
-// WithRouteMetadataProvider sets the route-metadata provider. Unlike
+// WithRouteMetadataProvider sets the route-metadata provider; Kong Mesh uses it
+// for Konnect route authorization metadata. Unlike
 // WithAPIWebServiceCustomize it does not compose: a second call replaces the
 // first, as there is intentionally a single metadata authority.
 func (b *Builder) WithRouteMetadataProvider(provider RouteMetadataProvider) *Builder {
@@ -350,9 +329,6 @@ func (b *Builder) Build() (Runtime, error) {
 	if b.xds == (xds_runtime.XDSRuntimeContext{}) {
 		return nil, errors.New("xds is not configured")
 	}
-	if b.cap == nil {
-		return nil, errors.Errorf("CAProvider has not been configured")
-	}
 	if b.dps == nil {
 		return nil, errors.Errorf("DpServer has not been configured")
 	}
@@ -395,7 +371,6 @@ func (b *Builder) Build() (Runtime, error) {
 			rs:                       b.rs,
 			txs:                      b.txs,
 			ss:                       b.ss,
-			cam:                      b.cam,
 			gis:                      b.gis,
 			dsl:                      b.dsl,
 			ext:                      b.ext,
@@ -407,12 +382,12 @@ func (b *Builder) Build() (Runtime, error) {
 			erf:                      b.erf,
 			apim:                     b.apim,
 			xds:                      b.xds,
-			cap:                      b.cap,
 			dps:                      b.dps,
 			kdsctx:                   b.kdsctx,
 			rv:                       b.rv,
 			au:                       b.au,
 			acc:                      b.acc,
+			certWatchers:             b.certWatchers,
 			appCtx:                   b.appCtx,
 			extraReportsFn:           b.extraReportsFn,
 			tokenIssuers:             b.tokenIssuers,
@@ -448,6 +423,7 @@ func (b *Builder) ConfigStore() core_store.ResourceStore {
 	return b.cs
 }
 
+// GlobalInsightService is used by Kong Mesh to wrap the service with limits.
 func (b *Builder) GlobalInsightService() globalinsight.GlobalInsightService {
 	return b.gis
 }
@@ -458,10 +434,6 @@ func (b *Builder) ResourceManager() core_manager.CustomizableResourceManager {
 
 func (b *Builder) ReadOnlyResourceManager() core_manager.ReadOnlyResourceManager {
 	return b.rom
-}
-
-func (b *Builder) CaManagers() core_ca.Managers {
-	return b.cam
 }
 
 func (b *Builder) Config() kuma_cp.Config {
@@ -500,10 +472,6 @@ func (b *Builder) APIManager() api_server.APIManager {
 	return b.apim
 }
 
-func (b *Builder) CAProvider() secrets.CaProvider {
-	return b.cap
-}
-
 func (b *Builder) DpServer() *dp_server.DpServer {
 	return b.dps
 }
@@ -524,18 +492,19 @@ func (b *Builder) Access() Access {
 	return b.acc
 }
 
-func (b *Builder) AppCtx() context.Context {
-	return b.appCtx
+func (b *Builder) CertWatchers() *util_tls.Watchers {
+	return b.certWatchers
 }
 
-func (b *Builder) ExtraReportsFn() ExtraReportsFn {
-	return b.extraReportsFn
+func (b *Builder) AppCtx() context.Context {
+	return b.appCtx
 }
 
 func (b *Builder) TokenIssuers() builtin.TokenIssuers {
 	return b.tokenIssuers
 }
 
+// EnvoyAdminClient is used by Kong Mesh to wrap the client with auditing.
 func (b *Builder) EnvoyAdminClient() admin.EnvoyAdminClient {
 	return b.eac
 }
@@ -558,16 +527,4 @@ func (b *Builder) PgxConfigCustomizationFn() config.PgxConfigCustomization {
 
 func (b *Builder) Tenants() multitenant.Tenants {
 	return b.tenants
-}
-
-func (b *Builder) APIWebServiceCustomize() []func(*restful.WebService) error {
-	return b.apiWebServiceCustomize
-}
-
-func (b *Builder) RouteMetadataProvider() RouteMetadataProvider {
-	return b.routeMetadataProvider
-}
-
-func (b *Builder) IdentityProviders() providers.IdentityProviders {
-	return b.identityProviders
 }

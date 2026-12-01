@@ -75,6 +75,26 @@ var _ = Describe("components", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res.Answer[0].String()).To(ContainSubstring("17.0.0.1"))
 	})
+	It("serves queries over TCP", func() {
+		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+			response := new(dns.Msg)
+			response.SetRcode(req, dns.RcodeSuccess)
+			response.Authoritative = true
+			response.Answer = []dns.RR{
+				&dns.A{Hdr: dns.RR_Header{Name: req.Question[0].Name, Ttl: uint32(123), Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.ParseIP("17.0.0.1")},
+			}
+			return response, nil
+		}
+		mock.Store(&f)
+		msg := &dns.Msg{}
+		msg.SetQuestion("example.com.", dns.TypeA)
+		msg.RecursionAvailable = true
+
+		c := &dns.Client{Net: "tcp"}
+		res, _, err := c.Exchange(msg, address)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.Answer[0].String()).To(ContainSubstring("17.0.0.1"))
+	})
 	It("failing upstream", func() {
 		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
 			response := new(dns.Msg)
@@ -260,5 +280,28 @@ var _ = Describe("components", func() {
 		var startErr error
 		Eventually(errCh).Should(Receive(&startErr))
 		Expect(startErr).To(HaveOccurred())
+	})
+	It("proxies a record type it does not answer from the local map", func() {
+		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+			response := new(dns.Msg)
+			response.SetRcode(req, dns.RcodeSuccess)
+			response.Answer = []dns.RR{
+				&dns.CNAME{
+					Hdr:    dns.RR_Header{Name: req.Question[0].Name, Ttl: 30, Rrtype: dns.TypeCNAME, Class: dns.ClassINET},
+					Target: "other.example.com.",
+				},
+			}
+			return response, nil
+		}
+		mock.Store(&f)
+		msg := &dns.Msg{}
+		msg.SetQuestion("www.example.com.", dns.TypeCNAME)
+
+		c := new(dns.Client)
+		res, _, err := c.Exchange(msg, address)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.Rcode).To(Equal(dns.RcodeSuccess))
+		Expect(res.Answer).To(HaveLen(1))
+		Expect(res.Answer[0].(*dns.CNAME).Target).To(Equal("other.example.com."))
 	})
 })

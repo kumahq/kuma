@@ -1,17 +1,22 @@
 {
  "items": [
   {
-   "labels": {},
+   "labels": {
+    "app": "test-server"
+   },
    "mesh": "default",
    "name": "ts-01",
    "type": "Dataplane"
   },
   {
-   "labels": {},
+   "labels": {
+    "app": "test-server"
+   },
    "mesh": "default",
    "name": "ts-02",
    "type": "Dataplane"
   }
  ],
+ "next": null,
  "total": 2
 }

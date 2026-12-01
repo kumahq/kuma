@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -28,9 +29,11 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/dp-server/server"
 	core_metrics "github.com/kumahq/kuma/v3/pkg/metrics"
 	"github.com/kumahq/kuma/v3/pkg/plugins/resources/memory"
+	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
 	"github.com/kumahq/kuma/v3/pkg/test"
 	"github.com/kumahq/kuma/v3/pkg/test/matchers"
 	test_metrics "github.com/kumahq/kuma/v3/pkg/test/metrics"
+	util_tls "github.com/kumahq/kuma/v3/pkg/tls"
 	"github.com/kumahq/kuma/v3/pkg/xds/bootstrap"
 )
 
@@ -42,8 +45,6 @@ var _ = Describe("Bootstrap Server", func() {
 
 	authEnabled := map[string]bool{
 		string(mesh_proto.DataplaneProxyType): true,
-		string(mesh_proto.IngressProxyType):   true,
-		string(mesh_proto.EgressProxyType):    true,
 	}
 
 	version := `
@@ -89,12 +90,16 @@ var _ = Describe("Bootstrap Server", func() {
 			ReadHeaderTimeout:       config_types.Duration{Duration: 5 * time.Second},
 			GracefulShutdownTimeout: config_types.Duration{Duration: 10 * time.Second},
 		}
-		dpServer, err := server.NewDpServer(dpServerCfg, metrics, func(writer http.ResponseWriter, request *http.Request) bool {
+		watchers := util_tls.NewWatchers(context.Background(), logr.Discard())
+		dpServer, err := server.NewDpServer(dpServerCfg, metrics, watchers, func(writer http.ResponseWriter, request *http.Request) bool {
 			return true
 		})
 		Expect(err).ToNot(HaveOccurred())
 
-		generator, err := bootstrap.NewDefaultBootstrapGenerator(resManager, config, filepath.Join("..", "..", "..", "test", "certs", "server-cert.pem"), authEnabled, false, true, 0, false, false)
+		// the same key pair the DP server serves
+		dpServerKeyPair, err := watchers.Watch(dpServerCfg.TlsCertFile, dpServerCfg.TlsKeyFile)
+		Expect(err).ToNot(HaveOccurred())
+		generator, err := bootstrap.NewDefaultBootstrapGenerator(resManager, config, dpServerKeyPair, authEnabled, false, true, 0, false)
 		Expect(err).ToNot(HaveOccurred())
 		bootstrapHandler := bootstrap.BootstrapHandler{
 			Generator: generator,
@@ -139,9 +144,6 @@ var _ = Describe("Bootstrap Server", func() {
 						{
 							Port:        443,
 							ServicePort: 8443,
-							Tags: map[string]string{
-								"kuma.io/service": "backend",
-							},
 						},
 					},
 					Admin: &mesh_proto.EnvoyAdmin{},
@@ -160,7 +162,8 @@ var _ = Describe("Bootstrap Server", func() {
 	DescribeTable("should return configuration",
 		func(given testCase) {
 			// given
-			err := resManager.Create(context.Background(), given.dataplane(), store.CreateByKey(given.dataplaneName, "default"))
+			err := resManager.Create(context.Background(), given.dataplane(), store.CreateByKey(given.dataplaneName, "default"),
+				store.CreateWithLabels(map[string]string{metadata.KumaWorkload: "backend"}))
 			Expect(err).ToNot(HaveOccurred())
 
 			// when
@@ -241,9 +244,6 @@ var _ = Describe("Bootstrap Server", func() {
 						{
 							Port:        443,
 							ServicePort: 8443,
-							Tags: map[string]string{
-								"kuma.io/service": "backend",
-							},
 						},
 					},
 				},
@@ -280,9 +280,6 @@ var _ = Describe("Bootstrap Server", func() {
 						{
 							Port:        443,
 							ServicePort: 8443,
-							Tags: map[string]string{
-								"kuma.io/service": "backend",
-							},
 						},
 					},
 				},

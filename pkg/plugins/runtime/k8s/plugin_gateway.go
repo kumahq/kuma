@@ -6,6 +6,7 @@ import (
 
 	"github.com/pkg/errors"
 	kube_apierrs "k8s.io/apimachinery/pkg/api/errors"
+	kube_apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kube_ctrl "sigs.k8s.io/controller-runtime"
 	kube_client "sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,40 +22,61 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/controllers/gatewayapi/common"
 )
 
-var requiredGatewayCRDs = map[string]string{
-	"HTTPRoute": gatewayCRDNameWithGroupKindAndVersion("HTTPRoute"),
+type gatewayCRDRequirement struct {
+	kind    string
+	version string
 }
 
-func gatewayCRDNameWithGroupKindAndVersion(name string) string {
+func (r gatewayCRDRequirement) name() string {
+	return gatewayCRDNameWithGroupKindAndVersion(r.kind, r.version)
+}
+
+var requiredGatewayCRDs = []gatewayCRDRequirement{
+	{kind: "HTTPRoute", version: gatewayapi.GroupVersion.Version},
+	{kind: "ReferenceGrant", version: gatewayapi.GroupVersion.Version},
+}
+
+var requiredGRPCRouteCRDs = []gatewayCRDRequirement{
+	{kind: "GRPCRoute", version: gatewayapi_v1.GroupVersion.Version},
+	{kind: "ReferenceGrant", version: gatewayapi.GroupVersion.Version},
+}
+
+func gatewayCRDNameWithGroupKindAndVersion(name string, version string) string {
 	return fmt.Sprintf(
 		"%s.%s/%s",
 		name,
 		gatewayapi.GroupVersion.Group,
-		gatewayapi.GroupVersion.Version,
+		version,
 	)
 }
 
 func gatewayAPICRDsPresent(mgr kube_ctrl.Manager) (bool, []string) {
-	var missing []string
+	return gatewayAPIRESTMappingsPresent(mgr.GetClient().RESTMapper(), requiredGatewayCRDs)
+}
 
-	for kind, fullName := range requiredGatewayCRDs {
-		if !gatewayAPICRDPresent(mgr, kind) {
-			missing = append(missing, fullName)
+func gatewayAPIRESTMappingsPresent(mapper kube_apimeta.RESTMapper, required []gatewayCRDRequirement) (bool, []string) {
+	var missing []string
+	for _, requirement := range required {
+		if !gatewayAPIRESTMappingPresent(mapper, requirement.kind, requirement.version) {
+			missing = append(missing, requirement.name())
 		}
 	}
-
 	return len(missing) == 0, missing
 }
 
-func gatewayAPICRDPresent(mgr kube_ctrl.Manager, kind string) bool {
+func gatewayAPICRDPresent(mgr kube_ctrl.Manager, kind string, version string) bool {
+	return gatewayAPIRESTMappingPresent(mgr.GetClient().RESTMapper(), kind, version)
+}
+
+func gatewayAPIRESTMappingPresent(mapper kube_apimeta.RESTMapper, kind string, version string) bool {
 	gk := schema.GroupKind{
 		Group: gatewayapi.GroupVersion.Group,
 		Kind:  kind,
 	}
 
-	mappings, _ := mgr.GetClient().RESTMapper().RESTMappings(
+	mappings, _ := mapper.RESTMappings(
 		gk,
-		gatewayapi.GroupVersion.Version,
+		version,
 	)
 
 	return len(mappings) > 0
@@ -65,13 +87,13 @@ func addGatewayAPIReconcilers(mgr kube_ctrl.Manager, rt core_runtime.Runtime) er
 		return nil
 	}
 
-	if gatewayAPICRDPresent(mgr, "GatewayClass") {
-		if err := cleanupLegacyGatewayClassFinalizers(
+	if gatewayAPICRDPresent(mgr, "GatewayClass", gatewayapi.GroupVersion.Version) {
+		if err := removeGatewayClassFinalizers(
 			context.Background(),
 			mgr.GetAPIReader(),
 			mgr.GetClient(),
 		); err != nil {
-			return errors.Wrap(err, "could not clean up legacy GatewayClass finalizers")
+			return errors.Wrap(err, "could not clean up GatewayClass finalizers")
 		}
 	}
 
@@ -93,18 +115,36 @@ func addGatewayAPIReconcilers(mgr kube_ctrl.Manager, rt core_runtime.Runtime) er
 		return errors.Wrap(err, "could not setup Gateway API HTTPRoute reconciler")
 	}
 
+	if ok, missingGRPCRDs := gatewayAPIRESTMappingsPresent(mgr.GetClient().RESTMapper(), requiredGRPCRouteCRDs); !ok {
+		log.Info("[WARNING] GRPCRoute GatewayAPI CRDs are not registered. Disabling GRPCRoute support", "missing", missingGRPCRDs)
+		return nil
+	}
+
+	gatewayAPIGRPCRouteReconciler := &gatewayapi_controllers.GRPCRouteReconciler{
+		Client:          mgr.GetClient(),
+		Log:             core.Log.WithName("controllers").WithName("gatewayapi").WithName("GRPCRoute"),
+		Scheme:          mgr.GetScheme(),
+		TypeRegistry:    k8s_registry.Global(),
+		SystemNamespace: rt.Config().Store.Kubernetes.SystemNamespace,
+		ResourceManager: rt.ResourceManager(),
+		Zone:            rt.Config().Multizone.Zone.Name,
+	}
+	if err := gatewayAPIGRPCRouteReconciler.SetupWithManager(mgr); err != nil {
+		return errors.Wrap(err, "could not setup Gateway API GRPCRoute reconciler")
+	}
+
 	return nil
 }
 
-// cleanupLegacyGatewayClassFinalizers runs before mgr.Start(), so the manager's
+// removeGatewayClassFinalizers runs before mgr.Start(), so the manager's
 // cached client cannot serve reads yet; list via the direct API reader and
 // only use the cached client for the (uncached) write path.
-func cleanupLegacyGatewayClassFinalizers(ctx context.Context, reader kube_client.Reader, client kube_client.Client) error {
+func removeGatewayClassFinalizers(ctx context.Context, reader kube_client.Reader, client kube_client.Client) error {
 	classes := &gatewayapi.GatewayClassList{}
 	if err := reader.List(ctx, classes); err != nil {
 		if kube_apierrs.IsForbidden(err) {
 			log.Info(
-				"[WARNING] unable to clean up legacy GatewayClass finalizers because RBAC is missing; remove gateway.networking.k8s.io/gatewayclasses finalizers manually if GatewayClass objects are stuck deleting",
+				"[WARNING] unable to remove GatewayClass finalizers because RBAC is missing; remove gateway.networking.k8s.io/gatewayclasses finalizers manually if GatewayClass objects are stuck deleting",
 				"err", err,
 			)
 			return nil
@@ -126,7 +166,7 @@ func cleanupLegacyGatewayClassFinalizers(ctx context.Context, reader kube_client
 		if err := client.Patch(ctx, updated, kube_client.MergeFrom(class)); err != nil {
 			if kube_apierrs.IsForbidden(err) {
 				log.Info(
-					"[WARNING] unable to remove legacy GatewayClass finalizer because RBAC is missing; remove gateway.networking.k8s.io/gatewayclasses finalizers manually if GatewayClass objects are stuck deleting",
+					"[WARNING] unable to remove GatewayClass finalizer because RBAC is missing; remove gateway.networking.k8s.io/gatewayclasses finalizers manually if GatewayClass objects are stuck deleting",
 					"gatewayClass", class.Name,
 					"err", err,
 				)
@@ -135,7 +175,7 @@ func cleanupLegacyGatewayClassFinalizers(ctx context.Context, reader kube_client
 			return err
 		}
 		log.Info(
-			"removed legacy GatewayClass finalizer for removed built-in Gateway API support",
+			"removed GatewayClass finalizer for removed built-in Gateway API support",
 			"gatewayClass", class.Name,
 			"finalizer", gatewayapi_v1.GatewayClassFinalizerGatewaysExist,
 		)

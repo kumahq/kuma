@@ -3,7 +3,6 @@ package v1alpha1
 
 import (
 	k8s "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 )
@@ -14,7 +13,7 @@ type MeshHealthCheck struct {
 	// TargetRef is a reference to the resource the policy takes an effect on.
 	// The resource could be either a real store object or virtual resource
 	// defined inplace.
-	TargetRef *common_api.TargetRef `json:"targetRef,omitempty"`
+	TargetRef *common_api.TopLevelTargetRef `json:"targetRef,omitempty"`
 
 	// To list makes a match between the consumed services and corresponding configurations
 	To *[]To `json:"to,omitempty"`
@@ -23,7 +22,7 @@ type MeshHealthCheck struct {
 type To struct {
 	// TargetRef is a reference to the resource that represents a group of
 	// destinations.
-	TargetRef common_api.TargetRef `json:"targetRef"`
+	TargetRef common_api.OutboundTargetRef `json:"targetRef"`
 	// Default is a configuration specific to the group of destinations referenced in
 	// 'targetRef'
 	Default Conf `json:"default,omitempty"`
@@ -55,13 +54,6 @@ type Conf struct {
 	// IntervalJitterPercent are both set, both of them will be used to
 	// increase the wait time.
 	IntervalJitterPercent *int32 `json:"intervalJitterPercent,omitempty"`
-	// Allows to configure panic threshold for Envoy cluster. If not specified,
-	// the default is 50%. To disable panic mode, set to 0%.
-	// Either int or decimal represented as string.
-	//
-	// Deprecated: the setting has been moved to MeshCircuitBreaker policy,
-	// please use MeshCircuitBreaker policy instead.
-	HealthyPanicThreshold *intstr.IntOrString `json:"healthyPanicThreshold,omitempty"`
 	// If set to true, Envoy will not consider any hosts when the cluster is in
 	// 'panic mode'. Instead, the cluster will fail all requests as if all hosts
 	// are unhealthy. This can help avoid potentially overwhelming a failing

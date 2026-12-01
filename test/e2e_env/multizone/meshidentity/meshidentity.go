@@ -17,12 +17,21 @@ import (
 	"github.com/kumahq/kuma/v3/test/framework/client"
 	"github.com/kumahq/kuma/v3/test/framework/deployments/democlient"
 	"github.com/kumahq/kuma/v3/test/framework/deployments/testserver"
+	"github.com/kumahq/kuma/v3/test/framework/deployments/zoneproxy"
 	"github.com/kumahq/kuma/v3/test/framework/envs/multizone"
 )
 
 func Identity() {
 	namespace := "meshidentity"
 	meshName := "meshidentity"
+
+	zoneIngress := func() InstallFunc {
+		return zoneproxy.Install(
+			zoneproxy.WithMesh(meshName),
+			zoneproxy.WithNamespace(namespace),
+			zoneproxy.WithIngress(),
+		)
+	}
 
 	BeforeAll(func() {
 		Expect(NewClusterSetup().
@@ -75,6 +84,7 @@ spec:
 					testserver.WithEchoArgs("echo", "--instance", "kube-test-server-zone-1"),
 				),
 				democlient.Install(democlient.WithNamespace(namespace), democlient.WithMesh(meshName)),
+				zoneIngress(),
 			)).
 			SetupInGroup(multizone.KubeZone1, &group)
 
@@ -87,6 +97,7 @@ spec:
 					testserver.WithEchoArgs("echo", "--instance", "kube-test-server-zone-2"),
 				),
 				democlient.Install(democlient.WithNamespace(namespace), democlient.WithMesh(meshName)),
+				zoneIngress(),
 			)).
 			SetupInGroup(multizone.KubeZone2, &group)
 
@@ -94,6 +105,7 @@ spec:
 			Install(Parallel(
 				DemoClientUniversal("demo-client", meshName, WithTransparentProxy(true), WithWorkload("demo-client")),
 				TestServerUniversal("test-server", meshName, WithArgs([]string{"echo", "--instance", "uni-test-server-zone-4"}), WithWorkload("test-server")),
+				zoneIngress(),
 			)).
 			SetupInGroup(multizone.UniZone1, &group)
 
@@ -162,36 +174,30 @@ spec:
 		}
 	}
 
+	expectTraffic := func(from Cluster, destination string, instance string, opts ...client.CollectResponsesOptsFn) {
+		GinkgoHelper()
+		reachable := func(g Gomega) {
+			resp, err := client.CollectEchoResponse(from, "demo-client", destination, opts...)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(resp.Instance).To(Equal(instance))
+		}
+		// MustPassRepeatedly rather than Consistently: applying a MeshIdentity rotates
+		// certificates and rebuilds listeners, so a request can fail while the route is
+		// being replaced. Requiring five consecutive successes proves the route settled
+		// without failing on the churn that gets there.
+		Eventually(reachable, "2m", "1s").MustPassRepeatedly(5).Should(Succeed())
+	}
+
 	It("should access the service in the same zone using mTLS", func() {
 		// given
 		// traffic in local zones works
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone1, "demo-client", "test-server",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-1"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone1, "test-server", "kube-test-server-zone-1", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// and
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone2, "demo-client", "test-server",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-2"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone2, "test-server", "kube-test-server-zone-2", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// and
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.UniZone1, "demo-client", "test-server.svc.mesh.local",
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("uni-test-server-zone-4"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.UniZone1, "test-server.svc.mesh.local", "uni-test-server-zone-4")
 
 		// when
 		yaml := fmt.Sprintf(`
@@ -222,33 +228,13 @@ spec:
 
 		// then
 		// mTLS traffic in local zone works
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone1, "demo-client", "test-server",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-1"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone1, "test-server", "kube-test-server-zone-1", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// mTLS traffic in local zone works
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone2, "demo-client", "test-server",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-2"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone2, "test-server", "kube-test-server-zone-2", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// and
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.UniZone1, "demo-client", "test-server.svc.mesh.local",
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("uni-test-server-zone-4"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.UniZone1, "test-server.svc.mesh.local", "uni-test-server-zone-4")
 
 		// when
 		// added Trust from zone 1 to zone 2
@@ -265,43 +251,16 @@ spec:
 		Expect(installTrustToZone(trustZone4, multizone.UniZone1.Name(), multizone.KubeZone2, true)).To(Succeed())
 
 		// cross zone traffic works: kube-1 -> kube-2
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone1, "demo-client", "test-server.meshidentity.svc.kuma-2.mesh.local",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-2"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone1, "test-server.meshidentity.svc.kuma-2.mesh.local", "kube-test-server-zone-2", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// cross zone traffic works: kube-2 -> kube-1
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone2, "demo-client", "test-server.meshidentity.svc.kuma-1.mesh.local",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-1"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone2, "test-server.meshidentity.svc.kuma-1.mesh.local", "kube-test-server-zone-1", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// cross zone traffic works: kube-2 -> uni-1
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.KubeZone2, "demo-client", "test-server.svc.kuma-4.mesh.local",
-				client.FromKubernetesPod(namespace, "demo-client"),
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("uni-test-server-zone-4"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.KubeZone2, "test-server.svc.kuma-4.mesh.local", "uni-test-server-zone-4", client.FromKubernetesPod(namespace, "demo-client"))
 
 		// cross zone traffic works: uni-1 -> kube-1
-		Eventually(func(g Gomega) {
-			resp, err := client.CollectEchoResponse(
-				multizone.UniZone1, "demo-client", "test-server.meshidentity.svc.kuma-1.mesh.local",
-			)
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(resp.Instance).To(Equal("kube-test-server-zone-1"))
-		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
+		expectTraffic(multizone.UniZone1, "test-server.meshidentity.svc.kuma-1.mesh.local", "kube-test-server-zone-1")
 
 		// meshmultizone works
 		Expect(client.CollectResponsesByInstance(multizone.UniZone1, "demo-client", "test-server-mi.mzsvc.mesh.local", client.WithNumberOfRequests(50))).

@@ -14,7 +14,6 @@ import (
 	meshmultizoneservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshmultizoneservice/api/v1alpha1"
 	meshservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshservice/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/xds/origin"
-	"github.com/kumahq/kuma/v3/pkg/xds/generator/gateway/metadata"
 )
 
 // ResourcePayload is a convenience type alias.
@@ -104,15 +103,6 @@ func (s *ResourceSet) ListOf(typ string) ResourceList {
 	return list
 }
 
-func (s *ResourceSet) Contains(name string, resource ResourcePayload) bool {
-	names, ok := s.typeToNamesIndex[s.typeName(resource)]
-	if !ok {
-		return false
-	}
-	_, ok = names[name]
-	return ok
-}
-
 func (s *ResourceSet) Empty() bool {
 	for _, resourceMap := range s.typeToNamesIndex {
 		if len(resourceMap) != 0 {
@@ -181,14 +171,6 @@ func (s *ResourceSet) List() ResourceList {
 
 func NonMeshExternalService(r *Resource) bool {
 	return r.ResourceOrigin.ResourceType != meshexternalservice_api.MeshExternalServiceType
-}
-
-func MeshExternalServiceOnly(r *Resource) bool {
-	return r.ResourceOrigin.ResourceType == meshexternalservice_api.MeshExternalServiceType
-}
-
-func NonGatewayResources(r *Resource) bool {
-	return r.ResourceOrigin.IsEmpty() || r.Origin != metadata.OriginGateway
 }
 
 func HasAssociatedServiceResource(r *Resource) bool {

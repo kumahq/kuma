@@ -1,59 +1,17 @@
 resources:
-- name: backend-bb38a94289f18fb9
+- name: kri_extsvc_default___externalservice_
   resource:
     '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
-    clusterName: backend-bb38a94289f18fb9
-    endpoints:
-    - lbEndpoints:
-      - endpoint:
-          address:
-            socketAddress:
-              address: 192.168.0.4
-              portValue: 8004
-        loadBalancingWeight: 1
-        metadata:
-          filterMetadata:
-            envoy.lb:
-              kuma.io/protocol: tcp
-              region: eu
-            envoy.transport_socket_match:
-              kuma.io/protocol: tcp
-              region: eu
-- name: backend-c72efb5be46fae6b
+    clusterName: kri_extsvc_default___externalservice_
+- name: kri_msvc_default___backend-eu_tcp-port
   resource:
     '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
-    clusterName: backend-c72efb5be46fae6b
-    endpoints:
-    - lbEndpoints:
-      - endpoint:
-          address:
-            socketAddress:
-              address: 192.168.0.5
-              portValue: 8005
-        loadBalancingWeight: 1
-        metadata:
-          filterMetadata:
-            envoy.lb:
-              kuma.io/protocol: http
-              region: us
-            envoy.transport_socket_match:
-              kuma.io/protocol: http
-              region: us
-- name: other-backend
+    clusterName: kri_msvc_default___backend-eu_tcp-port
+- name: kri_msvc_default___backend-us_http-port
   resource:
     '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
-    clusterName: other-backend
-    endpoints:
-    - lbEndpoints:
-      - endpoint:
-          address:
-            socketAddress:
-              address: 192.168.0.6
-              portValue: 8006
-        loadBalancingWeight: 1
-        metadata:
-          filterMetadata:
-            envoy.lb:
-              kuma.io/protocol: http
-            envoy.transport_socket_match:
-              kuma.io/protocol: http
+    clusterName: kri_msvc_default___backend-us_http-port
+- name: kri_msvc_default___other-backend_http-port
+  resource:
+    '@type': type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+    clusterName: kri_msvc_default___other-backend_http-port

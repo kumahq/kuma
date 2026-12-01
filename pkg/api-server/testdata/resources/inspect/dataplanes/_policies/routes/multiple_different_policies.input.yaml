@@ -11,7 +11,7 @@ labels:
 spec:
   selector:
     dataplaneTags:
-      kuma.io/service: test-server
+      kuma.io/display-name: test-server
   ports:
     - port: 80
       targetPort: 80
@@ -31,7 +31,8 @@ spec:
   to:
     - targetRef:
         kind: MeshHTTPRoute
-        name: the-http-route
+        labels:
+          kuma.io/display-name: the-http-route
       default:
         http:
           requestTimeout: 20s
@@ -45,7 +46,8 @@ spec:
   to:
     - targetRef:
         kind: MeshHTTPRoute
-        name: the-http-route
+        labels:
+          kuma.io/display-name: the-http-route
       default:
         http:
           numRetries: 10
@@ -55,6 +57,8 @@ spec:
 type: MeshHTTPRoute
 name: the-http-route
 mesh: default
+labels:
+  kuma.io/display-name: the-http-route
 spec:
   to:
     - targetRef:
@@ -81,4 +85,4 @@ networking:
   inbound:
     - port: 1234
       tags:
-        kuma.io/service: svc-1
+        kuma.io/display-name: svc-1

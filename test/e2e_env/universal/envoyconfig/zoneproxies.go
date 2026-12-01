@@ -41,12 +41,22 @@ const (
 	zoneProxyEgressDP  = "zone-proxy-egress"
 )
 
-// zoneProxyDpEnvs pins the kuma-dp socket directory to /tmp. Without this,
+// zoneProxyDPPs is every dataplane whose config the goldens pin. Both the
+// suite setup and the per-entry cleanup settle all of them, so an entry never
+// captures a baseline while an xDS push is still in flight.
+var zoneProxyDPPs = []string{
+	zoneProxyIngressDP,
+	zoneProxyEgressDP,
+	"zone-proxy-demo-client",
+	"zone-proxy-test-server",
+}
+
+// dppEnvs pins the kuma-dp work directory to /tmp. Without this,
 // kuma-dp creates a randomized /tmp/kuma-dp-<N>/ directory each run and that
 // random suffix would leak into the generated socket paths in the goldens,
 // making the test flaky.
 var dppEnvs = map[string]string{
-	"KUMA_DATAPLANE_RUNTIME_SOCKET_DIR":   "/tmp",
+	"KUMA_DATAPLANE_RUNTIME_WORK_DIR":     "/tmp",
 	"KUMA_DATAPLANE_RUNTIME_IPV6_ENABLED": "false",
 }
 
@@ -107,7 +117,6 @@ func TestZoneProxyConfig(inputFile string) {
 	Eventually(func(g Gomega) {
 		g.Expect(getConfig(zoneProxyMeshName, "zone-proxy-demo-client")).To(matchers.MatchGoldenJSON(strings.Replace(inputFile, "input.yaml", "zone-proxy-demo-client.golden.json", 1)))
 		g.Expect(getConfig(zoneProxyMeshName, "zone-proxy-test-server")).To(matchers.MatchGoldenJSON(strings.Replace(inputFile, "input.yaml", "zone-proxy-test-server.golden.json", 1)))
-		g.Expect(getConfig(zoneProxyMeshName, "zone-proxy-test-server-no-reusable-ports")).To(matchers.MatchGoldenJSON(strings.Replace(inputFile, "input.yaml", "zone-proxy-test-server-no-reusable-ports.golden.json", 1)))
 		g.Expect(getConfig(zoneProxyMeshName, zoneProxyIngressDP)).To(matchers.MatchGoldenJSON(strings.Replace(inputFile, "input.yaml", zoneProxyIngressDP+".golden.json", 1)))
 		g.Expect(getConfig(zoneProxyMeshName, zoneProxyEgressDP)).To(matchers.MatchGoldenJSON(strings.Replace(inputFile, "input.yaml", zoneProxyEgressDP+".golden.json", 1)))
 	}, "180s", "2s").Should(Succeed())
@@ -120,7 +129,7 @@ name: mes-zone-proxy
 mesh: %s
 labels:
   kuma.io/origin: zone
-  kuma.io/access: external
+  access: external
   kuma.io/display-name: mes-zone-proxy
 spec:
   match:
@@ -130,6 +139,10 @@ spec:
   endpoints:
     - address: 127.0.0.1
       port: 80
+      priority: 1
+    - address: 127.0.0.1
+      port: 81
+      priority: 2
 `, zoneProxyMeshName)
 
 	meshIdentityYAML := fmt.Sprintf(`
@@ -156,8 +169,7 @@ spec:
 		Install(
 			Yaml(
 				builders.Mesh().
-					WithName(zoneProxyMeshName).
-					WithoutInitialPolicies(),
+					WithName(zoneProxyMeshName),
 			),
 		).
 		Install(MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(
@@ -167,12 +179,14 @@ spec:
 		Install(YamlUniversal(meshExternalService)).
 		Install(YamlUniversal(meshIdentityYAML)).
 		Install(zoneproxy.Install(
+			zoneproxy.WithName("zone-proxy"),
 			zoneproxy.WithMesh(zoneProxyMeshName),
 			zoneproxy.WithIngressPort(11001),
 			zoneproxy.WithWorkload(zoneProxyIngressDP),
 			zoneproxy.WithDpEnvs(dppEnvs),
 		)).
 		Install(zoneproxy.Install(
+			zoneproxy.WithName("zone-proxy"),
 			zoneproxy.WithMesh(zoneProxyMeshName),
 			zoneproxy.WithEgressPort(11002),
 			zoneproxy.WithWorkload(zoneProxyEgressDP),
@@ -188,16 +202,6 @@ spec:
 			WithServiceName("zone-proxy-test-server"),
 			WithWorkload("zone-proxy-test-server"),
 			WithDpEnvs(dppEnvs)),
-		).
-		Install(TestServerUniversal("zone-proxy-test-server-no-reusable-ports", zoneProxyMeshName,
-			WithArgs([]string{"echo", "--instance", "no-reusable-ports"}),
-			WithServiceName("zone-proxy-test-server-no-reusable-ports"),
-			WithWorkload("zone-proxy-test-server-no-reusable-ports"),
-			WithDpEnvs(map[string]string{
-				"KUMA_DATAPLANE_RUNTIME_SOCKET_DIR":         "/tmp",
-				"KUMA_DATAPLANE_RUNTIME_IPV6_ENABLED":       "false",
-				"KUMA_DATAPLANE_RUNTIME_REUSE_PORT_ENABLED": "false",
-			})),
 		).
 		Setup(universal.Cluster)
 	Expect(err).ToNot(HaveOccurred())
@@ -225,22 +229,26 @@ spec:
 
 	waitMeshServiceReady(zoneProxyMeshName, "zone-proxy-demo-client", fmt.Sprintf("spiffe://%s.%s.mesh.local/workload/zone-proxy-demo-client", zoneProxyMeshName, universal.Cluster.ZoneName()))
 	waitMeshServiceReady(zoneProxyMeshName, "zone-proxy-test-server", fmt.Sprintf("spiffe://%s.%s.mesh.local/workload/zone-proxy-test-server", zoneProxyMeshName, universal.Cluster.ZoneName()))
-	waitMeshServiceReady(zoneProxyMeshName, "zone-proxy-test-server-no-reusable-ports", fmt.Sprintf("spiffe://%s.%s.mesh.local/workload/zone-proxy-test-server-no-reusable-ports", zoneProxyMeshName, universal.Cluster.ZoneName()))
 
 	Eventually(func(g Gomega) {
 		_, err := client.CollectEchoResponse(universal.Cluster, "zone-proxy-demo-client", "zone-proxy-test-server.svc.mesh.local")
 		g.Expect(err).ToNot(HaveOccurred())
 	}).Should(Succeed())
-	Eventually(func(g Gomega) {
-		_, err := client.CollectEchoResponse(universal.Cluster, "zone-proxy-demo-client", "zone-proxy-test-server-no-reusable-ports.svc.mesh.local")
-		g.Expect(err).ToNot(HaveOccurred())
-	}).Should(Succeed())
+
+	// Every entry but the first one starts from a settled mesh, because the
+	// cleanup that runs after each entry waits for one. The first entry starts
+	// from whatever this setup left in flight, which is why the failure always
+	// landed on whichever entry happened to run first rather than on a
+	// particular policy. Settle here too.
+	for _, dpp := range zoneProxyDPPs {
+		waitConfigStable(zoneProxyMeshName, dpp)
+	}
 }
 
 func CleanupAfterZoneProxyTest(policies ...core_model.ResourceTypeDescriptor) func() {
 	return cleanupAfterTest(
 		zoneProxyMeshName,
-		[]string{zoneProxyIngressDP, zoneProxyEgressDP, "zone-proxy-demo-client", "zone-proxy-test-server", "zone-proxy-test-server-no-reusable-ports"},
+		zoneProxyDPPs,
 		func(cluster Cluster) error {
 			return MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(
 				zoneProxyMeshName,

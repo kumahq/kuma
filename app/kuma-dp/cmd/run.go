@@ -36,6 +36,7 @@ import (
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	dns_dpapi "github.com/kumahq/kuma/v3/pkg/dns/dpapi"
+	kuma_log "github.com/kumahq/kuma/v3/pkg/log"
 	meshmetric_dpapi "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/dpapi"
 	tproxy_config "github.com/kumahq/kuma/v3/pkg/transparentproxy/config"
 	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
@@ -56,13 +57,13 @@ var runLog = dataplaneLog.WithName("run")
 // rather than relying on a single :: socket, because nodes with
 // net.ipv6.bindv6only=1 would silently drop IPv4 traffic. Without VNet,
 // we bind to loopback only since OUTPUT chain REDIRECT sends to 127.0.0.1
-// (IPv4) and ::1 (IPv6).
-func dnsProxyAddresses(tpCfg *tproxy_dp.DataplaneConfig, port string) []string {
+// (IPv4) and ::1 (IPv6). With IPv6 disabled, we bind IPv4 addresses only.
+func dnsProxyAddresses(tpCfg *tproxy_dp.DataplaneConfig, ipv6Enabled bool, port string) []string {
 	if tpCfg == nil {
 		return []string{net.JoinHostPort("0.0.0.0", port)}
 	}
 
-	dualStack := tpCfg.IPFamilyMode != tproxy_config.IPFamilyModeIPv4
+	dualStack := tpCfg.IPFamilyMode != tproxy_config.IPFamilyModeIPv4 && ipv6Enabled
 	vnet := tpCfg.HasVNet()
 
 	switch {
@@ -111,6 +112,12 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 				return err
 			}
 
+			if spec := cfg.DataplaneRuntime.ComponentLogLevel; spec != "" {
+				if err := kuma_log.ApplyComponentLevels(kuma_log.GlobalComponentLevelRegistry(), spec); err != nil {
+					return errors.Wrap(err, "invalid component log level")
+				}
+			}
+
 			var tpCfg *tproxy_dp.DataplaneConfig
 			if len(tpCfgValues) > 0 || tpEnabled {
 				if runtime.GOOS != "linux" {
@@ -137,14 +144,7 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 			}
 			runLog.Info("starting Data Plane", "version", kuma_version.Build.Version, "config", cfgForDisplay)
 
-			// Map the resource types that are acceptable depending on the value of the `--proxy-type` flag.
-			proxyTypeMap := map[string]model.ResourceType{
-				string(mesh_proto.DataplaneProxyType): mesh.DataplaneType,
-				string(mesh_proto.IngressProxyType):   mesh.ZoneIngressType,
-				string(mesh_proto.EgressProxyType):    mesh.ZoneEgressType,
-			}
-
-			if _, ok := proxyTypeMap[cfg.Dataplane.ProxyType]; !ok {
+			if cfg.Dataplane.ProxyType != string(mesh_proto.DataplaneProxyType) {
 				return errors.Errorf("invalid proxy type %q", cfg.Dataplane.ProxyType)
 			}
 
@@ -160,9 +160,9 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 			}
 
 			if proxyResource != nil {
-				if resType := proxyTypeMap[cfg.Dataplane.ProxyType]; resType != proxyResource.Descriptor().Name {
+				if proxyResource.Descriptor().Name != mesh.DataplaneType {
 					return errors.Errorf("invalid proxy resource type %q, expected %s",
-						proxyResource.Descriptor().Name, resType)
+						proxyResource.Descriptor().Name, mesh.DataplaneType)
 				}
 
 				if cfg.Dataplane.Name != "" || cfg.Dataplane.Mesh != "" {
@@ -173,22 +173,7 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 				cfg.Dataplane.Name = proxyResource.GetMeta().GetName()
 			}
 
-			//nolint:staticcheck // SA1019 Backward compatibility: migrate deprecated ConfigDir to WorkDir
-			if cfg.DataplaneRuntime.WorkDir == "" && cfg.DataplaneRuntime.ConfigDir != "" {
-				runLog.Info("ConfigDir is deprecated, please use WorkDir instead")
-				//nolint:staticcheck // SA1019 Backward compatibility: migrate deprecated ConfigDir to WorkDir
-				cfg.DataplaneRuntime.WorkDir = cfg.DataplaneRuntime.ConfigDir
-			}
-			//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir for migration
-			if cfg.DataplaneRuntime.SocketDir != "" {
-				runLog.Info("SocketDir is deprecated, please use WorkDir instead")
-			} else {
-				//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir for migration
-				cfg.DataplaneRuntime.SocketDir = cfg.DataplaneRuntime.WorkDir
-			}
-
-			//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir for fallback
-			if cfg.DataplaneRuntime.WorkDir == "" || cfg.DataplaneRuntime.SocketDir == "" {
+			if cfg.DataplaneRuntime.WorkDir == "" {
 				tmpDir, err = os.MkdirTemp("", "kuma-dp-")
 				if err != nil {
 					runLog.Error(err, "unable to create a temporary directory to store generated configuration")
@@ -203,23 +188,12 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 					return err
 				}
 
-				if cfg.DataplaneRuntime.WorkDir == "" {
-					cfg.DataplaneRuntime.WorkDir = tmpDir
-				}
-
-				//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir for fallback
-				if cfg.DataplaneRuntime.SocketDir == "" {
-					//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir for fallback
-					cfg.DataplaneRuntime.SocketDir = tmpDir
-				}
+				cfg.DataplaneRuntime.WorkDir = tmpDir
 
 				runLog.Info("generated configurations will be stored in a temporary directory", "dir", tmpDir)
-			}
-
-			//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir for migration
-			if cfg.DataplaneRuntime.SocketDir != "" && cfg.DataplaneRuntime.SocketDir != tmpDir {
-				if err := os.MkdirAll(cfg.DataplaneRuntime.SocketDir, 0o711); err != nil { // #nosec G302 -- deliberate: traverse-only for UDS access
-					runLog.Error(err, "unable to create socket directory")
+			} else {
+				if err := os.MkdirAll(cfg.DataplaneRuntime.WorkDir, 0o711); err != nil { // #nosec G302 -- deliberate: traverse-only for UDS access
+					runLog.Error(err, "unable to create work directory", "dir", cfg.DataplaneRuntime.WorkDir)
 					return err
 				}
 			}
@@ -243,37 +217,17 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 				cfg.DataplaneRuntime.IPv6Enabled = false
 			}
 
-			rootCtx.Features = []string{
-				xds_types.FeatureTCPAccessLogViaNamedPipe,
-			}
-			if cfg.DataplaneRuntime.OtelPipeEnabled {
-				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureOtelViaKumaDp)
-			}
-
-			if cfg.DataplaneRuntime.TransparentProxy != nil {
-				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureTransparentProxyInDataplaneMetadata)
-			}
-
 			if cfg.DataplaneRuntime.BindOutbounds {
 				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureBindOutbounds)
 			}
-			if cfg.DataplaneRuntime.UnifiedResourceNamingEnabled {
-				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureUnifiedResourceNaming)
-			}
 			if cfg.DataplaneRuntime.Spire.Supported {
 				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureSpire)
-			}
-			if cfg.DataplaneRuntime.StrictInboundPortsEnabled {
-				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureStrictInboundPorts)
-			}
-			if cfg.DataplaneRuntime.ReusePortEnabled {
-				rootCtx.Features = append(rootCtx.Features, xds_types.FeatureReusePort)
 			}
 
 			if hostIP := os.Getenv("HOST_IP"); hostIP != "" {
 				rootCtx.BootstrapDynamicMetadata[core_xds.FieldDynamicHostIP] = hostIP
 			}
-			discoveredEnv := otelenv.Discover(cfg.DataplaneRuntime.OtelPipeEnabled)
+			discoveredEnv := otelenv.Discover()
 			rootCtx.DiscoveredOtelEnv = discoveredEnv
 			rootCtx.BootstrapOtelEnv = &discoveredEnv.Inventory
 
@@ -331,11 +285,14 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 			opts.AdminSocketPath = adminSocketPath
 
 			confFetcher := configfetcher.NewConfigFetcher(
-				//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir
-				core_xds.MeshMetricsDynamicConfigurationSocketName(cfg.DataplaneRuntime.SocketDir),
+				core_xds.MeshMetricsDynamicConfigurationSocketName(cfg.DataplaneRuntime.WorkDir),
 				time.NewTicker(cfg.DataplaneRuntime.DynamicConfiguration.RefreshInterval.Duration),
 				cfg.DataplaneRuntime.DynamicConfiguration.RefreshInterval.Duration,
 			)
+			identityGate := readiness.NewIdentityGate(core_xds.IdentityReadinessSocketName(cfg.DataplaneRuntime.WorkDir))
+			if err := confFetcher.AddHandler(core_xds.IdentityReadinessPath, identityGate.OnChange); err != nil {
+				return err
+			}
 			// Add external dynamic config handlers
 			for path, handler := range rootCtx.DynamicConfigHandlers {
 				if err := confFetcher.AddHandler(path, handler); err != nil {
@@ -344,9 +301,9 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 			}
 
 			var dnsConfigReady <-chan struct{}
-			if cfg.DNS.Enabled && !cfg.Dataplane.IsZoneProxy() {
+			if cfg.DNS.Enabled {
 				portStr := strconv.Itoa(int(cfg.DNS.ProxyPort))
-				addresses := dnsProxyAddresses(cfg.DataplaneRuntime.TransparentProxy, portStr)
+				addresses := dnsProxyAddresses(cfg.DataplaneRuntime.TransparentProxy, cfg.DataplaneRuntime.IPv6Enabled, portStr)
 				runLog.Info("Running with embedded DNS proxy", "port", cfg.DNS.ProxyPort, "addresses", addresses)
 				dnsproxyServer, err := dnsproxy.NewServer(addresses)
 				if err != nil {
@@ -379,32 +336,22 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 			}
 			components = append(components, observabilityComponents...)
 
-			readinessAddr := adminAddress
-			if readinessAddr == "" {
-				// The readiness reporter serves only /ready (see
-				// readiness.Reporter); no Envoy admin endpoint is exposed
-				// here. On Kubernetes the listener must accept probes from
-				// the kubelet (podIP), so we bind wildcard. Outside
-				// Kubernetes we default to loopback. POD_NAME is set by the
-				// sidecar injector.
-				_, inKubernetes := os.LookupEnv("POD_NAME")
-				ipv6 := kuma_net.IsAddressIPv6(kumaSidecarConfiguration.Networking.Address)
-				switch {
-				case inKubernetes && ipv6:
-					readinessAddr = "::"
-				case inKubernetes:
-					readinessAddr = "0.0.0.0"
-				case ipv6:
-					readinessAddr = "::1"
-				default:
-					readinessAddr = "127.0.0.1"
-				}
-			}
+			_, inKubernetes := os.LookupEnv("POD_NAME")
+			readinessAddr := readinessListenAddr(
+				inKubernetes,
+				kuma_net.IsAddressIPv6(kumaSidecarConfiguration.Networking.Address),
+				adminAddress,
+			)
 			readinessReporter := readiness.NewReporter(
 				readinessAddr,
 				cfg.Dataplane.ReadinessPort,
-				adminSocketPath,
+				readiness.EnvoyAdmin{
+					SocketPath: adminSocketPath,
+					Address:    adminAddress,
+					Port:       adminPort,
+				},
 				dnsConfigReady)
+			readinessReporter.SetIdentityGate(identityGate)
 			components = append(components, readinessReporter)
 
 			if err := rootCtx.ComponentManager.Add(components...); err != nil {
@@ -474,15 +421,13 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 	}
 	cmd.PersistentFlags().StringVar(&cfg.Dataplane.Name, "name", cfg.Dataplane.Name, "Name of the Dataplane")
 	cmd.PersistentFlags().StringVar(&cfg.Dataplane.Mesh, "mesh", cfg.Dataplane.Mesh, "Mesh that Dataplane belongs to")
-	cmd.PersistentFlags().StringVar(&cfg.Dataplane.ProxyType, "proxy-type", "dataplane", `type of the Dataplane ("dataplane", "ingress")`)
+	cmd.PersistentFlags().StringVar(&cfg.Dataplane.ProxyType, "proxy-type", "dataplane", `type of the Dataplane ("dataplane")`)
 	cmd.PersistentFlags().DurationVar(&cfg.Dataplane.DrainTime.Duration, "drain-time", cfg.Dataplane.DrainTime.Duration, `drain time for Envoy connections on Kuma DP shutdown`)
 	cmd.PersistentFlags().StringVar(&cfg.ControlPlane.URL, "cp-address", cfg.ControlPlane.URL, "URL of the Control Plane Dataplane Server. Example: https://localhost:5678")
 	cmd.PersistentFlags().StringVar(&cfg.ControlPlane.CaCertFile, "ca-cert-file", cfg.ControlPlane.CaCertFile, "Path to CA cert by which connection to the Control Plane will be verified if HTTPS is used")
 	cmd.PersistentFlags().BoolVar(&cfg.ControlPlane.TlsSkipVerify, "skip-verify", cfg.ControlPlane.TlsSkipVerify, "Skip TLS verification of the Control Plane certificate (insecure, for development/testing only)")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.BinaryPath, "binary-path", cfg.DataplaneRuntime.BinaryPath, "Binary path of Envoy executable")
 	cmd.PersistentFlags().Uint32Var(&cfg.DataplaneRuntime.Concurrency, "concurrency", cfg.DataplaneRuntime.Concurrency, "Number of Envoy worker threads")
-	//nolint:staticcheck // SA1019 Backward compatibility: preserve deprecated ConfigDir flag for migration
-	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.ConfigDir, "config-dir", cfg.DataplaneRuntime.ConfigDir, "Directory in which Envoy config will be generated")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.WorkDir, "work-dir", cfg.DataplaneRuntime.WorkDir, "Directory in which Kuma DP config will be generated")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.TokenPath, "dataplane-token-file", cfg.DataplaneRuntime.TokenPath, "Path to a file with dataplane token (use 'kumactl generate dataplane-token' to get one)")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.Token, "dataplane-token", cfg.DataplaneRuntime.Token, "Dataplane Token")
@@ -491,6 +436,7 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 	cmd.PersistentFlags().StringToStringVarP(&cfg.DataplaneRuntime.ResourceVars, "dataplane-var", "v", map[string]string{}, "Variables to replace Dataplane template")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.EnvoyLogLevel, "envoy-log-level", "", "Envoy log level. Available values are: [trace][debug][info][warning|warn][error][critical][off]. By default it inherits Kuma DP logging level.")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.EnvoyComponentLogLevel, "envoy-component-log-level", "", "Configures Envoy's --component-log-level")
+	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.ComponentLogLevel, "component-log-level", "", "Raises the log level of individual kuma-dp components, as comma separated component:level pairs, for example \"dnsproxy:debug\"")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.Metrics.CertPath, "metrics-cert-path", cfg.DataplaneRuntime.Metrics.CertPath, "A path to the certificate for metrics listener")
 	cmd.PersistentFlags().StringVar(&cfg.DataplaneRuntime.Metrics.KeyPath, "metrics-key-path", cfg.DataplaneRuntime.Metrics.KeyPath, "A path to the certificate key for metrics listener")
 	cmd.PersistentFlags().BoolVar(&cfg.DataplaneRuntime.BindOutbounds, "bind-outbounds", cfg.DataplaneRuntime.BindOutbounds, "If true then dataplane bind outbounds to real addresses")
@@ -510,11 +456,22 @@ func newRunCmd(opts kuma_cmd.RunCmdOpts, rootCtx *RootContext) *cobra.Command {
 			"Use this flag to pass detailed transparent proxy settings to kuma-dp.",
 	)
 
-	if err := cmd.PersistentFlags().MarkDeprecated("config-dir", "use --work-dir instead"); err != nil {
-		runLog.Error(err, "could not mark config-dir as deprecated")
-	}
-
 	return cmd
+}
+
+func readinessListenAddr(inKubernetes bool, ipv6 bool, adminAddress string) string {
+	switch {
+	case inKubernetes && ipv6:
+		return "::"
+	case inKubernetes:
+		return "0.0.0.0"
+	case adminAddress != "":
+		return adminAddress
+	case ipv6:
+		return "::1"
+	default:
+		return "127.0.0.1"
+	}
 }
 
 func getApplicationsToScrape(kumaSidecarConfiguration *types.KumaSidecarConfiguration, envoyAdminPort uint32, envoyAdminSocketPath string) []metrics.ApplicationToScrape {
@@ -570,8 +527,7 @@ func setupObservability(
 	accessLogStreamer := component.NewResilientComponent(
 		runLog.WithName("access-log-streamer"),
 		accesslogs.NewAccessLogStreamer(
-			//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir
-			core_xds.AccessLogSocketName(cfg.DataplaneRuntime.SocketDir, cfg.Dataplane.Name, cfg.Dataplane.Mesh),
+			core_xds.AccessLogSocketName(cfg.DataplaneRuntime.WorkDir, cfg.Dataplane.Name, cfg.Dataplane.Mesh),
 		),
 		cfg.Dataplane.ResilientComponentBaseBackoff.Duration,
 		cfg.Dataplane.ResilientComponentMaxBackoff.Duration,
@@ -585,8 +541,7 @@ func setupObservability(
 		kuma_version.Build.Version,
 	)
 	metricsServer := metrics.New(
-		//nolint:staticcheck // SA1019 Backward compatibility: support deprecated SocketDir
-		core_xds.MetricsHijackerSocketName(cfg.DataplaneRuntime.SocketDir, cfg.Dataplane.Name, cfg.Dataplane.Mesh),
+		core_xds.MetricsHijackerSocketName(cfg.DataplaneRuntime.WorkDir, cfg.Dataplane.Name, cfg.Dataplane.Mesh),
 		baseApplicationsToScrape,
 		tpEnabled,
 		openTelemetryProducer,

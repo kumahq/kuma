@@ -44,7 +44,6 @@ type Generator struct {
 	resManager              manager.ResourceManager
 	meshCache               *mesh_cache.Cache
 	zone                    string
-	inboundTagsDisabled     bool
 	labelPropagationEnabled bool
 	allowSet                map[string]struct{} // nil = allow all non-reserved
 	droppedLabels           *prometheus.CounterVec
@@ -60,12 +59,12 @@ func New(
 	resManager manager.ResourceManager,
 	meshCache *mesh_cache.Cache,
 	zone string,
-	inboundTagsDisabled bool,
 	labelPropagation kuma_cp.MeshServiceLabelPropagation,
 ) (*Generator, error) {
 	metric := prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name: "component_meshservice_generator",
-		Help: "Summary of MeshService generation duration",
+		Name:    "component_meshservice_generator",
+		Help:    "Summary of MeshService generation duration",
+		Buckets: core_metrics.MillisecondBuckets,
 	})
 	if err := metrics.Register(metric); err != nil {
 		return nil, err
@@ -79,10 +78,9 @@ func New(
 	}
 	droppedLabels := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "component_meshservice_generator_dropped_labels_total",
-		Help: "Number of Dataplane label/tag keys dropped during MeshService generation.",
+		Help: "Number of Dataplane label keys dropped during MeshService generation.",
 	}, []string{"reason"})
 	droppedLabels.WithLabelValues("invalid")
-	droppedLabels.WithLabelValues("inbound_conflict")
 	if err := metrics.Register(droppedLabels); err != nil {
 		return nil, err
 	}
@@ -94,7 +92,6 @@ func New(
 		resManager:              resManager,
 		meshCache:               meshCache,
 		zone:                    zone,
-		inboundTagsDisabled:     inboundTagsDisabled,
 		labelPropagationEnabled: labelPropagation.Enabled,
 		allowSet:                allowSet,
 		droppedLabels:           droppedLabels,
@@ -103,78 +100,13 @@ func New(
 
 type meshServicesResult struct {
 	services           map[string]*meshservice_api.MeshService
-	labelContributions map[string]map[string]string // serviceTag → per-DP contribution
-}
-
-func (g *Generator) meshServicesForDataplane(dataplane *core_mesh.DataplaneResource) meshServicesResult {
-	if g.inboundTagsDisabled {
-		return g.workloadMeshServiceForDataplane(dataplane)
-	}
-	return g.serviceTagMeshServicesForDataplane(dataplane)
-}
-
-// serviceTagMeshServicesForDataplane generates MeshServices grouped by the
-// kuma.io/service inbound tag. Used when inbound tags are enabled.
-func (g *Generator) serviceTagMeshServicesForDataplane(dataplane *core_mesh.DataplaneResource) meshServicesResult {
-	log := g.logger.WithValues("mesh", dataplane.GetMeta().GetMesh(), "Dataplane", dataplane.GetMeta().GetName())
-	portsByService := map[string][]meshservice_api.Port{}
-	inboundsByService := map[string][]*mesh_proto.Dataplane_Networking_Inbound{}
-	for _, inbound := range dataplane.Spec.GetNetworking().GetInbound() {
-		serviceTagValue := inbound.GetTags()[mesh_proto.ServiceTag]
-		allErrs := apimachineryvalidation.NameIsDNS1035Label(serviceTagValue, false)
-		if len(allErrs) != 0 {
-			log.Info("couldn't generate MeshService from kuma.io/service, contains invalid characters", "value", serviceTagValue, "error", allErrs)
-			continue
-		}
-
-		port := meshservice_api.Port{
-			Name:        &inbound.Name,
-			Port:        int32(inbound.Port),
-			TargetPort:  pointer.To(intstr.FromInt32(int32(inbound.Port))),
-			AppProtocol: core_meta.ProtocolTCP,
-		}
-
-		if name := pointer.Deref(port.Name); name == "" {
-			port.Name = pointer.To(fmt.Sprintf("%d", port.Port))
-		}
-
-		if proto := inbound.GetProtocolFallback(); proto != "" {
-			if p := core_meta.ParseProtocol(proto); p != core_meta.ProtocolUnknown {
-				port.AppProtocol = p
-			}
-		}
-
-		portsByService[serviceTagValue] = append(portsByService[serviceTagValue], port)
-		inboundsByService[serviceTagValue] = append(inboundsByService[serviceTagValue], inbound)
-	}
-
-	services := map[string]*meshservice_api.MeshService{}
-	for serviceTag, ports := range portsByService {
-		ms := meshservice_api.MeshService{
-			Selector: meshservice_api.Selector{
-				DataplaneTags: &map[string]string{
-					mesh_proto.ServiceTag: serviceTag,
-				},
-			},
-			Ports: ports,
-		}
-		services[serviceTag] = &ms
-	}
-
-	contributions := map[string]map[string]string{}
-	if g.labelPropagationEnabled {
-		for tag, ins := range inboundsByService {
-			contributions[tag] = dpContribution(dataplane, ins, g.allowSet, g.droppedLabels, g.logger, tag)
-		}
-	}
-
-	return meshServicesResult{services: services, labelContributions: contributions}
+	labelContributions map[string]map[string]string // workload name → per-DP contribution
 }
 
 // workloadMeshServiceForDataplane generates a single MeshService per
-// kuma.io/workload label value. Used when inbound tags are disabled: inbounds
-// no longer carry tags, so service identity is derived from the workload the
-// Dataplane belongs to, producing a 1:1 workload-to-MeshService mapping.
+// kuma.io/workload label value. Inbounds no longer carry tags for generated
+// Dataplanes, so service identity is derived from the workload the Dataplane
+// belongs to, producing a 1:1 workload-to-MeshService mapping.
 func (g *Generator) workloadMeshServiceForDataplane(dataplane *core_mesh.DataplaneResource) meshServicesResult {
 	log := g.logger.WithValues("mesh", dataplane.GetMeta().GetMesh(), "Dataplane", dataplane.GetMeta().GetName())
 
@@ -223,7 +155,7 @@ func (g *Generator) workloadMeshServiceForDataplane(dataplane *core_mesh.Datapla
 
 	contributions := map[string]map[string]string{}
 	if g.labelPropagationEnabled {
-		contributions[workloadName] = dpContribution(dataplane, inbounds, g.allowSet, g.droppedLabels, g.logger, workloadName)
+		contributions[workloadName] = dpContribution(dataplane, g.allowSet, g.droppedLabels, g.logger, workloadName)
 	}
 
 	return meshServicesResult{
@@ -265,8 +197,11 @@ func checkMeshServicesConsistency(
 	return conflicting, meshService
 }
 
+// servicesDiffer compares the selector too: a MeshService generated from a
+// kuma.io/service tag keeps its name under kuma.io/workload generation, so only
+// the selector shows it no longer matches its Dataplanes.
 func servicesDiffer(a, b *meshservice_api.MeshService) bool {
-	return !reflect.DeepEqual(a.Ports, b.Ports)
+	return !reflect.DeepEqual(a.Ports, b.Ports) || !reflect.DeepEqual(a.Selector, b.Selector)
 }
 
 func desiredLabels(mesh, name, zone string, propagated map[string]string) map[string]string {
@@ -287,7 +222,7 @@ func (g *Generator) generate(ctx context.Context, mesh string, dataplanes []*cor
 	log := g.logger.WithValues("mesh", mesh)
 	meshservicesByName := map[string][]dataplaneAndMeshService{}
 	for _, dataplane := range core_mesh.SortDataplanes(dataplanes) {
-		result := g.meshServicesForDataplane(dataplane)
+		result := g.workloadMeshServiceForDataplane(dataplane)
 		for name, ms := range result.services {
 			meshservicesByName[name] = append(meshservicesByName[name], dataplaneAndMeshService{
 				dataplane:         dataplane,

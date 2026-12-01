@@ -9,7 +9,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	system_proto "github.com/kumahq/kuma/v3/api/system/v1alpha1"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
@@ -41,9 +40,25 @@ var _ = Describe("Global Insight", func() {
 		Expect(err).ToNot(HaveOccurred())
 		err = createMeshInsight("payments", rs)
 		Expect(err).ToNot(HaveOccurred())
-		err = createServiceInsight("si-1", "default", rs)
+		err = createMeshService("svc-1-online", "default", 1, 1, 1, rs)
 		Expect(err).ToNot(HaveOccurred())
-		err = createServiceInsight("si-2", "payments", rs)
+		err = createMeshService("svc-1-offline", "default", 0, 0, 1, rs)
+		Expect(err).ToNot(HaveOccurred())
+		err = createMeshService("svc-2-online", "payments", 1, 1, 1, rs)
+		Expect(err).ToNot(HaveOccurred())
+		err = createMeshService("svc-2-offline", "payments", 0, 0, 1, rs)
+		Expect(err).ToNot(HaveOccurred())
+		err = createMeshService("svc-2-partial", "payments", 1, 1, 2, rs)
+		Expect(err).ToNot(HaveOccurred())
+		// connected to the CP but no inbound is ready, so the service is not serving traffic
+		err = createMeshService("svc-2-unhealthy", "payments", 2, 0, 2, rs)
+		Expect(err).ToNot(HaveOccurred())
+		// all proxies connected, only some of them with ready inbounds
+		err = createMeshService("svc-2-degraded", "payments", 2, 1, 2, rs)
+		Expect(err).ToNot(HaveOccurred())
+		err = createMeshExternalService("es-1", "default", rs)
+		Expect(err).ToNot(HaveOccurred())
+		err = createMeshExternalService("es-2", "payments", rs)
 		Expect(err).ToNot(HaveOccurred())
 		err = createHostnameGenerator("default-hg", rs)
 		Expect(err).ToNot(HaveOccurred())
@@ -52,14 +67,6 @@ var _ = Describe("Global Insight", func() {
 		err = createZoneInsight("zi-1", true, rs)
 		Expect(err).ToNot(HaveOccurred())
 		err = createZoneInsight("zi-2", false, rs)
-		Expect(err).ToNot(HaveOccurred())
-		err = createZoneIngressInsight("zii-1", "default", true, rs)
-		Expect(err).ToNot(HaveOccurred())
-		err = createZoneIngressInsight("zii-2", "payments", false, rs)
-		Expect(err).ToNot(HaveOccurred())
-		err = createZoneEgressInsight("zei-1", "default", true, rs)
-		Expect(err).ToNot(HaveOccurred())
-		err = createZoneEgressInsight("zei-1", "payments", false, rs)
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
@@ -79,39 +86,24 @@ var _ = Describe("Global Insight", func() {
 func createMeshInsight(name string, rs store.ResourceStore) error {
 	return builders.MeshInsight().
 		WithName(name).
-		WithStandardDataplaneStats(1, 1, 1, 3).
-		WithBuiltinGatewayDataplaneStats(1, 0, 0, 1).
-		WithDelegatedGatewayDataplaneStats(2, 1, 0, 3).
-		AddPolicyStats("MeshTimeout", 2).
-		AddPolicyStats("MeshRetry", 1).
+		WithDataplaneStats(3, 2, 1, 6).
 		AddResourceStats("MeshTimeout", 2).
 		AddResourceStats("MeshRetry", 1).
 		Create(rs)
 }
 
-func createServiceInsight(name string, mesh string, rs store.ResourceStore) error {
-	return builders.ServiceInsight().
+func createMeshService(name string, mesh string, connected, healthy, total int, rs store.ResourceStore) error {
+	return builders.MeshService().
 		WithName(name).
 		WithMesh(mesh).
-		AddService("test-service", &mesh_proto.ServiceInsight_Service{
-			ServiceType: mesh_proto.ServiceInsight_Service_internal,
-			Status:      mesh_proto.ServiceInsight_Service_online,
-		}).
-		AddService("test-service-2", &mesh_proto.ServiceInsight_Service{
-			ServiceType: mesh_proto.ServiceInsight_Service_internal,
-			Status:      mesh_proto.ServiceInsight_Service_offline,
-		}).
-		AddService("test-external-service", &mesh_proto.ServiceInsight_Service{
-			ServiceType: mesh_proto.ServiceInsight_Service_external,
-		}).
-		AddService("test-builtin-gateway", &mesh_proto.ServiceInsight_Service{
-			ServiceType: mesh_proto.ServiceInsight_Service_gateway_builtin,
-			Status:      mesh_proto.ServiceInsight_Service_partially_degraded,
-		}).
-		AddService("test-delegated-gateway", &mesh_proto.ServiceInsight_Service{
-			ServiceType: mesh_proto.ServiceInsight_Service_gateway_delegated,
-			Status:      mesh_proto.ServiceInsight_Service_offline,
-		}).
+		WithDataplaneProxies(connected, healthy, total).
+		Create(rs)
+}
+
+func createMeshExternalService(name string, mesh string, rs store.ResourceStore) error {
+	return builders.MeshExternalService().
+		WithName(name).
+		WithMesh(mesh).
 		Create(rs)
 }
 
@@ -120,7 +112,7 @@ func createHostnameGenerator(name string, rs store.ResourceStore) error {
 		WithName(name).
 		WithTemplate("{{ .Name }}.mesh").
 		WithMeshServiceMatchLabels(map[string]string{
-			"kuma.io/service": name,
+			"kuma.io/display-name": name,
 		}).
 		Create(rs)
 }
@@ -134,40 +126,6 @@ func createZoneInsight(name string, online bool, rs store.ResourceStore) error {
 		})
 	} else {
 		builder.AddSubscription(&system_proto.KDSSubscription{
-			ConnectTime:    util_proto.MustTimestampProto(time.Unix(1694779805, 0)),
-			DisconnectTime: util_proto.MustTimestampProto(time.Unix(1694779925, 0)),
-		})
-	}
-
-	return builder.Create(rs)
-}
-
-func createZoneIngressInsight(name string, mesh string, online bool, rs store.ResourceStore) error {
-	builder := builders.ZoneIngressInsight().WithName(name).WithMesh(mesh)
-
-	if online {
-		builder.AddSubscription(&mesh_proto.DiscoverySubscription{
-			ConnectTime: util_proto.MustTimestampProto(time.Unix(1694779805, 0)),
-		})
-	} else {
-		builder.AddSubscription(&mesh_proto.DiscoverySubscription{
-			ConnectTime:    util_proto.MustTimestampProto(time.Unix(1694779805, 0)),
-			DisconnectTime: util_proto.MustTimestampProto(time.Unix(1694779925, 0)),
-		})
-	}
-
-	return builder.Create(rs)
-}
-
-func createZoneEgressInsight(name string, mesh string, online bool, rs store.ResourceStore) error {
-	builder := builders.ZoneEgressInsight().WithName(name).WithMesh(mesh)
-
-	if online {
-		builder.AddSubscription(&mesh_proto.DiscoverySubscription{
-			ConnectTime: util_proto.MustTimestampProto(time.Unix(1694779805, 0)),
-		})
-	} else {
-		builder.AddSubscription(&mesh_proto.DiscoverySubscription{
 			ConnectTime:    util_proto.MustTimestampProto(time.Unix(1694779805, 0)),
 			DisconnectTime: util_proto.MustTimestampProto(time.Unix(1694779925, 0)),
 		})

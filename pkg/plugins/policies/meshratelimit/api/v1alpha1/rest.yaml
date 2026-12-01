@@ -79,6 +79,46 @@ paths:
         '404':
           $ref: "../../base/specs/common/error_schema.yaml#/components/responses/NotFound"
   /meshes/{mesh}/meshratelimits:
+    post:
+      operationId: postMeshRateLimit
+      summary: Creates MeshRateLimit entity
+      description: Creates a resource using the name in the body. An existing resource is never modified. Requires Kuma 3.0 or later.
+      tags: ["MeshRateLimit"]
+      parameters:
+        - in: path
+          name: mesh
+          schema:
+            type: string
+          required: true
+          description: name of the mesh
+      requestBody:
+        description: Resource to create
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeshRateLimitItem'
+      responses:
+        '201':
+          $ref: '#/components/responses/MeshRateLimitCreateOrUpdateSuccessResponse'
+        '400':
+          description: Invalid resource
+          content:
+            application/json:
+              schema:
+                $ref: "../../base/specs/common/error_schema.yaml#/components/schemas/Error"
+        '404':
+          description: Parent mesh not found
+          content:
+            application/json:
+              schema:
+                $ref: "../../base/specs/common/error_schema.yaml#/components/schemas/NotFoundError"
+        '409':
+          description: A resource with this identity already exists
+          content:
+            application/json:
+              schema:
+                $ref: "../../base/specs/common/error_schema.yaml#/components/schemas/Error"
     get:
       operationId: getMeshRateLimitList
       summary: Returns a list of MeshRateLimit in the mesh.
@@ -138,6 +178,9 @@ components:
           description: 'Mesh is the name of the Kuma mesh this resource belongs to. It may be omitted for cluster-scoped resources.'
           type: string
           default: default
+          # keep in sync with core_mesh.MeshNamePattern / MaxNameLength
+          pattern: '^[0-9a-z-_.]*$'
+          maxLength: 253
         kri:
           description: 'A unique identifier for this resource instance used by internal tooling and integrations. Typically derived from resource attributes and may be used for cross-references or indexing'
           type: string
@@ -146,6 +189,9 @@ components:
         name:
           description: 'Name of the Kuma resource'
           type: string
+          # keep in sync with core_mesh.NamePattern / MaxNameLength
+          pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+          maxLength: 253
         labels:
           additionalProperties:
             type: string
@@ -154,188 +200,6 @@ components:
         spec:
           description: Spec is the specification of the Kuma MeshRateLimit resource.
           properties:
-            from:
-              description: From list makes a match between clients and corresponding configurations
-              items:
-                properties:
-                  default:
-                    description: |-
-                      Default is a configuration specific to the group of clients referenced in
-                      'targetRef'
-                    properties:
-                      local:
-                        description: LocalConf defines local http or/and tcp rate limit configuration
-                        properties:
-                          http:
-                            description: |-
-                              LocalHTTP defines configuration of local HTTP rate limiting
-                              https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter
-                            properties:
-                              disabled:
-                                description: Define if rate limiting should be disabled.
-                                type: boolean
-                              onRateLimit:
-                                description: Describes the actions to take on a rate limit event
-                                properties:
-                                  headers:
-                                    description: The Headers to be added to the HTTP response on a rate limit event
-                                    properties:
-                                      add:
-                                        items:
-                                          properties:
-                                            name:
-                                              maxLength: 256
-                                              minLength: 1
-                                              pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
-                                              type: string
-                                            value:
-                                              type: string
-                                          required:
-                                            - name
-                                            - value
-                                          type: object
-                                        maxItems: 16
-                                        type: array
-                                        x-kubernetes-list-map-keys:
-                                          - name
-                                        x-kubernetes-list-type: map
-                                      set:
-                                        items:
-                                          properties:
-                                            name:
-                                              maxLength: 256
-                                              minLength: 1
-                                              pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
-                                              type: string
-                                            value:
-                                              type: string
-                                          required:
-                                            - name
-                                            - value
-                                          type: object
-                                        maxItems: 16
-                                        type: array
-                                        x-kubernetes-list-map-keys:
-                                          - name
-                                        x-kubernetes-list-type: map
-                                    type: object
-                                  status:
-                                    description: The HTTP status code to be set on a rate limit event
-                                    format: int32
-                                    type: integer
-                                type: object
-                              requestRate:
-                                description: Defines how many requests are allowed per interval.
-                                properties:
-                                  interval:
-                                    description: The interval the number of units is accounted for.
-                                    type: string
-                                  num:
-                                    description: |-
-                                      Number of units per interval (depending on usage it can be a number of requests,
-                                      or a number of connections).
-                                    format: int32
-                                    type: integer
-                                required:
-                                  - interval
-                                  - num
-                                type: object
-                            type: object
-                          tcp:
-                            description: |-
-                              LocalTCP defines confguration of local TCP rate limiting
-                              https://www.envoyproxy.io/docs/envoy/latest/configuration/listeners/network_filters/local_rate_limit_filter
-                            properties:
-                              connectionRate:
-                                description: Defines how many connections are allowed per interval.
-                                properties:
-                                  interval:
-                                    description: The interval the number of units is accounted for.
-                                    type: string
-                                  num:
-                                    description: |-
-                                      Number of units per interval (depending on usage it can be a number of requests,
-                                      or a number of connections).
-                                    format: int32
-                                    type: integer
-                                required:
-                                  - interval
-                                  - num
-                                type: object
-                              disabled:
-                                description: |-
-                                  Define if rate limiting should be disabled.
-                                  Default: false
-                                type: boolean
-                            type: object
-                        type: object
-                    type: object
-                  targetRef:
-                    description: |-
-                      TargetRef is a reference to the resource that represents a group of
-                      clients.
-                    properties:
-                      kind:
-                        description: Kind of the referenced resource
-                        enum:
-                          - Mesh
-                          - MeshSubset
-                          - MeshService
-                          - MeshExternalService
-                          - MeshMultiZoneService
-                          - MeshServiceSubset
-                          - MeshHTTPRoute
-                          - Dataplane
-                        type: string
-                      labels:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Labels are used to select group of MeshServices that match labels. Either Labels or
-                          Name and Namespace can be used.
-                        type: object
-                      mesh:
-                        description: Mesh is reserved for future use to identify cross mesh resources.
-                        type: string
-                      name:
-                        description: |-
-                          Name of the referenced resource. Can only be used with kinds: `MeshService`
-                          and `MeshServiceSubset`
-                        type: string
-                      namespace:
-                        description: |-
-                          Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                          will be targeted.
-                        type: string
-                      proxyTypes:
-                        description: |-
-                          ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                          all data plane types are targeted by the policy.
-                        items:
-                          enum:
-                            - Sidecar
-                            - Gateway
-                          type: string
-                        type: array
-                      sectionName:
-                        description: |-
-                          SectionName is used to target specific section of resource.
-                          For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
-                        type: string
-                      tags:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Tags used to select a subset of proxies by tags. Can only be used with kinds
-                          `MeshSubset` and `MeshServiceSubset`
-                        type: object
-                    required:
-                      - kind
-                    type: object
-                required:
-                  - targetRef
-                type: object
-              type: array
             rules:
               description: Rules defines inbound rate limiting configurations.
               items:
@@ -499,56 +363,21 @@ components:
                   description: Kind of the referenced resource
                   enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                   type: string
                 labels:
                   additionalProperties:
                     type: string
                   description: |-
-                    Labels are used to select group of MeshServices that match labels. Either Labels or
-                    Name and Namespace can be used.
+                    Labels are used to select referenced real resources and to carry legacy
+                    service identity when a common TargetRef must still target old
+                    service-tag based paths.
                   type: object
-                mesh:
-                  description: Mesh is reserved for future use to identify cross mesh resources.
-                  type: string
-                name:
-                  description: |-
-                    Name of the referenced resource. Can only be used with kinds: `MeshService`
-                    and `MeshServiceSubset`
-                  type: string
-                namespace:
-                  description: |-
-                    Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                    will be targeted.
-                  type: string
-                proxyTypes:
-                  description: |-
-                    ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                    all data plane types are targeted by the policy.
-                  items:
-                    enum:
-                      - Sidecar
-                      - Gateway
-                    type: string
-                  type: array
                 sectionName:
                   description: |-
                     SectionName is used to target specific section of resource.
                     For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                   type: string
-                tags:
-                  additionalProperties:
-                    type: string
-                  description: |-
-                    Tags used to select a subset of proxies by tags. Can only be used with kinds
-                    `MeshSubset` and `MeshServiceSubset`
-                  type: object
               required:
                 - kind
               type: object
@@ -677,56 +506,24 @@ components:
                         description: Kind of the referenced resource
                         enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                         type: string
                       labels:
                         additionalProperties:
                           type: string
                         description: |-
-                          Labels are used to select group of MeshServices that match labels. Either Labels or
-                          Name and Namespace can be used.
+                          Labels are used to select referenced real resources and to carry legacy
+                          service identity when a common TargetRef must still target old
+                          service-tag based paths.
                         type: object
-                      mesh:
-                        description: Mesh is reserved for future use to identify cross mesh resources.
-                        type: string
-                      name:
-                        description: |-
-                          Name of the referenced resource. Can only be used with kinds: `MeshService`
-                          and `MeshServiceSubset`
-                        type: string
-                      namespace:
-                        description: |-
-                          Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                          will be targeted.
-                        type: string
-                      proxyTypes:
-                        description: |-
-                          ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                          all data plane types are targeted by the policy.
-                        items:
-                          enum:
-                            - Sidecar
-                            - Gateway
-                          type: string
-                        type: array
                       sectionName:
                         description: |-
                           SectionName is used to target specific section of resource.
                           For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                         type: string
-                      tags:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Tags used to select a subset of proxies by tags. Can only be used with kinds
-                          `MeshSubset` and `MeshServiceSubset`
-                        type: object
                     required:
                       - kind
                     type: object
@@ -740,13 +537,13 @@ components:
           type: string
           description: 'Time at which the resource was created'
           format: date-time
-          example: '0001-01-01T00:00:00Z'
+          example: '1901-01-01T00:00:00.000Z'
         modificationTime:
           readOnly: true
           type: string
           description: 'Time at which the resource was updated'
           format: date-time
-          example: '0001-01-01T00:00:00Z'
+          example: '1901-01-01T00:00:00.000Z'
   responses:
     MeshRateLimitItem:
       description: Successful response
@@ -760,6 +557,7 @@ components:
         application/json:
           schema:
             type: object
+            required: [total, items, next]
             properties:
               items:
                 type: array
@@ -769,8 +567,10 @@ components:
                 type: number
                 description: The total number of entities
               next:
-                type: string
-                description: URL to the next page
+                type:
+                  - string
+                  - 'null'
+                description: URL to the next page, or null when this is the last page
     MeshRateLimitCreateOrUpdateSuccessResponse:
       description: Successful response
       content:

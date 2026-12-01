@@ -57,6 +57,20 @@ var _ = Describe("MeshService generator", func() {
 	var metrics core_metrics.Metrics
 
 	gracePeriodInterval := 500 * time.Millisecond
+	backendDataplane := samples.DataplaneBackendBuilder
+	createDataplaneWithLabels := func(builder *builders.DataplaneBuilder, labels map[string]string) error {
+		return resManager.Create(
+			context.Background(),
+			builder.Build(),
+			store.CreateBy(builder.Key()),
+			store.CreateWithLabels(labels),
+		)
+	}
+	createBackendDataplane := func(builder *builders.DataplaneBuilder) error {
+		return createDataplaneWithLabels(builder, map[string]string{
+			metadata.KumaWorkload: "backend",
+		})
+	}
 
 	BeforeEach(func() {
 		m, err := core_metrics.NewMetrics("")
@@ -69,7 +83,6 @@ var _ = Describe("MeshService generator", func() {
 			server.MeshResourceTypes(),
 			net.LookupIP,
 			"zone",
-			nil,
 		)
 		meshCache, err := cache_mesh.NewCache(
 			100*time.Millisecond,
@@ -85,7 +98,6 @@ var _ = Describe("MeshService generator", func() {
 			resManager,
 			meshCache,
 			"zone",
-			false,
 			kuma_cp.MeshServiceLabelPropagation{},
 		)
 
@@ -107,7 +119,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should generate MeshService from a single Dataplane", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		Eventually(func(g Gomega) {
@@ -124,9 +136,11 @@ var _ = Describe("MeshService generator", func() {
 		}, "2s", "100ms").Should(Succeed())
 	})
 
-	Context("should not generate MeshService from a Dataplane with not supported kuma.io/service", func() {
-		It("kuma.io/service with underscore sign", func() {
-			err := builders.Dataplane().WithAddress("192.168.0.1").WithServices("backend_svc").Create(resManager)
+	Context("should not generate MeshService from a Dataplane with an invalid kuma.io/workload label", func() {
+		It("kuma.io/workload with underscore sign", func() {
+			err := createDataplaneWithLabels(builders.Dataplane().WithAddress("192.168.0.1"), map[string]string{
+				metadata.KumaWorkload: "backend_svc",
+			})
 			Expect(err).ToNot(HaveOccurred())
 
 			Consistently(func(g Gomega) {
@@ -135,8 +149,10 @@ var _ = Describe("MeshService generator", func() {
 				g.Expect(mss.GetItems()).To(BeEmpty())
 			}, "1s", "100ms").Should(Succeed())
 		})
-		It("kuma.io/service with dot sign", func() {
-			err := builders.Dataplane().WithAddress("192.168.0.1").WithServices("backend.svc").Create(resManager)
+		It("kuma.io/workload with dot sign", func() {
+			err := createDataplaneWithLabels(builders.Dataplane().WithAddress("192.168.0.1"), map[string]string{
+				metadata.KumaWorkload: "backend.svc",
+			})
 			Expect(err).ToNot(HaveOccurred())
 
 			Consistently(func(g Gomega) {
@@ -145,8 +161,10 @@ var _ = Describe("MeshService generator", func() {
 				g.Expect(mss.GetItems()).To(BeEmpty())
 			}, "1s", "100ms").Should(Succeed())
 		})
-		It("kuma.io/service with an alphanumeric started character", func() {
-			err := builders.Dataplane().WithAddress("192.168.0.1").WithServices("00-backend-svc").Create(resManager)
+		It("kuma.io/workload with an alphanumeric started character", func() {
+			err := createDataplaneWithLabels(builders.Dataplane().WithAddress("192.168.0.1"), map[string]string{
+				metadata.KumaWorkload: "00-backend-svc",
+			})
 			Expect(err).ToNot(HaveOccurred())
 
 			Consistently(func(g Gomega) {
@@ -155,9 +173,11 @@ var _ = Describe("MeshService generator", func() {
 				g.Expect(mss.GetItems()).To(BeEmpty())
 			}, "1s", "100ms").Should(Succeed())
 		})
-		It("kuma.io/service with too long name", func() {
+		It("kuma.io/workload with too long name", func() {
 			// 64 chars
-			err := builders.Dataplane().WithAddress("192.168.0.1").WithServices("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").Create(resManager)
+			err := createDataplaneWithLabels(builders.Dataplane().WithAddress("192.168.0.1"), map[string]string{
+				metadata.KumaWorkload: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			})
 			Expect(err).ToNot(HaveOccurred())
 
 			Consistently(func(g Gomega) {
@@ -169,14 +189,14 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should generate MeshService from a single Dataplane with inbound name", func() {
-		err := samples.DataplaneBackendBuilder().WithoutInbounds().
+		err := createBackendDataplane(backendDataplane().WithoutInbounds().
 			AddInbound(
 				builders.Inbound().
 					WithPort(builders.FirstInboundPort).
 					WithServicePort(builders.FirstInboundServicePort).
 					WithName("main").
-					WithTags(map[string]string{mesh_proto.ServiceTag: "backend", mesh_proto.ProtocolTag: "tcp"}),
-			).Create(resManager)
+					WithProtocol("tcp"),
+			))
 		Expect(err).ToNot(HaveOccurred())
 
 		Eventually(func(g Gomega) {
@@ -194,7 +214,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should not change MeshService if a conflicting Dataplanes appears", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		ms := meshservice_api.NewMeshServiceResource()
@@ -211,16 +231,12 @@ var _ = Describe("MeshService generator", func() {
 			}))
 		}, "2s", "100ms").Should(Succeed())
 
-		err = samples.DataplaneBackendBuilder().WithName("dp-2").
+		err = createBackendDataplane(backendDataplane().WithName("dp-2").
 			AddInbound(
 				builders.Inbound().
 					WithPort(81).
-					WithServicePort(81).
-					WithTags(map[string]string{
-						mesh_proto.ServiceTag: "backend",
-					}),
-			).
-			Create(resManager)
+					WithServicePort(81),
+			))
 		Expect(err).ToNot(HaveOccurred())
 
 		Consistently(func(g Gomega) {
@@ -237,7 +253,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should allow MeshService to be changed if all Dataplanes change", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		ms := meshservice_api.NewMeshServiceResource()
@@ -274,7 +290,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should eventually delete MeshService if all Dataplanes disappear", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		ms := meshservice_api.NewMeshServiceResource()
@@ -300,7 +316,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should not delete MeshService not managed by the generator", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(samples.MeshServiceWebBuilder().Create(resManager)).To(Succeed())
@@ -312,7 +328,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should not delete MeshService immediately", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		ms := meshservice_api.NewMeshServiceResource()
@@ -364,7 +380,9 @@ var _ = Describe("MeshService generator", func() {
 		ms := meshservice_api.NewMeshServiceResource()
 		ms.Spec = &meshservice_api.MeshService{
 			Selector: meshservice_api.Selector{
-				DataplaneTags: &map[string]string{mesh_proto.ServiceTag: "remote-backend"},
+				DataplaneLabels: &common_api.LabelSelector{
+					MatchLabels: &map[string]string{"kuma.io/display-name": "remote-backend"},
+				},
 			},
 			Ports: []meshservice_api.Port{{
 				Name:        pointer.To("80"),
@@ -393,7 +411,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should not delete MeshService if a Dataplane comes back", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		ms := meshservice_api.NewMeshServiceResource()
@@ -420,7 +438,7 @@ var _ = Describe("MeshService generator", func() {
 		}, "2s", "100ms").Should(Succeed())
 
 		Expect(
-			samples.DataplaneBackendBuilder().Create(resManager),
+			createBackendDataplane(backendDataplane()),
 		).To(Succeed())
 
 		// The MeshService isn't ever deleted
@@ -431,7 +449,7 @@ var _ = Describe("MeshService generator", func() {
 	})
 
 	It("should preserve existing labels when updating MeshService", func() {
-		err := samples.DataplaneBackendBuilder().Create(resManager)
+		err := createBackendDataplane(backendDataplane())
 		Expect(err).ToNot(HaveOccurred())
 
 		ms := meshservice_api.NewMeshServiceResource()
@@ -457,13 +475,44 @@ var _ = Describe("MeshService generator", func() {
 		}, "2s", "100ms").Should(Succeed())
 	})
 
+	// A MeshService generated from kuma.io/service inbound tags keeps its name when
+	// generation switches to kuma.io/workload, so only the selector tells it apart.
+	It("should rewrite the selector of a MeshService whose ports already match", func() {
+		stale := meshservice_api.NewMeshServiceResource()
+		stale.Spec.Ports = []meshservice_api.Port{{
+			Name:        pointer.To("80"),
+			Port:        80,
+			TargetPort:  pointer.To(intstr.FromInt(80)),
+			AppProtocol: core_meta.ProtocolTCP,
+		}}
+		Expect(resManager.Create(context.Background(), stale,
+			store.CreateByKey("backend", model.DefaultMesh),
+			store.CreateWithLabels(map[string]string{
+				mesh_proto.ManagedByLabel:      "meshservice-generator",
+				mesh_proto.ResourceOriginLabel: string(mesh_proto.ZoneResourceOrigin),
+				mesh_proto.ZoneTag:             "zone",
+			}),
+		)).To(Succeed())
+
+		Expect(createBackendDataplane(backendDataplane())).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			ms := meshservice_api.NewMeshServiceResource()
+			g.Expect(resManager.Get(context.Background(), ms, store.GetByKey("backend", model.DefaultMesh))).To(Succeed())
+			g.Expect(ms.Spec.Selector.DataplaneLabels).ToNot(BeNil())
+			g.Expect(ms.Spec.Selector.DataplaneLabels.MatchLabels).To(HaveValue(Equal(map[string]string{
+				metadata.KumaWorkload: "backend",
+			})))
+		}, "2s", "100ms").Should(Succeed())
+	})
+
 	It("should emit metric", func() {
 		Eventually(func(g Gomega) {
 			g.Expect(test_metrics.FindMetric(metrics, "component_meshservice_generator")).ToNot(BeNil())
 		}, "2s", "100ms").Should(Succeed())
 	})
 
-	Context("with InboundTagsDisabled", func() {
+	Context("with tag-free inbound behavior", func() {
 		BeforeEach(func() {
 			close(stopCh)
 
@@ -477,7 +526,6 @@ var _ = Describe("MeshService generator", func() {
 				server.MeshResourceTypes(),
 				net.LookupIP,
 				"zone",
-				nil,
 			)
 			meshCache, err := cache_mesh.NewCache(
 				100*time.Millisecond,
@@ -493,7 +541,6 @@ var _ = Describe("MeshService generator", func() {
 				resManager,
 				meshCache,
 				"zone",
-				true,
 				kuma_cp.MeshServiceLabelPropagation{},
 			)
 			Expect(err).ToNot(HaveOccurred())
@@ -598,7 +645,7 @@ var _ = Describe("MeshService generator", func() {
 		})
 	})
 
-	Context("with InboundTagsDisabled and LabelPropagation enabled", func() {
+	Context("with tag-free inbound behavior and LabelPropagation enabled", func() {
 		BeforeEach(func() {
 			close(stopCh)
 
@@ -612,7 +659,6 @@ var _ = Describe("MeshService generator", func() {
 				server.MeshResourceTypes(),
 				net.LookupIP,
 				"zone",
-				nil,
 			)
 			meshCache, err := cache_mesh.NewCache(
 				100*time.Millisecond,
@@ -628,7 +674,6 @@ var _ = Describe("MeshService generator", func() {
 				resManager,
 				meshCache,
 				"zone",
-				true,
 				kuma_cp.MeshServiceLabelPropagation{Enabled: true},
 			)
 			Expect(err).ToNot(HaveOccurred())
@@ -683,7 +728,6 @@ var _ = Describe("MeshService generator", func() {
 				server.MeshResourceTypes(),
 				net.LookupIP,
 				"zone",
-				nil,
 			)
 			meshCache, err := cache_mesh.NewCache(
 				100*time.Millisecond,
@@ -699,7 +743,6 @@ var _ = Describe("MeshService generator", func() {
 				resManager,
 				meshCache,
 				"zone",
-				false,
 				kuma_cp.MeshServiceLabelPropagation{Enabled: true},
 			)
 			Expect(err).ToNot(HaveOccurred())
@@ -715,15 +758,13 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("removes a previously-propagated label when the Dataplane stops carrying it", func() {
-			err := builders.Dataplane().
+			err := createDataplaneWithLabels(builders.Dataplane().
 				WithAddress("127.0.0.1").
 				WithoutInbounds().
 				AddInbound(builders.Inbound().
 					WithPort(80).
-					WithServicePort(8080).
-					WithTags(map[string]string{mesh_proto.ServiceTag: "backend", "appci": "jeffy"}),
-				).
-				Create(resManager)
+					WithServicePort(8080),
+				), map[string]string{metadata.KumaWorkload: "backend", "appci": "jeffy"})
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -734,8 +775,9 @@ var _ = Describe("MeshService generator", func() {
 
 			dp := core_mesh.NewDataplaneResource()
 			Expect(resManager.Get(context.Background(), dp, store.GetByKey("dp-1", model.DefaultMesh))).To(Succeed())
-			delete(dp.Spec.Networking.Inbound[0].Tags, "appci")
-			Expect(resManager.Update(context.Background(), dp)).To(Succeed())
+			Expect(resManager.Update(context.Background(), dp, store.UpdateWithLabels(map[string]string{
+				metadata.KumaWorkload: "backend",
+			}))).To(Succeed())
 
 			// The reconciler tracks which keys were propagated via kuma.io/pkey-N
 			// labels; when a key is absent from the current vote it is removed.
@@ -751,18 +793,13 @@ var _ = Describe("MeshService generator", func() {
 			// invalid as a label value. The old tracking encoded the key name as a
 			// label value and silently skipped such keys, leaving them stuck on the
 			// MeshService forever after the carrier DP was removed.
-			err := builders.Dataplane().
+			err := createDataplaneWithLabels(builders.Dataplane().
 				WithAddress("127.0.0.1").
 				WithoutInbounds().
 				AddInbound(builders.Inbound().
 					WithPort(80).
-					WithServicePort(8080).
-					WithTags(map[string]string{
-						mesh_proto.ServiceTag:  "backend",
-						"app.example.com/tier": "gold",
-					}),
-				).
-				Create(resManager)
+					WithServicePort(8080),
+				), map[string]string{metadata.KumaWorkload: "backend", "app.example.com/tier": "gold"})
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -773,8 +810,9 @@ var _ = Describe("MeshService generator", func() {
 
 			dp := core_mesh.NewDataplaneResource()
 			Expect(resManager.Get(context.Background(), dp, store.GetByKey("dp-1", model.DefaultMesh))).To(Succeed())
-			delete(dp.Spec.Networking.Inbound[0].Tags, "app.example.com/tier")
-			Expect(resManager.Update(context.Background(), dp)).To(Succeed())
+			Expect(resManager.Update(context.Background(), dp, store.UpdateWithLabels(map[string]string{
+				metadata.KumaWorkload: "backend",
+			}))).To(Succeed())
 
 			Eventually(func(g Gomega) {
 				g.Expect(resManager.Get(context.Background(), ms, store.GetByKey("backend", model.DefaultMesh))).To(Succeed())
@@ -791,13 +829,15 @@ var _ = Describe("MeshService generator", func() {
 				WithoutInbounds().
 				AddInbound(builders.Inbound().
 					WithPort(80).
-					WithServicePort(8080).
-					WithTags(map[string]string{mesh_proto.ServiceTag: "backend"}),
+					WithServicePort(8080),
 				).
 				Build()
 			Expect(resManager.Create(context.Background(), dp,
 				store.CreateByKey("dp-1", model.DefaultMesh),
-				store.CreateWithLabels(map[string]string{"app.example.com/tier": "gold"}),
+				store.CreateWithLabels(map[string]string{
+					metadata.KumaWorkload:  "backend",
+					"app.example.com/tier": "gold",
+				}),
 			)).To(Succeed())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -808,7 +848,9 @@ var _ = Describe("MeshService generator", func() {
 
 			loaded := core_mesh.NewDataplaneResource()
 			Expect(resManager.Get(context.Background(), loaded, store.GetByKey("dp-1", model.DefaultMesh))).To(Succeed())
-			Expect(resManager.Update(context.Background(), loaded, store.UpdateWithLabels(map[string]string{}))).To(Succeed())
+			Expect(resManager.Update(context.Background(), loaded, store.UpdateWithLabels(map[string]string{
+				metadata.KumaWorkload: "backend",
+			}))).To(Succeed())
 
 			Eventually(func(g Gomega) {
 				g.Expect(resManager.Get(context.Background(), ms, store.GetByKey("backend", model.DefaultMesh))).To(Succeed())
@@ -818,7 +860,7 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("does not Update when nothing changes between reconciles", func() {
-			err := samples.DataplaneBackendBuilder().Create(resManager)
+			err := createBackendDataplane(backendDataplane())
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -833,33 +875,27 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("propagates non-reserved labels on create and excludes reserved keys", func() {
-			err := builders.Dataplane().
+			err := createDataplaneWithLabels(builders.Dataplane().
 				WithAddress("127.0.0.1").
 				WithoutInbounds().
 				AddInbound(builders.Inbound().
 					WithPort(80).
-					WithServicePort(8080).
-					WithTags(map[string]string{
-						mesh_proto.ServiceTag: "backend",
-						"appci":               "jeffy",
-						mesh_proto.ZoneTag:    "user-zone",
-					}),
-				).
-				Create(resManager)
+					WithServicePort(8080),
+				), map[string]string{metadata.KumaWorkload: "backend", "appci": "jeffy", mesh_proto.ZoneTag: "user-zone"})
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
 			Eventually(func(g Gomega) {
 				g.Expect(resManager.Get(context.Background(), ms, store.GetByKey("backend", model.DefaultMesh))).To(Succeed())
 				g.Expect(ms.GetMeta().GetLabels()).To(HaveKeyWithValue("appci", "jeffy"))
-				// kuma.io/zone is a system label — present but set by the generator, not from the inbound tag
+				// kuma.io/zone is a system label — present but set by the generator, not from the Dataplane label
 				g.Expect(ms.GetMeta().GetLabels()).To(HaveKeyWithValue(mesh_proto.ZoneTag, "zone"))
 				g.Expect(ms.GetMeta().GetLabels()).ToNot(HaveKeyWithValue(mesh_proto.ZoneTag, "user-zone"))
 			}, "2s", "100ms").Should(Succeed())
 		})
 
 		It("issues an Update when only a propagated label changed", func() {
-			err := samples.DataplaneBackendBuilder().Create(resManager)
+			err := createBackendDataplane(backendDataplane())
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -871,8 +907,10 @@ var _ = Describe("MeshService generator", func() {
 
 			dp := core_mesh.NewDataplaneResource()
 			Expect(resManager.Get(context.Background(), dp, store.GetByKey("dp-1", model.DefaultMesh))).To(Succeed())
-			dp.Spec.Networking.Inbound[0].Tags["appci"] = "jeffy"
-			Expect(resManager.Update(context.Background(), dp)).To(Succeed())
+			Expect(resManager.Update(context.Background(), dp, store.UpdateWithLabels(map[string]string{
+				metadata.KumaWorkload: "backend",
+				"appci":               "jeffy",
+			}))).To(Succeed())
 
 			Eventually(func(g Gomega) {
 				g.Expect(countingMgr.updates.Load()).To(BeNumerically(">", baseline))
@@ -882,7 +920,7 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("preserves externally-added labels on reconcile", func() {
-			err := samples.DataplaneBackendBuilder().Create(resManager)
+			err := createBackendDataplane(backendDataplane())
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -901,19 +939,13 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("propagates all non-reserved labels when AllowedLabelKeys is empty", func() {
-			err := builders.Dataplane().
+			err := createDataplaneWithLabels(builders.Dataplane().
 				WithAddress("127.0.0.1").
 				WithoutInbounds().
 				AddInbound(builders.Inbound().
 					WithPort(80).
-					WithServicePort(8080).
-					WithTags(map[string]string{
-						mesh_proto.ServiceTag: "backend",
-						"appci":               "jeffy",
-						"team":                "blue",
-					}),
-				).
-				Create(resManager)
+					WithServicePort(8080),
+				), map[string]string{metadata.KumaWorkload: "backend", "appci": "jeffy", "team": "blue"})
 			Expect(err).ToNot(HaveOccurred())
 
 			ms := meshservice_api.NewMeshServiceResource()
@@ -925,35 +957,20 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("registers component_meshservice_generator_dropped_labels_total before the first drop and increments by reason", func() {
-			for _, reason := range []string{"invalid", "inbound_conflict"} {
+			for _, reason := range []string{"invalid"} {
 				m := test_metrics.FindMetric(metrics, "component_meshservice_generator_dropped_labels_total", "reason", reason)
 				Expect(m).ToNot(BeNil())
 				Expect(m.GetCounter().GetValue()).To(Equal(0.0))
 			}
 
-			err := builders.Dataplane().WithName("dp-conflict").WithAddress("10.0.0.1").
+			// Colon is rejected by IsValidLabelValue, triggering drop("invalid", "appci").
+			err := createDataplaneWithLabels(builders.Dataplane().WithName("dp-invalid").WithAddress("10.0.0.2").
 				WithoutInbounds().
-				AddInbound(builders.Inbound().WithPort(80).WithServicePort(8080).
-					WithTags(map[string]string{mesh_proto.ServiceTag: "svc-conflict", "appci": "a"})).
-				AddInbound(builders.Inbound().WithPort(81).WithServicePort(8081).
-					WithTags(map[string]string{mesh_proto.ServiceTag: "svc-conflict", "appci": "b"})).
-				Create(resManager)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Colon is valid in Kuma tag values but rejected by IsValidLabelValue,
-			// triggering drop("invalid", "appci") in step 2 of dpContribution.
-			err = builders.Dataplane().WithName("dp-invalid").WithAddress("10.0.0.2").
-				WithoutInbounds().
-				AddInbound(builders.Inbound().WithPort(80).WithServicePort(8080).
-					WithTags(map[string]string{mesh_proto.ServiceTag: "svc-invalid", "appci": "colon:invalid"})).
-				Create(resManager)
+				AddInbound(builders.Inbound().WithPort(80).WithServicePort(8080)),
+				map[string]string{metadata.KumaWorkload: "svc-invalid", "appci": "colon:invalid"})
 			Expect(err).ToNot(HaveOccurred())
 
 			Eventually(func(g Gomega) {
-				mConflict := test_metrics.FindMetric(metrics, "component_meshservice_generator_dropped_labels_total", "reason", "inbound_conflict")
-				g.Expect(mConflict).ToNot(BeNil())
-				g.Expect(mConflict.GetCounter().GetValue()).To(BeNumerically(">=", 1.0))
-
 				mInvalid := test_metrics.FindMetric(metrics, "component_meshservice_generator_dropped_labels_total", "reason", "invalid")
 				g.Expect(mInvalid).ToNot(BeNil())
 				g.Expect(mInvalid.GetCounter().GetValue()).To(BeNumerically(">=", 1.0))
@@ -1000,7 +1017,6 @@ var _ = Describe("MeshService generator", func() {
 					server.MeshResourceTypes(),
 					net.LookupIP,
 					"zone",
-					nil,
 				)
 				meshCache, err := cache_mesh.NewCache(
 					100*time.Millisecond,
@@ -1016,7 +1032,6 @@ var _ = Describe("MeshService generator", func() {
 					resManager,
 					meshCache,
 					"zone",
-					false,
 					kuma_cp.MeshServiceLabelPropagation{Enabled: true, AllowedLabelKeys: []string{"appci"}},
 				)
 				Expect(err).ToNot(HaveOccurred())
@@ -1032,19 +1047,13 @@ var _ = Describe("MeshService generator", func() {
 			})
 
 			It("propagates only allowed keys", func() {
-				err := builders.Dataplane().
+				err := createDataplaneWithLabels(builders.Dataplane().
 					WithAddress("127.0.0.1").
 					WithoutInbounds().
 					AddInbound(builders.Inbound().
 						WithPort(80).
-						WithServicePort(8080).
-						WithTags(map[string]string{
-							mesh_proto.ServiceTag: "backend",
-							"appci":               "jeffy",
-							"team":                "blue",
-						}),
-					).
-					Create(resManager)
+						WithServicePort(8080),
+					), map[string]string{metadata.KumaWorkload: "backend", "appci": "jeffy", "team": "blue"})
 				Expect(err).ToNot(HaveOccurred())
 
 				ms := meshservice_api.NewMeshServiceResource()

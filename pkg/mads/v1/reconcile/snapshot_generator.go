@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"maps"
+	"sync"
 
 	envoy_cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	"github.com/pkg/errors"
@@ -9,9 +11,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_manager "github.com/kumahq/kuma/v3/pkg/core/resources/manager"
-	core_store "github.com/kumahq/kuma/v3/pkg/core/resources/store"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	"github.com/kumahq/kuma/v3/pkg/mads/generator"
 	mads_v1 "github.com/kumahq/kuma/v3/pkg/mads/v1"
 	meshmetrics_generator "github.com/kumahq/kuma/v3/pkg/mads/v1/generator"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/matchers"
@@ -19,22 +19,30 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_xds_v3 "github.com/kumahq/kuma/v3/pkg/util/xds/v3"
 	"github.com/kumahq/kuma/v3/pkg/xds/cache/mesh"
+	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 )
 
-func NewSnapshotGenerator(resourceManager core_manager.ReadOnlyResourceManager, resourceGenerator generator.ResourceGenerator, meshCache *mesh.Cache, inboundTagsDisabled bool) *SnapshotGenerator {
+func NewSnapshotGenerator(resourceManager core_manager.ReadOnlyResourceManager, meshCache *mesh.Cache) *SnapshotGenerator {
 	return &SnapshotGenerator{
-		resourceManager:     resourceManager,
-		resourceGenerator:   resourceGenerator,
-		meshCache:           meshCache,
-		inboundTagsDisabled: inboundTagsDisabled,
+		resourceManager: resourceManager,
+		meshCache:       meshCache,
+		matchesByMesh:   map[string]meshMetricMatches{},
 	}
 }
 
 type SnapshotGenerator struct {
-	resourceManager     core_manager.ReadOnlyResourceManager
-	resourceGenerator   generator.ResourceGenerator
-	meshCache           *mesh.Cache
-	inboundTagsDisabled bool
+	resourceManager core_manager.ReadOnlyResourceManager
+	meshCache       *mesh.Cache
+
+	matchesMutex  sync.Mutex
+	matchesByMesh map[string]meshMetricMatches
+}
+
+// meshMetricMatches are the MeshMetric confs matched to the dataplanes of a mesh. Matching
+// depends only on what the mesh context hash covers, so they are reused until it changes.
+type meshMetricMatches struct {
+	meshHash         string
+	confToDataplanes map[*v1alpha1.Conf]*core_mesh.DataplaneResource
 }
 
 func (s *SnapshotGenerator) GenerateSnapshot(ctx context.Context) (map[string]envoy_cache.ResourceSnapshot, error) {
@@ -43,29 +51,11 @@ func (s *SnapshotGenerator) GenerateSnapshot(ctx context.Context) (map[string]en
 		return nil, err
 	}
 
-	meshes, err := s.getMeshesWithPrometheusEnabled(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	var resources []*core_xds.Resource
 	resourcesPerClientId := map[string]envoy_cache.ResourceSnapshot{}
 	if len(meshesWithMeshMetrics) == 0 {
-		dataplanes, err := s.getDataplanes(ctx, meshes)
-		if err != nil {
-			return nil, err
-		}
-
-		args := generator.Args{
-			Meshes:     meshes,
-			Dataplanes: dataplanes,
-		}
-
-		resources, err = s.resourceGenerator.Generate(args)
-		if err != nil {
-			return nil, err
-		}
-		resourcesPerClientId[meshmetrics_generator.DefaultKumaClientId] = createSnapshot(resources)
+		// keep an empty snapshot for the default client so MADS subscribers
+		// receive a valid (empty) response when no MeshMetric is configured
+		resourcesPerClientId[meshmetrics_generator.DefaultKumaClientId] = createSnapshot(nil)
 	} else {
 		for clientId, meshes := range meshesWithMeshMetrics {
 			meshMetricConfToDataplanes, err := s.getMatchingDataplanes(ctx, meshes)
@@ -73,7 +63,7 @@ func (s *SnapshotGenerator) GenerateSnapshot(ctx context.Context) (map[string]en
 				return nil, err
 			}
 
-			resources, err = meshmetrics_generator.Generate(meshMetricConfToDataplanes, clientId, s.inboundTagsDisabled)
+			resources, err := meshmetrics_generator.Generate(meshMetricConfToDataplanes, clientId)
 			if err != nil {
 				return nil, err
 			}
@@ -116,46 +106,36 @@ func (s *SnapshotGenerator) getMatchingDataplanes(ctx context.Context, meshesWit
 			return nil, errors.Wrap(err, "could not get mesh context")
 		}
 
-		for _, dp := range meshContext.DataplanesByName {
-			matchedPolicies, err := matchers.MatchedPolicies(v1alpha1.MeshMetricType, dp, meshContext.Resources)
-			if err != nil {
-				return nil, errors.Wrap(err, "error on matching dpp")
-			}
-			if len(matchedPolicies.SingleItemRules.Rules) == 1 {
-				conf := matchedPolicies.SingleItemRules.Rules[0].Conf.(v1alpha1.Conf)
-				meshMetricConfToDataplanes[&conf] = dp
-			}
+		matches, err := s.matchesFor(meshName, meshContext)
+		if err != nil {
+			return nil, err
 		}
+		maps.Copy(meshMetricConfToDataplanes, matches)
 	}
 
 	return meshMetricConfToDataplanes, nil
 }
 
-func (s *SnapshotGenerator) getMeshesWithPrometheusEnabled(ctx context.Context) ([]*core_mesh.MeshResource, error) {
-	meshList := &core_mesh.MeshResourceList{}
-	if err := s.resourceManager.List(ctx, meshList); err != nil {
-		return nil, err
+func (s *SnapshotGenerator) matchesFor(meshName string, meshContext xds_context.MeshContext) (map[*v1alpha1.Conf]*core_mesh.DataplaneResource, error) {
+	s.matchesMutex.Lock()
+	defer s.matchesMutex.Unlock()
+	if cached, ok := s.matchesByMesh[meshName]; ok && cached.meshHash == meshContext.Hash {
+		return cached.confToDataplanes, nil
 	}
 
-	meshes := make([]*core_mesh.MeshResource, 0)
-	for _, mesh := range meshList.Items {
-		if mesh.HasPrometheusMetricsEnabled() {
-			meshes = append(meshes, mesh)
+	matches := map[*v1alpha1.Conf]*core_mesh.DataplaneResource{}
+	for _, dp := range meshContext.DataplanesByName {
+		matchedPolicies, err := matchers.MatchedPolicies(v1alpha1.MeshMetricType, dp, meshContext.Resources)
+		if err != nil {
+			return nil, errors.Wrap(err, "error on matching dpp")
+		}
+		if matchedPolicies.ProxyConf != nil {
+			conf := matchedPolicies.ProxyConf.Conf.(v1alpha1.Conf)
+			matches[&conf] = dp
 		}
 	}
-	return meshes, nil
-}
-
-func (s *SnapshotGenerator) getDataplanes(ctx context.Context, meshes []*core_mesh.MeshResource) ([]*core_mesh.DataplaneResource, error) {
-	dataplanes := make([]*core_mesh.DataplaneResource, 0)
-	for _, mesh := range meshes {
-		dataplaneList := &core_mesh.DataplaneResourceList{}
-		if err := s.resourceManager.List(ctx, dataplaneList, core_store.ListByMesh(mesh.Meta.GetName())); err != nil {
-			return nil, err
-		}
-		dataplanes = append(dataplanes, dataplaneList.Items...)
-	}
-	return dataplanes, nil
+	s.matchesByMesh[meshName] = meshMetricMatches{meshHash: meshContext.Hash, confToDataplanes: matches}
+	return matches, nil
 }
 
 func createSnapshot(resources []*core_xds.Resource) envoy_cache.ResourceSnapshot {

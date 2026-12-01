@@ -80,42 +80,6 @@ type DataplaneMetadata struct {
 	OtelEnvInventory     *OtelBootstrapInventory
 }
 
-// GetDataplaneResource returns the underlying DataplaneResource, if present.
-// If the resource is of a different type, it returns nil.
-func (m *DataplaneMetadata) GetDataplaneResource() *core_mesh.DataplaneResource {
-	if m != nil {
-		if d, ok := m.Resource.(*core_mesh.DataplaneResource); ok {
-			return d
-		}
-	}
-
-	return nil
-}
-
-// GetZoneIngressResource returns the underlying ZoneIngressResource, if present.
-// If the resource is of a different type, it returns nil.
-func (m *DataplaneMetadata) GetZoneIngressResource() *core_mesh.ZoneIngressResource {
-	if m != nil {
-		if z, ok := m.Resource.(*core_mesh.ZoneIngressResource); ok {
-			return z
-		}
-	}
-
-	return nil
-}
-
-// GetZoneEgressResource returns the underlying ZoneEgressResource, if present.
-// If the resource is of a different type, it returns nil.
-func (m *DataplaneMetadata) GetZoneEgressResource() *core_mesh.ZoneEgressResource {
-	if m != nil {
-		if z, ok := m.Resource.(*core_mesh.ZoneEgressResource); ok {
-			return z
-		}
-	}
-
-	return nil
-}
-
 func (m *DataplaneMetadata) GetProxyType() mesh_proto.ProxyType {
 	if m == nil || m.ProxyType == "" {
 		return mesh_proto.DataplaneProxyType
@@ -135,13 +99,6 @@ func (m *DataplaneMetadata) GetReadinessPort() uint32 {
 		return 0
 	}
 	return m.ReadinessPort
-}
-
-func (m *DataplaneMetadata) GetAppProbeProxyEnabled() bool {
-	if m == nil {
-		return false
-	}
-	return m.AppProbeProxyEnabled
 }
 
 func (m *DataplaneMetadata) GetAdminAddress() string {
@@ -241,9 +198,7 @@ func DataplaneMetadataFromXdsMetadata(xdsMetadata *structpb.Struct) *DataplaneMe
 			metadataLog.Error(err, "invalid value in dataplane metadata", "field", FieldDataplaneDataplaneResource, "value", value)
 		} else {
 			switch r := res.(type) {
-			case *core_mesh.DataplaneResource,
-				*core_mesh.ZoneIngressResource,
-				*core_mesh.ZoneEgressResource:
+			case *core_mesh.DataplaneResource:
 				metadata.Resource = r
 			default:
 				metadataLog.Error(err, "invalid dataplane resource type",

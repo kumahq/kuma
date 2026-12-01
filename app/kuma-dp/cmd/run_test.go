@@ -71,7 +71,7 @@ var _ = Describe("run", func() {
 
 	Describe("dnsProxyAddresses", func() {
 		It("should fall back to 0.0.0.0 when transparent proxy is nil", func() {
-			Expect(dnsProxyAddresses(nil, "15053")).To(Equal([]string{
+			Expect(dnsProxyAddresses(nil, true, "15053")).To(Equal([]string{
 				net.JoinHostPort("0.0.0.0", "15053"),
 			}))
 		})
@@ -80,7 +80,7 @@ var _ = Describe("run", func() {
 			cfg := &tproxy_dp.DataplaneConfig{
 				IPFamilyMode: tproxy_config.IPFamilyModeIPv4,
 			}
-			Expect(dnsProxyAddresses(cfg, "15053")).To(Equal([]string{
+			Expect(dnsProxyAddresses(cfg, true, "15053")).To(Equal([]string{
 				net.JoinHostPort("127.0.0.1", "15053"),
 			}))
 		})
@@ -89,7 +89,7 @@ var _ = Describe("run", func() {
 			cfg := &tproxy_dp.DataplaneConfig{
 				IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
 			}
-			Expect(dnsProxyAddresses(cfg, "15053")).To(Equal([]string{
+			Expect(dnsProxyAddresses(cfg, true, "15053")).To(Equal([]string{
 				net.JoinHostPort("127.0.0.1", "15053"),
 				net.JoinHostPort("::1", "15053"),
 			}))
@@ -104,7 +104,7 @@ var _ = Describe("run", func() {
 					},
 				},
 			}
-			Expect(dnsProxyAddresses(cfg, "15053")).To(Equal([]string{
+			Expect(dnsProxyAddresses(cfg, true, "15053")).To(Equal([]string{
 				net.JoinHostPort("0.0.0.0", "15053"),
 			}))
 		})
@@ -118,9 +118,32 @@ var _ = Describe("run", func() {
 					},
 				},
 			}
-			Expect(dnsProxyAddresses(cfg, "15053")).To(Equal([]string{
+			Expect(dnsProxyAddresses(cfg, true, "15053")).To(Equal([]string{
 				net.JoinHostPort("0.0.0.0", "15053"),
 				net.JoinHostPort("::", "15053"),
+			}))
+		})
+
+		It("should bind to IPv4 loopback only for dual-stack with IPv6 disabled", func() {
+			cfg := &tproxy_dp.DataplaneConfig{
+				IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
+			}
+			Expect(dnsProxyAddresses(cfg, false, "15053")).To(Equal([]string{
+				net.JoinHostPort("127.0.0.1", "15053"),
+			}))
+		})
+
+		It("should bind to 0.0.0.0 only for dual-stack VNet with IPv6 disabled", func() {
+			cfg := &tproxy_dp.DataplaneConfig{
+				IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
+				Redirect: tproxy_dp.DataplaneRedirect{
+					VNet: tproxy_dp.DataplaneVNet{
+						Networks: []string{"docker0:172.17.0.0/16"},
+					},
+				},
+			}
+			Expect(dnsProxyAddresses(cfg, false, "15053")).To(Equal([]string{
+				net.JoinHostPort("0.0.0.0", "15053"),
 			}))
 		})
 	})
@@ -217,24 +240,22 @@ var _ = Describe("run", func() {
 		Entry("can be launched with env vars", func() testCase {
 			return testCase{
 				envVars: map[string]string{
-					"KUMA_CONTROL_PLANE_API_SERVER_URL":  "http://localhost:1234",
 					"KUMA_DATAPLANE_NAME":                "example",
 					"KUMA_DATAPLANE_MESH":                "default",
 					"KUMA_DATAPLANE_RUNTIME_BINARY_PATH": filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					// Notice: KUMA_DATAPLANE_RUNTIME_CONFIG_DIR is not set in order to let `kuma-dp` to create a temporary directory
+					// Notice: KUMA_DATAPLANE_RUNTIME_WORK_DIR is not set in order to let `kuma-dp` to create a temporary directory
 				},
 				args:         []string{},
 				expectedFile: "",
 			}
 		}),
-		Entry("can be launched with env vars and given config dir", func() testCase {
+		Entry("can be launched with env vars and given work dir", func() testCase {
 			return testCase{
 				envVars: map[string]string{
-					"KUMA_CONTROL_PLANE_API_SERVER_URL":  "http://localhost:1234",
 					"KUMA_DATAPLANE_NAME":                "example",
 					"KUMA_DATAPLANE_MESH":                "default",
 					"KUMA_DATAPLANE_RUNTIME_BINARY_PATH": filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					"KUMA_DATAPLANE_RUNTIME_CONFIG_DIR":  tmpDir,
+					"KUMA_DATAPLANE_RUNTIME_WORK_DIR":    tmpDir,
 				},
 				args:         []string{},
 				expectedFile: filepath.Join(tmpDir, "bootstrap.yaml"),
@@ -248,22 +269,9 @@ var _ = Describe("run", func() {
 					"--name", "example",
 					"--mesh", "default",
 					"--binary-path", filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					// Notice: --config-dir is not set in order to let `kuma-dp` to create a temporary directory
+					// Notice: --work-dir is not set in order to let `kuma-dp` to create a temporary directory
 				},
 				expectedFile: "",
-			}
-		}),
-		Entry("can be launched with args and given config dir", func() testCase {
-			return testCase{
-				envVars: map[string]string{},
-				args: []string{
-					"--cp-address", "http://localhost:1234",
-					"--name", "example",
-					"--mesh", "default",
-					"--binary-path", filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					"--config-dir", tmpDir,
-				},
-				expectedFile: filepath.Join(tmpDir, "bootstrap.yaml"),
 			}
 		}),
 		Entry("can be launched with args and given work dir", func() testCase {
@@ -279,7 +287,7 @@ var _ = Describe("run", func() {
 				expectedFile: filepath.Join(tmpDir, "bootstrap.yaml"),
 			}
 		}),
-		Entry("can be launched with args and given config dir", func() testCase {
+		Entry("can be launched with args and given work dir that does not exist yet", func() testCase {
 			return testCase{
 				envVars: map[string]string{},
 				args: []string{
@@ -287,10 +295,9 @@ var _ = Describe("run", func() {
 					"--name", "example",
 					"--mesh", "default",
 					"--binary-path", filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					"--config-dir", filepath.Join(tmpDir, "config-dir"),
-					"--work-dir", tmpDir,
+					"--work-dir", filepath.Join(tmpDir, "nested"),
 				},
-				expectedFile: filepath.Join(tmpDir, "bootstrap.yaml"),
+				expectedFile: filepath.Join(tmpDir, "nested", "bootstrap.yaml"),
 			}
 		}),
 		Entry("can be launched with args and dataplane token", func() testCase {
@@ -302,7 +309,7 @@ var _ = Describe("run", func() {
 					"--mesh", "default",
 					"--binary-path", filepath.Join("testdata", "envoy-mock.sleep.sh"),
 					"--dataplane-token-file", filepath.Join("testdata", "token"),
-					// Notice: --config-dir is not set in order to let `kuma-dp` to create a temporary directory
+					// Notice: --work-dir is not set in order to let `kuma-dp` to create a temporary directory
 				},
 				expectedFile: "",
 			}
@@ -310,11 +317,10 @@ var _ = Describe("run", func() {
 		Entry("can be launched without Envoy Admin API (env vars)", func() testCase {
 			return testCase{
 				envVars: map[string]string{
-					"KUMA_CONTROL_PLANE_API_SERVER_URL":  "http://localhost:1234",
 					"KUMA_DATAPLANE_NAME":                "example",
 					"KUMA_DATAPLANE_MESH":                "default",
 					"KUMA_DATAPLANE_RUNTIME_BINARY_PATH": filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					// Notice: KUMA_DATAPLANE_RUNTIME_CONFIG_DIR is not set in order to let `kuma-dp` to create a temporary directory
+					// Notice: KUMA_DATAPLANE_RUNTIME_WORK_DIR is not set in order to let `kuma-dp` to create a temporary directory
 				},
 				args:         []string{},
 				expectedFile: "",
@@ -328,7 +334,7 @@ var _ = Describe("run", func() {
 					"--name", "example",
 					"--mesh", "default",
 					"--binary-path", filepath.Join("testdata", "envoy-mock.sleep.sh"),
-					// Notice: --config-dir is not set in order to let `kuma-dp` to create a temporary directory
+					// Notice: --work-dir is not set in order to let `kuma-dp` to create a temporary directory
 				},
 				expectedFile: "",
 			}
@@ -485,4 +491,20 @@ var _ = Describe("metricsTargetsForBackends", func() {
 			RefreshInterval: 5 * time.Second,
 		}}))
 	})
+})
+
+var _ = Describe("readinessListenAddr", func() {
+	DescribeTable("should pick the address the kubelet or the operator can reach",
+		func(inKubernetes bool, ipv6 bool, adminAddress string, expected string) {
+			Expect(readinessListenAddr(inKubernetes, ipv6, adminAddress)).To(Equal(expected))
+		},
+		Entry("kubernetes, admin on unix socket", true, false, "", "0.0.0.0"),
+		Entry("kubernetes, admin on TCP loopback", true, false, "127.0.0.1", "0.0.0.0"),
+		Entry("kubernetes, ipv6, admin on unix socket", true, true, "", "::"),
+		Entry("kubernetes, ipv6, admin on TCP loopback", true, true, "::1", "::"),
+		Entry("universal, admin on TCP loopback", false, false, "127.0.0.1", "127.0.0.1"),
+		Entry("universal, admin bound to all interfaces", false, false, "0.0.0.0", "0.0.0.0"),
+		Entry("universal, admin on unix socket", false, false, "", "127.0.0.1"),
+		Entry("universal, ipv6, admin on unix socket", false, true, "", "::1"),
+	)
 })

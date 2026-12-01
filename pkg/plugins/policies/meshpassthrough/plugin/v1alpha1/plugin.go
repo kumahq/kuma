@@ -1,27 +1,26 @@
 package v1alpha1
 
 import (
+	"slices"
+
 	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 
-	"github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
-	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
+	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/naming"
-	unified_naming "github.com/kumahq/kuma/v3/pkg/core/naming/unified-naming"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
-	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/matchers"
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	policies_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshpassthrough/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshpassthrough/plugin/xds"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
-	"github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
 var _ core_plugins.PolicyPlugin = &plugin{}
+
+var logger = core.Log.WithName("MeshPassthrough")
 
 type plugin struct{}
 
@@ -31,131 +30,92 @@ func NewPlugin() core_plugins.Plugin {
 	return &plugin{}
 }
 
-func (p plugin) MatchedPolicies(dataplane *core_mesh.DataplaneResource, resources xds_context.Resources, opts ...core_plugins.MatchedPoliciesOption) (core_xds.TypedMatchingPolicies, error) {
-	return matchers.MatchedPolicies(api.MeshPassthroughType, dataplane, resources, opts...)
-}
-
 func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *core_xds.Proxy) error {
 	if proxy.Dataplane == nil {
 		return nil
 	}
 	policies, ok := proxy.Policies.Dynamic[api.MeshPassthroughType]
-	if !ok {
-		return nil
-	}
-	if proxy.Dataplane.Spec.GetNetworking().GetGateway().GetType() == v1alpha1.Dataplane_Networking_Gateway_BUILTIN {
-		policies.Warnings = append(policies.Warnings, "policy doesn't support builtin gateway")
-		return nil
-	}
 	if !proxy.GetTransparentProxy().Enabled() || proxy.Metadata.HasFeature(xds_types.FeatureBindOutbounds) {
-		policies.Warnings = append(policies.Warnings, "policy doesn't support proxy running without transparent-proxy")
+		if ok && policies.ProxyConf != nil {
+			addWarnings(proxy, policies, "policy doesn't support proxy running without transparent-proxy")
+		}
+		return nil
+	}
+	if !ok || policies.ProxyConf == nil {
+		// without a matched policy passthrough defaults to None unless the CP opts back into allow-all
+		if ctx.Mesh.BaseMeshContext.DestinationIndex.RestrictOutbound() {
+			removeDefaultPassthroughCluster(rs)
+		}
 		return nil
 	}
 	listeners := policies_xds.GatherListeners(rs)
-	if err := applyToOutboundPassthrough(ctx, rs, policies.SingleItemRules, listeners, proxy); err != nil {
-		return err
+	warnings, err := applyToOutboundPassthrough(ctx, rs, policies.ProxyConf, listeners, proxy)
+	if len(warnings) > 0 {
+		// the same conflict reproduces on every proxy the policy matches and on
+		// every reconciliation, so it stays at debug level like other dropped config
+		logger.V(1).Info("some matches were dropped, they resolve to a filter chain another match already configures", "proxy", proxy.Id.String(), "warnings", warnings)
+		addWarnings(proxy, policies, warnings...)
 	}
-	return nil
+	return err
+}
+
+// policies are kept in a map by value and the slice may be shared with the policy
+// matching cache, so write an extended copy back instead of appending in place
+func addWarnings(proxy *core_xds.Proxy, policies core_xds.TypedMatchingPolicies, warnings ...string) {
+	if len(warnings) == 0 {
+		return
+	}
+	policies.Warnings = append(slices.Clone(policies.Warnings), warnings...)
+	proxy.Policies.Dynamic[api.MeshPassthroughType] = policies
 }
 
 func applyToOutboundPassthrough(
-	ctx xds_context.Context,
+	_ xds_context.Context,
 	rs *core_xds.ResourceSet,
-	rules core_rules.SingleItemRules,
+	policyConf *core_rules.ProxyConf,
 	listeners policies_xds.Listeners,
 	proxy *core_xds.Proxy,
-) error {
-	if len(rules.Rules) == 0 {
-		return nil
-	}
-	rawConf := rules.Rules[0].Conf
-	conf := rawConf.(api.Conf)
+) ([]string, error) {
+	conf := policyConf.Conf.(api.Conf)
 
 	// todo: this should be handled by "base policy"
 	if pointer.Deref(conf.PassthroughMode) == "" {
 		conf.PassthroughMode = pointer.To[api.PassthroughMode]("Matched")
 	}
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, ctx.Mesh.Resource)
 
-	if disableDefaultPassthrough(conf, ctx.Mesh.Resource.Spec.IsPassthrough()) {
+	if conf.PassthroughMode != nil && pointer.Deref(conf.PassthroughMode) == "None" {
 		// remove clusters because they were added in TransparentProxyGenerator
-		removeDefaultPassthroughCluster(rs, unifiedNaming)
-		return nil
+		removeDefaultPassthroughCluster(rs)
+		return nil, nil
 	}
-	if enableDefaultPassthrough(conf, ctx.Mesh.Resource.Spec.IsPassthrough()) {
-		// add clusters because they were not added in TransparentProxyGenerator
-		return addDefaultPassthroughClusters(rs, proxy.APIVersion, unifiedNaming)
-	}
-	if ctx.Mesh.Resource.Spec.IsPassthrough() && conf.PassthroughMode != nil && pointer.Deref(conf.PassthroughMode) == "All" {
+	if conf.PassthroughMode != nil && pointer.Deref(conf.PassthroughMode) == "All" {
 		// clusters were added in TransparentProxyGenerator, do nothing
-		return nil
+		return nil, nil
 	}
 
 	if conf.PassthroughMode != nil && pointer.Deref(conf.PassthroughMode) == "Matched" || conf.PassthroughMode == nil {
-		removeDefaultPassthroughCluster(rs, unifiedNaming)
+		removeDefaultPassthroughCluster(rs)
 		if len(pointer.Deref(conf.AppendMatch)) > 0 {
 			configurer := xds.Configurer{
 				APIVersion:        proxy.APIVersion,
 				InternalAddresses: proxy.InternalAddresses,
 				Conf:              conf,
 				IPv6Enabled:       proxy.Metadata.IPv6Enabled,
+				DataplaneIPv6:     proxy.Dataplane.IsIPv6(),
 			}
-			err := configurer.Configure(listeners.Ipv4Passthrough, listeners.Ipv6Passthrough, rs)
-			if err != nil {
-				return err
-			}
+			return conf.Warnings(), configurer.Configure(listeners.Ipv4Passthrough, listeners.Ipv6Passthrough, rs)
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func removeDefaultPassthroughCluster(rs *core_xds.ResourceSet, unifiedNaming bool) {
-	nameOrDefault := naming.GetNameOrFallbackFunc(unifiedNaming)
+func removeDefaultPassthroughCluster(rs *core_xds.ResourceSet) {
 	rs.Remove(
 		envoy_resource.ClusterType,
-		nameOrDefault(naming.ContextualTransparentProxyName("outbound", 4), metadata.TransparentOutboundNameIPv4),
+		naming.ContextualTransparentProxyName("outbound", 4),
 	)
 	rs.Remove(
 		envoy_resource.ClusterType,
-		nameOrDefault(naming.ContextualTransparentProxyName("outbound", 6), metadata.TransparentOutboundNameIPv6),
+		naming.ContextualTransparentProxyName("outbound", 6),
 	)
-}
-
-func addDefaultPassthroughClusters(rs *core_xds.ResourceSet, apiVersion core_xds.APIVersion, unifiedNaming bool) error {
-	nameOrDefault := naming.GetNameOrFallbackFunc(unifiedNaming)
-	outboundPassThroughCluster, err := xds.CreateCluster(
-		apiVersion,
-		nameOrDefault(naming.ContextualTransparentProxyName("outbound", 4), metadata.TransparentOutboundNameIPv4),
-		core_meta.ProtocolTCP,
-	)
-	if err != nil {
-		return err
-	}
-	rs.Add(&core_xds.Resource{
-		Name:     outboundPassThroughCluster.GetName(),
-		Origin:   metadata.OriginTransparent,
-		Resource: outboundPassThroughCluster,
-	})
-	outboundPassThroughCluster, err = xds.CreateCluster(
-		apiVersion,
-		nameOrDefault(naming.ContextualTransparentProxyName("outbound", 6), metadata.TransparentOutboundNameIPv6),
-		core_meta.ProtocolTCP,
-	)
-	if err != nil {
-		return err
-	}
-	rs.Add(&core_xds.Resource{
-		Name:     outboundPassThroughCluster.GetName(),
-		Origin:   metadata.OriginTransparent,
-		Resource: outboundPassThroughCluster,
-	})
-	return nil
-}
-
-func disableDefaultPassthrough(conf api.Conf, meshPassthroughEnabled bool) bool {
-	return meshPassthroughEnabled && conf.PassthroughMode != nil && pointer.Deref[api.PassthroughMode](conf.PassthroughMode) == "None"
-}
-
-func enableDefaultPassthrough(conf api.Conf, meshPassthroughEnabled bool) bool {
-	return !meshPassthroughEnabled && conf.PassthroughMode != nil && pointer.Deref[api.PassthroughMode](conf.PassthroughMode) == "All"
 }

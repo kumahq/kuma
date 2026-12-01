@@ -1,12 +1,12 @@
 resources:
-- name: default_multi-backend___mzsvc_80
+- name: kri_mzsvc_default___multi-backend_80
   resource:
     '@type': type.googleapis.com/envoy.config.cluster.v3.Cluster
     edsClusterConfig:
       edsConfig:
         ads: {}
         resourceApiVersion: V3
-    name: default_multi-backend___mzsvc_80
+    name: kri_mzsvc_default___multi-backend_80
     transportSocket:
       name: envoy.transport_sockets.tls
       typedConfig:
@@ -18,7 +18,7 @@ resources:
             defaultValidationContext:
               matchTypedSubjectAltNames:
               - matcher:
-                  exact: backend
+                  exact: spiffe://default/backend
                 sanType: URI
             validationContextSdsSecretConfig:
               name: system_trust_bundle
@@ -30,6 +30,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: sni.mzsvc.default.multi-backend.80
     type: EDS
     typedExtensionProtocolOptions:

@@ -14,7 +14,7 @@ type MeshMetric struct {
 	// TargetRef is a reference to the resource the policy takes an effect on.
 	// The resource could be either a real store object or virtual resource
 	// defined in-place.
-	TargetRef *common_api.TargetRef `json:"targetRef,omitempty"`
+	TargetRef *common_api.TopLevelTargetRef `json:"targetRef,omitempty"`
 	// MeshMetric configuration.
 	Default Conf `json:"default,omitempty"`
 }
@@ -157,7 +157,9 @@ const (
 	// * KUMA_DATAPLANE_RUNTIME_METRICS_CERT_PATH
 	// * KUMA_DATAPLANE_RUNTIME_METRICS_KEY_PATH
 	ProvidedTLS TlsMode = "ProvidedTLS"
-	// ActiveMTLSBackend means that control-plane delivers certificates to the prometheus listener.
-	// This should be used when prometheus is running inside the Mesh.
+	// ActiveMTLSBackend means that the listener uses the workload identity of the dataplane
+	// and requires a client certificate that the mesh trusts. Scrapes from the dataplane
+	// address or from a loopback address stay plaintext. Without a workload identity, the
+	// listener accepts only these local scrapes.
 	ActiveMTLSBackend TlsMode = "ActiveMTLSBackend"
 )

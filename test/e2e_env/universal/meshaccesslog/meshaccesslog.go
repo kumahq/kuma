@@ -10,13 +10,17 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	meshhttproute_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/api/v1alpha1"
+	"github.com/kumahq/kuma/v3/pkg/test/resources/builders"
 	. "github.com/kumahq/kuma/v3/test/framework"
 	"github.com/kumahq/kuma/v3/test/framework/client"
+	"github.com/kumahq/kuma/v3/test/framework/deployments/zoneproxy"
 	"github.com/kumahq/kuma/v3/test/framework/envs/universal"
 )
 
 func TestPlugin() {
 	meshName := "meshaccesslog"
+	identityName := "mal-identity"
 	var externalServiceDockerName string
 	var tcpSinkDockerName string
 
@@ -29,8 +33,9 @@ labels:
   kuma.io/env: universal
 spec:
   selector:
-    dataplaneTags:
-      kuma.io/service: test-server
+    dataplaneLabels:
+      matchLabels:
+        kuma.io/display-name: test-server
   ports:
   - port: 80
     targetPort: 80
@@ -42,10 +47,11 @@ spec:
 		externalServiceDockerName = fmt.Sprintf("%s_%s-%s", universal.Cluster.Name(), meshName, "test-server")
 		tcpSinkDockerName = fmt.Sprintf("%s_%s_%s", universal.Cluster.Name(), meshName, AppModeTcpSink)
 		Expect(NewClusterSetup().
-			Install(MTLSMeshUniversal(meshName)).
+			Install(Yaml(builders.Mesh().WithName(meshName))).
+			Install(MeshIdentityBundled(meshName, identityName)).
 			Install(
 				TestServerUniversal(
-					"test-server", meshName, WithArgs([]string{"echo", "--instance", "echo-v1"}), WithDockerContainerName(externalServiceDockerName), WithLabels(map[string]string{"kuma.io/service": "test-server"}),
+					"test-server", meshName, WithArgs([]string{"echo", "--instance", "echo-v1"}), WithDockerContainerName(externalServiceDockerName), WithLabels(map[string]string{"kuma.io/display-name": "test-server"}),
 				),
 			).
 			Install(YamlUniversal(uniServiceYAML)).
@@ -59,8 +65,22 @@ spec:
       matchLabels:
         kuma.io/origin: zone
         kuma.io/env: universal`)).
-			Install(MeshTrafficPermissionAllowAllUniversal(meshName)).
+			Install(MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(
+				meshName,
+				MeshIdentityTrustDomain(meshName, universal.Cluster),
+			)).
+			Install(zoneproxy.Install(
+				zoneproxy.WithMesh(meshName),
+				zoneproxy.WithEgress(),
+			)).
 			Setup(universal.Cluster)).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			out, err := universal.Cluster.GetKumactlOptions().
+				RunKumactlAndGetOutput("get", "meshidentity", "-m", meshName, identityName, "-o", "json")
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(out).To(ContainSubstring("Successfully initialized"))
+		}, "30s", "1s").Should(Succeed())
 	})
 
 	AfterEachFailure(func() {
@@ -77,7 +97,7 @@ spec:
 		Expect(
 			NewClusterSetup().
 				Install(TcpSinkUniversal(AppModeTcpSink, WithDockerContainerName(tcpSinkDockerName))).
-				Install(DemoClientUniversal(AppModeDemoClient, meshName, WithTransparentProxy(true), WithLabels(map[string]string{"kuma.io/service": AppModeDemoClient}))).
+				Install(DemoClientUniversal(AppModeDemoClient, meshName, WithTransparentProxy(true), WithLabels(map[string]string{"kuma.io/display-name": AppModeDemoClient}))).
 				Setup(universal.Cluster),
 		).To(Succeed())
 	})
@@ -89,6 +109,7 @@ spec:
 			err := universal.Cluster.GetKumactlOptions().KumactlDelete("meshaccesslog", item, meshName)
 			Expect(err).ToNot(HaveOccurred())
 		}
+		Expect(DeleteMeshResources(universal.Cluster, meshName, meshhttproute_api.MeshHTTPRouteResourceTypeDescriptor)).To(Succeed())
 
 		Expect(universal.Cluster.DeleteApp(AppModeDemoClient)).To(Succeed())
 		Expect(universal.Cluster.DeleteApp(AppModeTcpSink)).To(Succeed())
@@ -135,11 +156,12 @@ spec:
  targetRef:
    kind: Dataplane
    labels:
-     kuma.io/service: demo-client
+     kuma.io/display-name: demo-client
  to:
    - targetRef:
        kind: MeshService
-       name: test-server
+       labels:
+         kuma.io/display-name: test-server
      default:
        backends:
        - type: Tcp
@@ -172,7 +194,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
         sectionName: main-port
       default:
         backends:
@@ -207,7 +230,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         backends:
           - type: Tcp
@@ -239,7 +263,8 @@ spec:
  to:
    - targetRef:
        kind: MeshService
-       name: test-server
+       labels:
+         kuma.io/display-name: test-server
      rules:
        - matches:
            - path:
@@ -248,7 +273,8 @@ spec:
          default:
            backendRefs:
              - kind: MeshService
-               name: test-server
+               labels:
+                 kuma.io/display-name: test-server
                port: 80
 `, meshName))(universal.Cluster)).To(Succeed())
 
@@ -260,7 +286,8 @@ spec:
  to:
    - targetRef:
        kind: MeshService
-       name: test-server
+       labels:
+         kuma.io/display-name: test-server
      rules:
        - matches:
            - path:
@@ -269,7 +296,8 @@ spec:
          default:
            backendRefs:
              - kind: MeshService
-               name: test-server
+               labels:
+                 kuma.io/display-name: test-server
                port: 80
 `, meshName))(universal.Cluster)).To(Succeed())
 
@@ -281,7 +309,8 @@ spec:
  to:
    - targetRef:
        kind: MeshHTTPRoute
-       name: to-test-server-route-1
+       labels:
+         kuma.io/display-name: to-test-server-route-1
      default:
        backends:
          - type: Tcp
@@ -341,11 +370,12 @@ spec:
  targetRef:
    kind: Dataplane
    labels:
-     kuma.io/service: demo-client
+     kuma.io/display-name: demo-client
  to:
    - targetRef:
        kind: MeshService
-       name: test-server
+       labels:
+         kuma.io/display-name: test-server
      default:
        backends:
        - type: Tcp
@@ -409,7 +439,7 @@ spec:
  targetRef:
    kind: Dataplane
    labels:
-     kuma.io/service: demo-client
+     kuma.io/display-name: demo-client
  to:
    - targetRef:
        kind: Mesh
@@ -462,11 +492,12 @@ spec:
  targetRef:
    kind: Dataplane
    labels:
-     kuma.io/service: demo-client
+     kuma.io/display-name: demo-client
  to:
    - targetRef:
        kind: MeshExternalService
-       name: ext-service
+       labels:
+         kuma.io/display-name: ext-service
      default:
        backends:
        - type: Tcp
@@ -502,7 +533,7 @@ spec:
  targetRef:
    kind: Dataplane
    labels:
-     kuma.io/service: test-server
+     kuma.io/display-name: test-server
  rules:
    - default:
        backends:

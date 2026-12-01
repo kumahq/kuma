@@ -1,6 +1,8 @@
 package install
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"maps"
@@ -20,6 +22,7 @@ import (
 	install_context "github.com/kumahq/kuma/v3/app/kumactl/cmd/install/context"
 	"github.com/kumahq/kuma/v3/app/kumactl/pkg/install/k8s"
 	kuma_cmd "github.com/kumahq/kuma/v3/pkg/cmd"
+	"github.com/kumahq/kuma/v3/pkg/config/core"
 	"github.com/kumahq/kuma/v3/pkg/util/data"
 )
 
@@ -134,6 +137,17 @@ This command requires that the KUBECONFIG environment is set`,
 			if err != nil {
 				return errors.Wrap(err, "Failed to read template files")
 			}
+			if args.ZoneTokenPath != "" {
+				if args.ControlPlane_mode != core.Zone {
+					return errors.Errorf("--zone-token-path can only be used with --mode=%s", core.Zone)
+				}
+				file, err := zoneTokenSecret(args.ZoneTokenPath)
+				if err != nil {
+					return err
+				}
+				templateFiles = append(templateFiles, file)
+				args.ControlPlane_zoneToken_secret = zoneTokenSecretName
+			}
 			if args.DumpValues {
 				fList := templateFiles.Filter(func(file data.File) bool {
 					return file.FullPath == "values.yaml"
@@ -177,16 +191,6 @@ This command requires that the KUBECONFIG environment is set`,
 			}
 			if err != nil {
 				return errors.Wrap(err, "Failed to evaluate helm values")
-			}
-
-			if args.IngressUseNodePort {
-				v := "ingress.service.type=NodePort"
-				if ctx.HELMValuesPrefix != "" {
-					v = fmt.Sprintf("%s.%s", ctx.HELMValuesPrefix, v)
-				}
-				if err := strvals.ParseInto(v, vals); err != nil {
-					return errors.Wrap(err, "Failed using NodePort for ingress")
-				}
 			}
 
 			var kubeClientConfig *rest.Config
@@ -250,7 +254,6 @@ This command requires that the KUBECONFIG environment is set`,
 	cmd.Flags().StringVar(&args.ControlPlane_tls_general_ca_secret, "tls-general-ca-secret", args.ControlPlane_tls_general_ca_secret, "Secret that contains ca.crt that was used to sign cert for protecting Kuma in-cluster communication (ca.crt present in this secret have precedence over the one provided in --tls-general-secret)")
 	cmd.Flags().StringVar(&args.ControlPlane_tls_general_caBundle, "tls-general-ca-bundle", args.ControlPlane_tls_general_secret, "Base64 encoded CA certificate (the same as in controlPlane.tls.general.secret#ca.crt)")
 	cmd.Flags().StringVar(&args.ControlPlane_tls_apiServer_secret, "tls-api-server-secret", args.ControlPlane_tls_apiServer_secret, "Secret that contains tls.crt, tls.key for protecting Kuma API on HTTPS")
-	cmd.Flags().StringVar(&args.ControlPlane_tls_apiServer_clientCertsSecret, "tls-api-server-client-certs-secret", args.ControlPlane_tls_apiServer_clientCertsSecret, "Secret that contains list of .pem certificates that can access admin endpoints of Kuma API on HTTPS")
 	cmd.Flags().StringVar(&args.ControlPlane_tls_kdsZoneClient_secret, "tls-kds-zone-client-secret", args.ControlPlane_tls_kdsZoneClient_secret, "Secret that contains ca.crt which was used to sign KDS Global server. Used for CP verification")
 	cmd.Flags().StringVar(&args.ControlPlane_injectorFailurePolicy, "injector-failure-policy", args.ControlPlane_injectorFailurePolicy, "failure policy of the mutating web hook implemented by the Kuma Injector component")
 	cmd.Flags().StringToStringVar(&args.ControlPlane_nodeSelector, "control-plane-node-selector", args.ControlPlane_nodeSelector, "node selector for Kuma Control Plane")
@@ -268,17 +271,9 @@ This command requires that the KUBECONFIG environment is set`,
 	cmd.Flags().StringVar(&args.Cni_bin_dir, "cni-bin-dir", args.Cni_bin_dir, "set the CNI binary directory")
 	cmd.Flags().StringVar(&args.Cni_conf_name, "cni-conf-name", args.Cni_conf_name, "set the CNI configuration name")
 	cmd.Flags().StringToStringVar(&args.Cni_nodeSelector, "cni-node-selector", args.Cni_nodeSelector, "node selector for CNI deployment")
-	cmd.Flags().StringVar(&args.ControlPlane_mode, "mode", args.ControlPlane_mode, kuma_cmd.UsageOptions("kuma cp modes", "standalone", "zone"))
+	cmd.Flags().StringVar(&args.ControlPlane_mode, "mode", args.ControlPlane_mode, kuma_cmd.UsageOptions("kuma cp modes", "zone"))
 	cmd.Flags().StringVar(&args.ControlPlane_zone, "zone", args.ControlPlane_zone, "set the Kuma zone name")
 	cmd.Flags().BoolVar(&args.UseNodePort, "use-node-port", false, "use NodePort instead of LoadBalancer")
-	cmd.Flags().BoolVar(&args.Ingress_enabled, "ingress-enabled", args.Ingress_enabled, "install Kuma with an Ingress deployment, using the Data Plane image")
-	cmd.Flags().StringVar(&args.Ingress_drainTime, "ingress-drain-time", args.Ingress_drainTime, "drain time for Envoy proxy")
-	cmd.Flags().BoolVar(&args.IngressUseNodePort, "ingress-use-node-port", false, "use NodePort instead of LoadBalancer for the Ingress Service")
-	cmd.Flags().StringToStringVar(&args.Ingress_nodeSelector, "ingress-node-selector", args.Ingress_nodeSelector, "node selector for Zone Ingress")
-	cmd.Flags().BoolVar(&args.Egress_enabled, "egress-enabled", args.Egress_enabled, "install Kuma with an Egress deployment, using the Data Plane image")
-	cmd.Flags().StringVar(&args.Egress_drainTime, "egress-drain-time", args.Egress_drainTime, "drain time for Envoy proxy")
-	cmd.Flags().StringVar(&args.Egress_service_type, "egress-service-type", "ClusterIP", "the type for the Egress Service (ie. ClusterIP, NodePort, LoadBalancer)")
-	cmd.Flags().StringToStringVar(&args.Egress_nodeSelector, "egress-node-selector", args.Egress_nodeSelector, "node selector for Zone Egress")
 	cmd.Flags().StringToStringVar(&args.Hooks_nodeSelector, "hooks-node-selector", args.Hooks_nodeSelector, "node selector for Helm hooks")
 	cmd.Flags().BoolVar(&args.WithoutKubernetesConnection, "without-kubernetes-connection", false, "install without connection to Kubernetes cluster. This can be used for initial Kuma installation, but not for upgrades")
 	cmd.Flags().StringSliceVarP(&args.ValueFiles, "values", "f", []string{}, "specify values in a YAML file or '-' for stdin. This is similar to `helm template <chart> -f ...`")
@@ -287,6 +282,7 @@ This command requires that the KUBECONFIG environment is set`,
 	if err := cmd.Flags().MarkHidden("skip-kinds"); err != nil {
 		panic(err.Error())
 	}
+	cmd.Flags().StringVar(&args.ZoneTokenPath, "zone-token-path", args.ZoneTokenPath, "path to a file with the Zone Token this Zone CP presents to the Global CP. The token is stored in a Secret and mounted, so it can be rotated without restarting the CP")
 	cmd.Flags().BoolVar(&args.SkipCRDs, "skip-crds", false, "skip installation of CRDs (CustomResourceDefinitions). This is useful when installing a control plane with universal environment")
 
 	// This is used for testing the install command without a cluster
@@ -297,6 +293,37 @@ This command requires that the KUBECONFIG environment is set`,
 
 	cmd.Flags().BoolVar(&args.DumpValues, "dump-values", false, "output all possible values for the configuration. This is similar to `helm show values <chart>")
 	return cmd
+}
+
+// zoneTokenSecretName is the Secret kumactl creates for --zone-token-path. The chart
+// mounts whatever controlPlane.zoneToken.secretName names, so a HELM install can use
+// a Secret of its own instead.
+const zoneTokenSecretName = "zone-token" // #nosec G101 -- a resource name, not a credential
+
+// zoneTokenSecret turns a Zone Token file into the Secret the chart mounts.
+func zoneTokenSecret(tokenPath string) (data.File, error) {
+	token, err := os.ReadFile(tokenPath)
+	if err != nil {
+		return data.File{}, errors.Wrapf(err, "could not read the Zone Token from %s", tokenPath)
+	}
+	if len(bytes.TrimSpace(token)) == 0 {
+		return data.File{}, errors.Errorf("the Zone Token in %s is empty", tokenPath)
+	}
+	secret := fmt.Sprintf(`apiVersion: v1
+kind: Secret
+metadata:
+  name: %s
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+data:
+  token: %s
+`, zoneTokenSecretName, base64.StdEncoding.EncodeToString(token))
+
+	return data.File{
+		Data:     []byte(secret),
+		Name:     zoneTokenSecretName,
+		FullPath: "templates/zone-token.yaml",
+	}, nil
 }
 
 func isUniversalEnvironment(vals map[string]any, prefix string) bool {

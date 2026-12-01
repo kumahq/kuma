@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -15,13 +14,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
+	"github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
 	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
 	k8s_model "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/pkg/model"
 	k8s_registry "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/pkg/registry"
-	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
 	util_k8s "github.com/kumahq/kuma/v3/pkg/util/k8s"
 )
 
@@ -33,16 +32,20 @@ func typeIsUnregistered(err error) bool {
 var _ store.ResourceStore = &KubernetesStore{}
 
 type KubernetesStore struct {
-	Client    kube_client.Client
-	Converter k8s_common.Converter
-	Scheme    *kube_runtime.Scheme
+	Client          kube_client.Client
+	Converter       k8s_common.Converter
+	Scheme          *kube_runtime.Scheme
+	SystemNamespace string
+	IsGlobal        bool
 }
 
-func NewStore(client kube_client.Client, scheme *kube_runtime.Scheme, converter k8s_common.Converter) (store.ResourceStore, error) {
+func NewStore(client kube_client.Client, scheme *kube_runtime.Scheme, converter k8s_common.Converter, systemNamespace string, isGlobal bool) (store.ResourceStore, error) {
 	return &KubernetesStore{
-		Client:    client,
-		Converter: converter,
-		Scheme:    scheme,
+		Client:          client,
+		Converter:       converter,
+		Scheme:          scheme,
+		SystemNamespace: systemNamespace,
+		IsGlobal:        isGlobal,
 	}, nil
 }
 
@@ -80,6 +83,13 @@ func (s *KubernetesStore) Create(ctx context.Context, r core_model.Resource, fs 
 	if err := s.Client.Create(ctx, obj); err != nil {
 		if kube_apierrs.IsAlreadyExists(err) {
 			return store.ErrorResourceAlreadyExists(r.Descriptor().Name, opts.Name, opts.Mesh)
+		}
+		// k8sNameNamespace only splits the name, it doesn't validate it. The API
+		// server is what rejects a name that is too long or not DNS-1123, and a
+		// label value over 63 characters. Those are properties of the object, so
+		// the same bytes fail every time and the caller has to drop it.
+		if kube_apierrs.IsInvalid(err) {
+			return store.ErrorInvalid(err.Error())
 		}
 		return errors.Wrap(err, "failed to create k8s resource")
 	}
@@ -168,6 +178,10 @@ func (s *KubernetesStore) Get(ctx context.Context, r core_model.Resource, fs ...
 	if err != nil {
 		return err
 	}
+	// The admission webhook enforces this only in namespaces it selects, so enforce it on read too.
+	if r.Descriptor().RequiresSystemNamespace(s.IsGlobal) && namespace != "" && namespace != s.SystemNamespace {
+		return store.ErrorResourceNotFound(r.Descriptor().Name, opts.Name, opts.Mesh)
+	}
 	if err := s.Client.Get(ctx, kube_client.ObjectKey{Namespace: namespace, Name: name}, obj); err != nil {
 		if kube_apierrs.IsNotFound(err) {
 			return store.ErrorResourceNotFound(r.Descriptor().Name, opts.Name, opts.Mesh)
@@ -198,7 +212,12 @@ func (s *KubernetesStore) List(ctx context.Context, rs core_model.ResourceList, 
 	if err := s.Client.List(ctx, obj); err != nil {
 		return errors.Wrap(err, "failed to list k8s resources")
 	}
+	systemNamespaceOnly := rs.NewItem().Descriptor().RequiresSystemNamespace(s.IsGlobal)
 	predicate := func(r core_model.Resource) bool {
+		// Same as in Get: objects that skipped the admission webhook must not be read.
+		if ns := r.GetMeta().GetNameExtensions()[core_model.K8sNamespaceComponent]; systemNamespaceOnly && ns != "" && ns != s.SystemNamespace {
+			return false
+		}
 		if opts.Mesh != "" && r.GetMeta().GetMesh() != opts.Mesh {
 			return false
 		}
@@ -223,6 +242,9 @@ func (s *KubernetesStore) List(ctx context.Context, rs core_model.ResourceList, 
 	return nil
 }
 
+// k8sNameNamespace rejects a name Kubernetes cannot represent: the name is a
+// property of the resource, so the same input always fails and the caller has to
+// drop it rather than retry it.
 func k8sNameNamespace(coreName string, scope k8s_model.Scope) (string, string, error) {
 	if coreName == "" {
 		return "", "", store.ErrorInvalid("name can't be empty")
@@ -241,32 +263,36 @@ func k8sNameNamespace(coreName string, scope k8s_model.Scope) (string, string, e
 	}
 }
 
-// Kuma resource labels are generally stored on Kubernetes as labels, except "kuma.io/display-name".
-// We store it as an annotation because the resource name on k8s is limited by 253 and the label value is limited by 63.
+// Kuma resource labels are generally stored on Kubernetes as labels, except the
+// annotation-backed ones.
 func SplitLabelsAndAnnotations(coreLabels map[string]string, currentAnnotations map[string]string) (map[string]string, map[string]string) {
-	labels := maps.Clone(coreLabels)
+	kubeLabels := maps.Clone(coreLabels)
 	annotations := maps.Clone(currentAnnotations)
 	if annotations == nil {
 		annotations = map[string]string{}
 	}
-	if v, ok := labels[v1alpha1.DisplayName]; ok {
-		annotations[v1alpha1.DisplayName] = v
-		delete(labels, v1alpha1.DisplayName)
+	for _, key := range labels.AnnotationBacked() {
+		if v, ok := kubeLabels[key]; ok {
+			annotations[key] = v
+			delete(kubeLabels, key)
+		}
 	}
-	// ServiceAccount object names are constrained by the DNS subdomain name specification, with a maximum length of 253 characters.
-	// Since the source name can exceed this length, we are storing the full, original name as an annotation on the ServiceAccount object.
-	// https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#use-multiple-service-accounts
-	if v, ok := labels[metadata.KumaServiceAccount]; ok {
-		annotations[metadata.KumaServiceAccount] = v
-		delete(labels, metadata.KumaServiceAccount)
+	return kubeLabels, annotations
+}
+
+// SuppliedLabels returns the labels an object carries as its writer submitted them: its
+// labels plus the annotation-backed keys, before any read-time enforcement.
+func SuppliedLabels(obj kube_meta.Object) map[string]string {
+	supplied := maps.Clone(obj.GetLabels())
+	if supplied == nil {
+		supplied = map[string]string{}
 	}
-	// Workload names can exceed 63 characters (up to 253), which exceeds label length limits.
-	// Store as annotation similar to kuma.io/display-name.
-	if v, ok := labels[metadata.KumaWorkload]; ok {
-		annotations[metadata.KumaWorkload] = v
-		delete(labels, metadata.KumaWorkload)
+	for _, key := range labels.AnnotationBacked() {
+		if v, ok := obj.GetAnnotations()[key]; ok {
+			supplied[key] = v
+		}
 	}
-	return labels, annotations
+	return supplied
 }
 
 var _ core_model.ResourceMeta = &KubernetesMetaAdapter{}
@@ -275,11 +301,40 @@ type KubernetesMetaAdapter struct {
 	kube_meta.ObjectMeta
 	Mesh string
 
-	// cachedLabels memoizes the result of GetLabels. May be pre-populated by
-	// CachingConverter on cache hit to reuse labels computed for an earlier
-	// call against the same resourceVersion.
-	cachedLabels map[string]string
-	labelsOnce   sync.Once
+	// labels is the materialized label set: the object's stored labels, the entries
+	// derived from annotations, and the control-plane-owned ones recomputed by
+	// labels.EnforcedReadLabels. Callers MUST treat it as read-only - it is handed
+	// out as is, and when the adapter came from cachingConverter a clone of it also
+	// sits in the cache.
+	labels map[string]string
+}
+
+// newMetaAdapter is the only place labels are computed from a Kubernetes object, so
+// no conversion path can silently skip labels.EnforcedReadLabels.
+func newMetaAdapter(obj k8s_model.KubernetesObject, out core_model.Resource, systemNamespace string, cp labels.ControlPlane) *KubernetesMetaAdapter {
+	objMeta := obj.GetObjectMeta()
+	ns := labels.NewNamespace(objMeta.GetNamespace(), objMeta.GetNamespace() == systemNamespace)
+	r := labels.NewStoredResource(out, ns, objMeta.GetLabels(), cp)
+
+	computed := SuppliedLabels(objMeta)
+	if _, ok := computed[v1alpha1.DisplayName]; !ok {
+		computed[v1alpha1.DisplayName] = objMeta.GetName()
+	}
+	maps.Copy(computed, labels.EnforcedReadLabels(r, cp))
+
+	return &KubernetesMetaAdapter{
+		ObjectMeta: *objMeta,
+		Mesh:       obj.GetMesh(),
+		labels:     computed,
+	}
+}
+
+func newMetaAdapterWithLabels(obj k8s_model.KubernetesObject, labels map[string]string) *KubernetesMetaAdapter {
+	return &KubernetesMetaAdapter{
+		ObjectMeta: *obj.GetObjectMeta(),
+		Mesh:       obj.GetMesh(),
+		labels:     labels,
+	}
 }
 
 func (m *KubernetesMetaAdapter) GetName() string {
@@ -309,36 +364,14 @@ func (m *KubernetesMetaAdapter) GetModificationTime() time.Time {
 	return m.GetObjectMeta().GetCreationTimestamp().Time
 }
 
-// GetLabels returns the labels of the underlying Kubernetes object enriched
-// with annotation-derived entries (display name, Kuma service account, Kuma
-// workload). The computation is memoized per adapter instance: callers MUST
-// treat the returned map as read-only. Mutating it would corrupt both the
-// adapter's cache and, when the adapter was produced by CachingConverter, the
-// cross-reconcile entry shared via resourceVersion key.
+// GetLabels returns the materialized label set built at construction time: the
+// object's stored labels, the annotation-derived entries (display name, Kuma service
+// account, Kuma workload), and the control-plane-owned ones recomputed by
+// labels.EnforcedReadLabels. Callers MUST treat the returned map as read-only.
+// Mutating it would corrupt both this adapter and, when the adapter was produced by
+// cachingConverter, the cross-reconcile entry shared via the resourceVersion key.
 func (m *KubernetesMetaAdapter) GetLabels() map[string]string {
-	m.labelsOnce.Do(func() {
-		if m.cachedLabels != nil {
-			// Pre-populated by CachingConverter on cache hit; nothing to do.
-			return
-		}
-		labels := maps.Clone(m.GetObjectMeta().GetLabels())
-		if labels == nil {
-			labels = map[string]string{}
-		}
-		if displayName, ok := m.GetObjectMeta().GetAnnotations()[v1alpha1.DisplayName]; ok {
-			labels[v1alpha1.DisplayName] = displayName
-		} else {
-			labels[v1alpha1.DisplayName] = m.GetObjectMeta().GetName()
-		}
-		if sa, ok := m.GetObjectMeta().GetAnnotations()[metadata.KumaServiceAccount]; ok {
-			labels[metadata.KumaServiceAccount] = sa
-		}
-		if workload, ok := m.GetObjectMeta().GetAnnotations()[metadata.KumaWorkload]; ok {
-			labels[metadata.KumaWorkload] = workload
-		}
-		m.cachedLabels = labels
-	})
-	return m.cachedLabels
+	return m.labels
 }
 
 type KubeFactory interface {

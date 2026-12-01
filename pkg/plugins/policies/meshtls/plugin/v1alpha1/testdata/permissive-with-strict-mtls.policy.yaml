@@ -1,7 +1,0 @@
-targetRef:
-  kind: Mesh
-from:
-  - targetRef:
-      kind: Mesh
-    default:
-      mode: Permissive

@@ -24,6 +24,7 @@ injector:
   ignoredServiceSelectorLabels: []
   initContainer:
     image: kuma/kuma-init:latest
+    imagePullPolicy: IfNotPresent
     resources:
       limits:
         cpu: "0"
@@ -35,12 +36,12 @@ injector:
   - topology.kubernetes.io/zone
   - topology.kubernetes.io/region
   - kubernetes.io/hostname
-  otelPipeEnabled: true
   sidecarContainer:
     drainTime: 30s
     envVars: {}
     gid: 5678
     image: kuma/kuma-dp:latest
+    imagePullPolicy: IfNotPresent
     ipFamilyMode: dualstack
     livenessProbe:
       failureThreshold: 12
@@ -78,8 +79,7 @@ injector:
     enabled: false
     mountPath: /run/spire/sockets
     socketFileName: socket
-  transparentProxyConfigMap: ""
-  unifiedResourceNamingEnabled: false
+  transparentProxyConfigMap: kuma-transparent-proxy-config
   validationContainer:
     resources:
       limits:
@@ -88,8 +88,6 @@ injector:
       requests:
         cpu: 20m
         memory: 20M
-  virtualProbesEnabled: false
-  virtualProbesPort: 9000
 leaderElection:
   leaseDuration: 15s
   renewDeadline: 10s

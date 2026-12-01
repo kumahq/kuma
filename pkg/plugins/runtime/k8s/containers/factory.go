@@ -15,6 +15,7 @@ import (
 	runtime_k8s "github.com/kumahq/kuma/v3/pkg/config/plugins/runtime/k8s"
 	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
 	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/probes"
+	k8s_util "github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/util"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 )
 
@@ -27,20 +28,16 @@ func (a EnvVarsByName) Less(i, j int) bool {
 }
 
 type DataplaneProxyFactory struct {
-	ControlPlaneURL              string
-	ControlPlaneCACert           string
-	DefaultAdminPort             uint32
-	DefaultReadinessPort         uint32
-	ContainerConfig              runtime_k8s.DataplaneContainer
-	BuiltinDNS                   runtime_k8s.BuiltinDNS
-	WaitForDataplane             bool
-	envoyAdminUnixSocket         bool
-	sidecarContainersEnabled     bool
-	virtualProbesEnabled         bool
-	applicationProbeProxyPort    uint32
-	unifiedResourceNamingEnabled bool
-	otelPipeEnabled              bool
-	spireEnabled                 bool
+	ControlPlaneURL           string
+	ControlPlaneCACert        string
+	DefaultAdminPort          uint32
+	DefaultReadinessPort      uint32
+	ContainerConfig           runtime_k8s.DataplaneContainer
+	BuiltinDNS                runtime_k8s.BuiltinDNS
+	WaitForDataplane          bool
+	sidecarContainersEnabled  bool
+	applicationProbeProxyPort uint32
+	spireEnabled              bool
 }
 
 func NewDataplaneProxyFactory(
@@ -51,29 +48,21 @@ func NewDataplaneProxyFactory(
 	containerConfig runtime_k8s.DataplaneContainer,
 	builtinDNS runtime_k8s.BuiltinDNS,
 	waitForDataplane bool,
-	envoyAdminUnixSocket bool,
 	sidecarContainersEnabled bool,
-	virtualProbesEnabled bool,
 	applicationProbeProxyPort uint32,
-	unifiedResourceNamingEnabled bool,
-	otelPipeEnabled bool,
 	spireEnabled bool,
 ) *DataplaneProxyFactory {
 	return &DataplaneProxyFactory{
-		ControlPlaneURL:              controlPlaneURL,
-		ControlPlaneCACert:           controlPlaneCACert,
-		DefaultAdminPort:             defaultAdminPort,
-		DefaultReadinessPort:         defaultReadinessPort,
-		ContainerConfig:              containerConfig,
-		BuiltinDNS:                   builtinDNS,
-		WaitForDataplane:             waitForDataplane,
-		envoyAdminUnixSocket:         envoyAdminUnixSocket,
-		sidecarContainersEnabled:     sidecarContainersEnabled,
-		virtualProbesEnabled:         virtualProbesEnabled,
-		applicationProbeProxyPort:    applicationProbeProxyPort,
-		unifiedResourceNamingEnabled: unifiedResourceNamingEnabled,
-		otelPipeEnabled:              otelPipeEnabled,
-		spireEnabled:                 spireEnabled,
+		ControlPlaneURL:           controlPlaneURL,
+		ControlPlaneCACert:        controlPlaneCACert,
+		DefaultAdminPort:          defaultAdminPort,
+		DefaultReadinessPort:      defaultReadinessPort,
+		ContainerConfig:           containerConfig,
+		BuiltinDNS:                builtinDNS,
+		WaitForDataplane:          waitForDataplane,
+		sidecarContainersEnabled:  sidecarContainersEnabled,
+		applicationProbeProxyPort: applicationProbeProxyPort,
+		spireEnabled:              spireEnabled,
 	}
 }
 
@@ -95,12 +84,10 @@ func (i *DataplaneProxyFactory) proxyConcurrencyFor(annotations map[string]strin
 		return int64(count), err
 	}
 
+	// Only autotune down to 2 to mitigate the latency risk if a worker
+	// thread blocks. This also covers the no-limit case, where Envoy
+	// would otherwise size workers to every core on the node.
 	cpuLimit := kube_api.MustParse(i.ContainerConfig.Resources.Limits.CPU)
-	if cpuLimit.IsZero() {
-		return 0, nil
-	}
-	// Only autotune to down to 2 to mitigate the latency
-	// risk if a worker thread blocks.
 	return max(cpuLimit.MilliValue()/1000, 2), nil
 }
 
@@ -130,21 +117,11 @@ func (i *DataplaneProxyFactory) NewContainer(
 		return kube_core.Container{}, err
 	}
 
-	adminPort, err := i.envoyAdminPort(annotations)
-	if err != nil {
+	if _, err := i.envoyAdminPort(annotations); err != nil {
 		return kube_core.Container{}, err
 	}
-	if adminPort == 0 {
-		adminPort = i.DefaultAdminPort
-	}
 
-	// When admin UDS is enabled, Envoy admin listens on a Unix socket
-	// instead of TCP. Use the dedicated readiness port for probes since
-	// K8s probes only support TCP/HTTP.
-	probePort := adminPort
-	if i.envoyAdminUnixSocket {
-		probePort = i.DefaultReadinessPort
-	}
+	probePort := i.DefaultReadinessPort
 
 	waitForDataplaneReady, _, err := metadata.Annotations(annotations).GetEnabledWithDefault(i.WaitForDataplane, metadata.KumaWaitForDataplaneReady)
 	if err != nil {
@@ -163,7 +140,7 @@ func (i *DataplaneProxyFactory) NewContainer(
 
 	container := kube_core.Container{
 		Image:           i.ContainerConfig.Image,
-		ImagePullPolicy: kube_core.PullIfNotPresent,
+		ImagePullPolicy: k8s_util.PullPolicy(i.ContainerConfig.ImagePullPolicy),
 		Args:            args,
 		Env:             env,
 		SecurityContext: &kube_core.SecurityContext{
@@ -176,12 +153,10 @@ func (i *DataplaneProxyFactory) NewContainer(
 			},
 		},
 		LivenessProbe: &kube_core.Probe{
-			ProbeHandler: kube_core.ProbeHandler{
-				HTTPGet: &kube_core.HTTPGetAction{
-					Path: "/ready",
-					Port: kube_intstr.IntOrString{
-						IntVal: int32(probePort),
-					},
+			HTTPGet: &kube_core.HTTPGetAction{
+				Path: "/ready",
+				Port: kube_intstr.IntOrString{
+					IntVal: int32(probePort),
 				},
 			},
 			InitialDelaySeconds: i.ContainerConfig.LivenessProbe.InitialDelaySeconds,
@@ -191,12 +166,10 @@ func (i *DataplaneProxyFactory) NewContainer(
 			FailureThreshold:    i.ContainerConfig.LivenessProbe.FailureThreshold,
 		},
 		ReadinessProbe: &kube_core.Probe{
-			ProbeHandler: kube_core.ProbeHandler{
-				HTTPGet: &kube_core.HTTPGetAction{
-					Path: "/ready",
-					Port: kube_intstr.IntOrString{
-						IntVal: int32(probePort),
-					},
+			HTTPGet: &kube_core.HTTPGetAction{
+				Path: "/ready",
+				Port: kube_intstr.IntOrString{
+					IntVal: int32(probePort),
 				},
 			},
 			InitialDelaySeconds: i.ContainerConfig.ReadinessProbe.InitialDelaySeconds,
@@ -216,12 +189,10 @@ func (i *DataplaneProxyFactory) NewContainer(
 	}
 	if i.sidecarContainersEnabled {
 		container.StartupProbe = &kube_core.Probe{
-			ProbeHandler: kube_core.ProbeHandler{
-				HTTPGet: &kube_core.HTTPGetAction{
-					Path: "/ready",
-					Port: kube_intstr.IntOrString{
-						IntVal: int32(probePort),
-					},
+			HTTPGet: &kube_core.HTTPGetAction{
+				Path: "/ready",
+				Port: kube_intstr.IntOrString{
+					IntVal: int32(probePort),
 				},
 			},
 			InitialDelaySeconds: i.ContainerConfig.StartupProbe.InitialDelaySeconds,
@@ -298,6 +269,10 @@ func (i *DataplaneProxyFactory) sidecarEnvVars(mesh string, podAnnotations map[s
 			Name:  "KUMA_CONTROL_PLANE_CA_CERT",
 			Value: i.ControlPlaneCACert,
 		},
+		"KUMA_READINESS_PORT": {
+			Name:  "KUMA_READINESS_PORT",
+			Value: strconv.Itoa(int(i.DefaultReadinessPort)),
+		},
 	}
 	if i.BuiltinDNS.Enabled {
 		envVars["KUMA_DNS_ENABLED"] = kube_core.EnvVar{
@@ -328,29 +303,21 @@ func (i *DataplaneProxyFactory) sidecarEnvVars(mesh string, podAnnotations map[s
 			Value: complogLevel,
 		}
 	}
-
-	if i.unifiedResourceNamingEnabled {
-		envVars["KUMA_DATAPLANE_RUNTIME_UNIFIED_RESOURCE_NAMING_ENABLED"] = kube_core.EnvVar{
-			Name:  "KUMA_DATAPLANE_RUNTIME_UNIFIED_RESOURCE_NAMING_ENABLED",
-			Value: "true",
+	if dpCompLogLevel, exist := metadata.Annotations(podAnnotations).GetString(metadata.KumaComponentLogLevel); exist {
+		envVars["KUMA_DATAPLANE_RUNTIME_COMPONENT_LOG_LEVEL"] = kube_core.EnvVar{
+			Name:  "KUMA_DATAPLANE_RUNTIME_COMPONENT_LOG_LEVEL",
+			Value: dpCompLogLevel,
 		}
 	}
 
-	if i.otelPipeEnabled {
-		envVars["HOST_IP"] = kube_core.EnvVar{
-			Name: "HOST_IP",
-			ValueFrom: &kube_core.EnvVarSource{
-				FieldRef: &kube_core.ObjectFieldSelector{
-					APIVersion: "v1",
-					FieldPath:  "status.hostIP",
-				},
+	envVars["HOST_IP"] = kube_core.EnvVar{
+		Name: "HOST_IP",
+		ValueFrom: &kube_core.EnvVarSource{
+			FieldRef: &kube_core.ObjectFieldSelector{
+				APIVersion: "v1",
+				FieldPath:  "status.hostIP",
 			},
-		}
-	} else {
-		envVars["KUMA_DATAPLANE_RUNTIME_OTEL_PIPE_ENABLED"] = kube_core.EnvVar{
-			Name:  "KUMA_DATAPLANE_RUNTIME_OTEL_PIPE_ENABLED",
-			Value: "false",
-		}
+		},
 	}
 	if enabled, _, err := metadata.Annotations(podAnnotations).GetEnabledWithDefault(i.spireEnabled, metadata.KumaSpireSupport); err != nil {
 		return nil, errors.Wrapf(err, "getting %s annotation failed", metadata.KumaSpireSupport)
@@ -362,9 +329,6 @@ func (i *DataplaneProxyFactory) sidecarEnvVars(mesh string, podAnnotations map[s
 	}
 
 	annotations := make(map[string]string)
-	if err := probes.SetVirtualProbesEnabledAnnotation(annotations, podAnnotations, i.virtualProbesEnabled); err != nil {
-		return nil, errors.Wrap(err, fmt.Sprintf("unable to set %s", metadata.KumaVirtualProbesAnnotation))
-	}
 	if err := probes.SetApplicationProbeProxyPortAnnotation(annotations, podAnnotations, i.applicationProbeProxyPort); err != nil {
 		return nil, errors.Wrap(err, fmt.Sprintf("unable to set %s", metadata.KumaApplicationProbeProxyPortAnnotation))
 	}

@@ -40,10 +40,7 @@ var DefaultConfig = func() Config {
 			DynamicConfiguration: DynamicConfiguration{
 				RefreshInterval: config_types.Duration{Duration: 1 * time.Second},
 			},
-			IPv6Enabled:               true,
-			StrictInboundPortsEnabled: true,
-			OtelPipeEnabled:           true,
-			ReusePortEnabled:          true,
+			IPv6Enabled: true,
 		},
 		DNS: DNS{
 			Enabled:   true,
@@ -98,15 +95,6 @@ type ControlPlane struct {
 	TlsSkipVerify bool `json:"tlsSkipVerify" envconfig:"kuma_control_plane_tls_skip_verify"`
 }
 
-type ApiServer struct {
-	config.BaseConfig
-
-	// Address defines the address of Control Plane API server.
-	URL string `json:"url,omitempty" envconfig:"kuma_control_plane_api_server_url"`
-	// Retry settings for API Server
-	Retry CpRetry `json:"retry,omitempty"`
-}
-
 type CpRetry struct {
 	config.BaseConfig
 
@@ -136,7 +124,7 @@ type Dataplane struct {
 	Mesh string `json:"mesh,omitempty" envconfig:"kuma_dataplane_mesh"`
 	// Dataplane name.
 	Name string `json:"name,omitempty" envconfig:"kuma_dataplane_name"`
-	// ProxyType defines mode which should be used, supported values: 'dataplane', 'ingress', 'egress'
+	// ProxyType defines mode which should be used, supported values: 'dataplane'
 	ProxyType string `json:"proxyType,omitempty" envconfig:"kuma_dataplane_proxy_type"`
 	// Drain time for listeners.
 	DrainTime config_types.Duration `json:"drainTime,omitempty" envconfig:"kuma_dataplane_drain_time"`
@@ -170,11 +158,6 @@ func (d *Dataplane) PostProcess() error {
 	return nil
 }
 
-func (d *Dataplane) IsZoneProxy() bool {
-	return d.ProxyType == string(mesh_proto.IngressProxyType) ||
-		d.ProxyType == string(mesh_proto.EgressProxyType)
-}
-
 func validateMeshOrName[V ~string](typ string, value V) error {
 	if value == "" {
 		return errors.Errorf("%s must be non-empty", typ)
@@ -193,13 +176,9 @@ type DataplaneRuntime struct {
 
 	// Path to Envoy binary.
 	BinaryPath string `json:"binaryPath,omitempty" envconfig:"kuma_dataplane_runtime_binary_path"`
-	// ConfigDir was used to store Envoy bootstrap config.
-	//
-	// Deprecated: use WorkDir instead.
-	ConfigDir string `json:"configDir,omitempty" envconfig:"kuma_dataplane_runtime_config_dir" deprecated:"use WorkDir instead"`
-	// WorkDir is the directory to store auto-generated Envoy bootstrap config.
-	// It overrides values from deprecated ConfigDir and SocketDir.
-	WorkDir string `json:"workDir,omitempty" envconfig:"kuma_dataplane_runtime_work_dir" overrides:"ConfigDir,SocketDir"`
+	// WorkDir is the directory to store auto-generated Envoy bootstrap config,
+	// Unix domain sockets, and the dataplane token file.
+	WorkDir string `json:"workDir,omitempty" envconfig:"kuma_dataplane_runtime_work_dir"`
 	// Concurrency specifies how to generate the Envoy concurrency flag.
 	Concurrency uint32 `json:"concurrency,omitempty" envconfig:"kuma_dataplane_runtime_concurrency"`
 	// Path to a file with dataplane token (use 'kumactl generate dataplane-token' to get one)
@@ -219,12 +198,12 @@ type DataplaneRuntime struct {
 	// EnvoyComponentLogLevel configures Envoy's --component-log-level and uses
 	// the exact same syntax: https://www.envoyproxy.io/docs/envoy/latest/operations/cli#cmdoption-component-log-level
 	EnvoyComponentLogLevel string `json:"envoyComponentLogLevel,omitempty" envconfig:"kuma_dataplane_runtime_envoy_component_log_level"`
+	// ComponentLogLevel raises the log level of individual kuma-dp components
+	// without raising it for the whole process. Comma separated component:level
+	// pairs, for example "dnsproxy:debug".
+	ComponentLogLevel string `json:"componentLogLevel,omitempty" envconfig:"kuma_dataplane_runtime_component_log_level"`
 	// Resources defines the resources for this proxy.
 	Resources DataplaneResources `json:"resources,omitempty"`
-	// SocketDir dir to store socket used between Envoy and the dp process
-	//
-	// Deprecated: use WorkDir instead
-	SocketDir string `json:"socketDir,omitempty" envconfig:"kuma_dataplane_runtime_socket_dir"`
 	// Metrics defines properties of metrics
 	Metrics Metrics `json:"metrics,omitempty"`
 	// DynamicConfiguration defines properties of dataplane dynamic configuration
@@ -237,27 +216,11 @@ type DataplaneRuntime struct {
 	TransparentProxy *tproxy_config.DataplaneConfig `json:"transparentProxy,omitempty" envconfig:"kuma_dataplane_runtime_transparent_proxy"`
 	// BindOutbounds configure dataplane to bind to real loopback addresses
 	BindOutbounds bool `json:"bindOutbounds,omitempty" envconfig:"kuma_dataplane_runtime_bind_outbounds"`
-	// UnifiedResourceNamingEnabled enables the new naming format for Envoy resource and stat names.
-	// When set to true, the data plane proxy uses:
-	// - KRI-based format for resources tied to distinct Kuma resources
-	// - System format for internal Kuma resources that users typically don't need to care about unless debugging Kuma
-	// - Contextual format for proxy-scoped resources like inbounds and transparent proxy passthrough
-	UnifiedResourceNamingEnabled bool `json:"unifiedResourceNamingEnabled,omitempty" envconfig:"kuma_dataplane_runtime_unified_resource_naming_enabled"`
 	// IPv6Enabled indicates if IPv6 support is enabled on the machine. By default, dataplane will check if support is enabled
 	// on machine and adjust this config accordingly
 	IPv6Enabled bool `json:"IPv6Enabled" envconfig:"kuma_dataplane_runtime_ipv6_enabled"`
 	// Spire defines properties for Spire integration
 	Spire Spire `json:"spire,omitempty"`
-	// StrictInboundPortsEnabled indicates whether the sidecar should reject any inbound traffic on ports other than those explicitly defined.
-	StrictInboundPortsEnabled bool `json:"strictInboundPortsEnabled" envconfig:"kuma_dataplane_runtime_strict_inbound_ports_enabled"`
-	// OtelPipeEnabled controls whether kuma-dp advertises FeatureOtelViaKumaDp to the CP.
-	// When false, observability policy backendRefs (MeshTrace, MeshAccessLog, MeshMetric)
-	// use direct Envoy clusters instead of routing through kuma-dp Unix sockets. Default: true.
-	OtelPipeEnabled bool `json:"otelPipeEnabled" envconfig:"kuma_dataplane_runtime_otel_pipe_enabled"`
-	// ReusePortEnabled controls whether kuma-dp advertises FeatureReusePort to the CP.
-	// When true, the CP generates Envoy listeners with enable_reuse_port=true so each worker
-	// owns its own LISTEN socket. Default: true.
-	ReusePortEnabled bool `json:"reusePortEnabled" envconfig:"kuma_dataplane_runtime_reuse_port_enabled"`
 }
 
 type Spire struct {
@@ -337,19 +300,11 @@ var _ config.Config = &Dataplane{}
 
 func (d *Dataplane) Validate() error {
 	var errs error
-	proxyType := mesh_proto.ProxyType(d.ProxyType)
-	switch proxyType {
-	case mesh_proto.DataplaneProxyType, mesh_proto.IngressProxyType, mesh_proto.EgressProxyType:
-	default:
-		if err := proxyType.IsValid(); err != nil {
-			errs = multierr.Append(errs, errors.Wrap(err, ".ProxyType is not valid"))
-		} else {
-			// Not all Dataplane types are allowed to be set directly in config.
-			errs = multierr.Append(errs, errors.Errorf(".ProxyType %q is not supported", proxyType))
-		}
+	if proxyType := mesh_proto.ProxyType(d.ProxyType); proxyType != mesh_proto.DataplaneProxyType {
+		errs = multierr.Append(errs, errors.Errorf(".ProxyType %q is not supported", proxyType))
 	}
 
-	if d.Mesh == "" && proxyType != mesh_proto.IngressProxyType && proxyType != mesh_proto.EgressProxyType {
+	if d.Mesh == "" {
 		errs = multierr.Append(errs, errors.Errorf(".Mesh must be non-empty"))
 	}
 
@@ -384,24 +339,6 @@ func (d *DataplaneRuntime) Validate() error {
 	var errs error
 	if d.BinaryPath == "" {
 		errs = multierr.Append(errs, errors.Errorf(".BinaryPath must be non-empty"))
-	}
-	return errs
-}
-
-var _ config.Config = &ApiServer{}
-
-func (d *ApiServer) Validate() error {
-	var errs error
-	if d.URL == "" {
-		errs = multierr.Append(errs, errors.Errorf(".URL must be non-empty"))
-	}
-	if url, err := url.Parse(d.URL); err != nil {
-		errs = multierr.Append(errs, errors.Wrapf(err, ".URL must be a valid absolute URI"))
-	} else if !url.IsAbs() {
-		errs = multierr.Append(errs, errors.Errorf(".URL must be a valid absolute URI"))
-	}
-	if err := d.Retry.Validate(); err != nil {
-		errs = multierr.Append(errs, errors.Wrap(err, ".Retry is not valid"))
 	}
 	return errs
 }

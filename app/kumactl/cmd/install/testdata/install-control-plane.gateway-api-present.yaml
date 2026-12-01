@@ -32,11 +32,69 @@ data:
     #
     # see conf/kuma-cp.conf.yml for available settings
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kuma-transparent-proxy-config
+  namespace: kuma-system
+  labels:
+    app: kuma-control-plane
+    app.kubernetes.io/name: kuma
+    app.kubernetes.io/instance: kuma
+data:
+  config.yaml: |
+    comments:
+      disabled: false
+    dropInvalidPackets: false
+    ipFamilyMode: dualstack
+    iptablesExecutables:
+      ip6tables: ""
+      ip6tables-restore: ""
+      ip6tables-save: ""
+      iptables: ""
+      iptables-restore: ""
+      iptables-save: ""
+    kumaDPUser: "5678"
+    log:
+      enabled: false
+    redirect:
+      dns:
+        captureAll: true
+        enabled: true
+        port: 15053
+        resolvConfigPath: /etc/resolv.conf
+        skipConntrackZoneSplit: false
+      inbound:
+        enabled: true
+        excludePorts: []
+        excludePortsForIPs: []
+        excludePortsForUIDs: []
+        includePorts: []
+        insertRedirectInsteadOfAppend: false
+        port: 15006
+      outbound:
+        enabled: true
+        excludePorts: []
+        excludePortsForIPs: []
+        excludePortsForUIDs: []
+        includePorts: []
+        insertRedirectInsteadOfAppend: false
+        port: 15001
+      vnet:
+        networks: []
+    retry:
+      maxRetries: 4
+      sleepBetweenRetries: 2s
+    storeFirewalld: false
+    verbose: false
+    wait: 5
+    waitInterval: 0
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: containerpatches.kuma.io
 spec:
   group: kuma.io
@@ -150,7 +208,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: dataplaneinsights.kuma.io
 spec:
   group: kuma.io
@@ -200,7 +258,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshhttproutes.kuma.io
 spec:
   group: kuma.io
@@ -218,9 +276,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -262,57 +317,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -340,71 +359,286 @@ spec:
                             properties:
                               backendRefs:
                                 items:
-                                  description: BackendRef defines where to forward
-                                    traffic.
                                   properties:
+                                    filters:
+                                      items:
+                                        properties:
+                                          requestHeaderModifier:
+                                            description: |-
+                                              Only one action is supported per header name.
+                                              Configuration to set or add multiple values for a header must use RFC 7230
+                                              header value formatting, separating each value with a comma.
+                                            properties:
+                                              add:
+                                                items:
+                                                  properties:
+                                                    name:
+                                                      maxLength: 256
+                                                      minLength: 1
+                                                      pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                                      type: string
+                                                    value:
+                                                      type: string
+                                                  required:
+                                                  - name
+                                                  - value
+                                                  type: object
+                                                maxItems: 16
+                                                type: array
+                                                x-kubernetes-list-map-keys:
+                                                - name
+                                                x-kubernetes-list-type: map
+                                              remove:
+                                                items:
+                                                  type: string
+                                                maxItems: 16
+                                                type: array
+                                              set:
+                                                items:
+                                                  properties:
+                                                    name:
+                                                      maxLength: 256
+                                                      minLength: 1
+                                                      pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                                      type: string
+                                                    value:
+                                                      type: string
+                                                  required:
+                                                  - name
+                                                  - value
+                                                  type: object
+                                                maxItems: 16
+                                                type: array
+                                                x-kubernetes-list-map-keys:
+                                                - name
+                                                x-kubernetes-list-type: map
+                                            type: object
+                                          requestMirror:
+                                            properties:
+                                              backendRef:
+                                                description: BackendRef defines the
+                                                  destination traffic is routed to.
+                                                properties:
+                                                  kind:
+                                                    description: Kind of the referenced
+                                                      resource
+                                                    enum:
+                                                    - MeshService
+                                                    - MeshExternalService
+                                                    - MeshMultiZoneService
+                                                    type: string
+                                                  labels:
+                                                    additionalProperties:
+                                                      type: string
+                                                    description: Labels are used to
+                                                      select the referenced real resource.
+                                                    type: object
+                                                  port:
+                                                    description: Port is only supported
+                                                      when this ref refers to a real
+                                                      MeshService object
+                                                    format: int32
+                                                    type: integer
+                                                  sectionName:
+                                                    description: |-
+                                                      SectionName is used to target a specific section of the resource.
+                                                      For example, you can target a port from MeshService.ports[] by its name.
+                                                    type: string
+                                                  weight:
+                                                    maximum: 4294967295
+                                                    minimum: 0
+                                                    type: integer
+                                                required:
+                                                - kind
+                                                type: object
+                                              percentage:
+                                                anyOf:
+                                                - type: integer
+                                                - type: string
+                                                description: |-
+                                                  Percentage of requests to mirror. If not specified, all requests
+                                                  to the target cluster will be mirrored.
+                                                x-kubernetes-int-or-string: true
+                                            required:
+                                            - backendRef
+                                            type: object
+                                          requestRedirect:
+                                            properties:
+                                              hostname:
+                                                description: |-
+                                                  PreciseHostname is the fully qualified domain name of a network host. This
+                                                  matches the RFC 1123 definition of a hostname with 1 notable exception that
+                                                  numeric IP addresses are not allowed.
+
+                                                  Note that as per RFC1035 and RFC1123, a *label* must consist of lower case
+                                                  alphanumeric characters or '-', and must start and end with an alphanumeric
+                                                  character. No other punctuation is allowed.
+                                                maxLength: 253
+                                                minLength: 1
+                                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                                type: string
+                                              path:
+                                                description: |-
+                                                  Path defines parameters used to modify the path of the incoming request.
+                                                  The modified path is then used to construct the location header.
+                                                  When empty, the request path is used as-is.
+                                                properties:
+                                                  replaceFullPath:
+                                                    type: string
+                                                  replacePrefixMatch:
+                                                    type: string
+                                                  type:
+                                                    enum:
+                                                    - ReplaceFullPath
+                                                    - ReplacePrefixMatch
+                                                    type: string
+                                                required:
+                                                - type
+                                                type: object
+                                              port:
+                                                description: |-
+                                                  Port is the port to be used in the value of the `Location`
+                                                  header in the response.
+                                                  When empty, port (if specified) of the request is used.
+                                                format: int32
+                                                maximum: 65535
+                                                minimum: 1
+                                                type: integer
+                                              scheme:
+                                                enum:
+                                                - http
+                                                - https
+                                                type: string
+                                              statusCode:
+                                                default: 302
+                                                description: StatusCode is the HTTP
+                                                  status code to be used in response.
+                                                enum:
+                                                - 301
+                                                - 302
+                                                - 303
+                                                - 307
+                                                - 308
+                                                type: integer
+                                            type: object
+                                          responseHeaderModifier:
+                                            description: |-
+                                              Only one action is supported per header name.
+                                              Configuration to set or add multiple values for a header must use RFC 7230
+                                              header value formatting, separating each value with a comma.
+                                            properties:
+                                              add:
+                                                items:
+                                                  properties:
+                                                    name:
+                                                      maxLength: 256
+                                                      minLength: 1
+                                                      pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                                      type: string
+                                                    value:
+                                                      type: string
+                                                  required:
+                                                  - name
+                                                  - value
+                                                  type: object
+                                                maxItems: 16
+                                                type: array
+                                                x-kubernetes-list-map-keys:
+                                                - name
+                                                x-kubernetes-list-type: map
+                                              remove:
+                                                items:
+                                                  type: string
+                                                maxItems: 16
+                                                type: array
+                                              set:
+                                                items:
+                                                  properties:
+                                                    name:
+                                                      maxLength: 256
+                                                      minLength: 1
+                                                      pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                                      type: string
+                                                    value:
+                                                      type: string
+                                                  required:
+                                                  - name
+                                                  - value
+                                                  type: object
+                                                maxItems: 16
+                                                type: array
+                                                x-kubernetes-list-map-keys:
+                                                - name
+                                                x-kubernetes-list-type: map
+                                            type: object
+                                          type:
+                                            enum:
+                                            - RequestHeaderModifier
+                                            - ResponseHeaderModifier
+                                            - RequestRedirect
+                                            - URLRewrite
+                                            - RequestMirror
+                                            type: string
+                                          urlRewrite:
+                                            properties:
+                                              hostToBackendHostname:
+                                                description: HostToBackendHostname
+                                                  is not currently supported and must
+                                                  not be set.
+                                                type: boolean
+                                              hostname:
+                                                description: Hostname is the value
+                                                  to be used to replace the host header
+                                                  value during forwarding.
+                                                maxLength: 253
+                                                minLength: 1
+                                                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                                type: string
+                                              path:
+                                                description: Path defines a path rewrite.
+                                                properties:
+                                                  replaceFullPath:
+                                                    type: string
+                                                  replacePrefixMatch:
+                                                    type: string
+                                                  type:
+                                                    enum:
+                                                    - ReplaceFullPath
+                                                    - ReplacePrefixMatch
+                                                    type: string
+                                                required:
+                                                - type
+                                                type: object
+                                            type: object
+                                        required:
+                                        - type
+                                        type: object
+                                      type: array
                                     kind:
                                       description: Kind of the referenced resource
                                       enum:
-                                      - Mesh
-                                      - MeshSubset
                                       - MeshService
                                       - MeshExternalService
                                       - MeshMultiZoneService
-                                      - MeshServiceSubset
-                                      - MeshHTTPRoute
-                                      - Dataplane
                                       type: string
                                     labels:
                                       additionalProperties:
                                         type: string
-                                      description: |-
-                                        Labels are used to select group of MeshServices that match labels. Either Labels or
-                                        Name and Namespace can be used.
+                                      description: Labels are used to select the referenced
+                                        real resource.
                                       type: object
-                                    mesh:
-                                      description: Mesh is reserved for future use
-                                        to identify cross mesh resources.
-                                      type: string
-                                    name:
-                                      description: |-
-                                        Name of the referenced resource. Can only be used with kinds: `MeshService`
-                                        and `MeshServiceSubset`
-                                      type: string
-                                    namespace:
-                                      description: |-
-                                        Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                                        will be targeted.
-                                      type: string
                                     port:
                                       description: Port is only supported when this
                                         ref refers to a real MeshService object
                                       format: int32
                                       type: integer
-                                    proxyTypes:
-                                      description: |-
-                                        ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                                        all data plane types are targeted by the policy.
-                                      items:
-                                        enum:
-                                        - Sidecar
-                                        - Gateway
-                                        type: string
-                                      type: array
                                     sectionName:
                                       description: |-
-                                        SectionName is used to target specific section of resource.
-                                        For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
+                                        SectionName is used to target a specific section of the resource.
+                                        For example, you can target a port from MeshService.ports[] by its name.
                                       type: string
-                                    tags:
-                                      additionalProperties:
-                                        type: string
-                                      description: |-
-                                        Tags used to select a subset of proxies by tags. Can only be used with kinds
-                                        `MeshSubset` and `MeshServiceSubset`
-                                      type: object
                                     weight:
-                                      default: 1
+                                      maximum: 4294967295
                                       minimum: 0
                                       type: integer
                                   required:
@@ -467,73 +701,36 @@ spec:
                                     requestMirror:
                                       properties:
                                         backendRef:
-                                          description: BackendRef defines where to
-                                            forward traffic.
+                                          description: BackendRef defines the destination
+                                            traffic is routed to.
                                           properties:
                                             kind:
                                               description: Kind of the referenced
                                                 resource
                                               enum:
-                                              - Mesh
-                                              - MeshSubset
                                               - MeshService
                                               - MeshExternalService
                                               - MeshMultiZoneService
-                                              - MeshServiceSubset
-                                              - MeshHTTPRoute
-                                              - Dataplane
                                               type: string
                                             labels:
                                               additionalProperties:
                                                 type: string
-                                              description: |-
-                                                Labels are used to select group of MeshServices that match labels. Either Labels or
-                                                Name and Namespace can be used.
+                                              description: Labels are used to select
+                                                the referenced real resource.
                                               type: object
-                                            mesh:
-                                              description: Mesh is reserved for future
-                                                use to identify cross mesh resources.
-                                              type: string
-                                            name:
-                                              description: |-
-                                                Name of the referenced resource. Can only be used with kinds: `MeshService`
-                                                and `MeshServiceSubset`
-                                              type: string
-                                            namespace:
-                                              description: |-
-                                                Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                                                will be targeted.
-                                              type: string
                                             port:
                                               description: Port is only supported
                                                 when this ref refers to a real MeshService
                                                 object
                                               format: int32
                                               type: integer
-                                            proxyTypes:
-                                              description: |-
-                                                ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                                                all data plane types are targeted by the policy.
-                                              items:
-                                                enum:
-                                                - Sidecar
-                                                - Gateway
-                                                type: string
-                                              type: array
                                             sectionName:
                                               description: |-
-                                                SectionName is used to target specific section of resource.
-                                                For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
+                                                SectionName is used to target a specific section of the resource.
+                                                For example, you can target a port from MeshService.ports[] by its name.
                                               type: string
-                                            tags:
-                                              additionalProperties:
-                                                type: string
-                                              description: |-
-                                                Tags used to select a subset of proxies by tags. Can only be used with kinds
-                                                `MeshSubset` and `MeshServiceSubset`
-                                              type: object
                                             weight:
-                                              default: 1
+                                              maximum: 4294967295
                                               minimum: 0
                                               type: integer
                                           required:
@@ -723,7 +920,6 @@ spec:
                                         pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
                                         type: string
                                       type:
-                                        default: Exact
                                         description: Type specifies how to match against
                                           the value of the header.
                                         enum:
@@ -810,57 +1006,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -879,7 +1042,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshidentities.kuma.io
 spec:
   group: kuma.io
@@ -1155,6 +1318,15 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              trustDomain:
+                description: |-
+                  TrustDomain is the trust domain this identity issues certificates in. The
+                  control plane renders `spec.spiffeID.trustDomain` once, when it first
+                  initializes the identity, and then keeps issuing in the recorded value.
+                  Templates such as `{{ .Zone }}` therefore stop following the zone name,
+                  which would otherwise silently move every workload into a trust domain no
+                  MeshTrust publishes yet.
+                type: string
             type: object
         type: object
     served: true
@@ -1164,7 +1336,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshinsights.kuma.io
 spec:
   group: kuma.io
@@ -1214,7 +1386,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshloadbalancingstrategies.kuma.io
 spec:
   group: kuma.io
@@ -1232,9 +1404,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -1276,57 +1445,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -1417,7 +1550,6 @@ spec:
                                 - Header
                                 - Cookie
                                 - Connection
-                                - SourceIP
                                 - QueryParameter
                                 - FilterState
                                 type: string
@@ -1535,7 +1667,7 @@ spec:
                             crossZone:
                               description: |-
                                 CrossZone defines locality aware load balancing priorities when dataplane proxies inside local zone
-                                are unavailable
+                                are unavailable. Supported only for to[].targetRef.kind MeshMultiZoneService.
                               properties:
                                 failover:
                                   description: Failover defines list of load balancing
@@ -1638,57 +1770,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -1706,7 +1805,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshmetrics.kuma.io
 spec:
   group: kuma.io
@@ -1724,9 +1823,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -1952,57 +2048,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -2059,7 +2119,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshmultizoneservices.kuma.io
 spec:
   group: kuma.io
@@ -2300,7 +2360,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshopentelemetrybackends.kuma.io
 spec:
   group: kuma.io
@@ -2476,7 +2536,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshpassthroughs.kuma.io
 spec:
   group: kuma.io
@@ -2494,9 +2554,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -2535,8 +2592,11 @@ spec:
                     items:
                       properties:
                         port:
-                          description: Port defines the port to which a user makes
-                            a request.
+                          description: |-
+                            Port defines the port to which a user makes a request. It is required for a
+                            `Domain` that is not a wildcard: the sidecar resolves the domain itself and
+                            connects to this port, so the destination doesn't depend on the address the
+                            client dials.
                           format: int32
                           type: integer
                         protocol:
@@ -2561,7 +2621,10 @@ spec:
                           - CIDR
                           type: string
                         value:
-                          description: Value for the specified Type.
+                          description: |-
+                            Value for the specified Type. A wildcard `Domain`, for example
+                            `*.example.com`, cannot be resolved by the sidecar, so its traffic goes to the
+                            address the client dials and the match only restricts the SNI or Host.
                           type: string
                       required:
                       - type
@@ -2589,57 +2652,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -2653,7 +2680,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshproxypatches.kuma.io
 spec:
   group: kuma.io
@@ -2671,9 +2698,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -2782,8 +2806,16 @@ spec:
                               - Patch
                               type: string
                             value:
-                              description: Value of xDS resource in YAML format to
-                                add or patch.
+                              description: |-
+                                Value of xDS resource in YAML format to add or patch.
+
+                                Patch merges the value into the matched cluster, and repeated fields are
+                                appended to what the cluster already has. Circuit breaker thresholds are
+                                the exception: Envoy resolves them by routing priority and ignores every
+                                threshold after the first one of a given priority, so appending would be
+                                dead config. They are merged into the existing threshold with the same
+                                priority instead, and a value listing one priority twice keeps only the
+                                first entry.
                               type: string
                           required:
                           - operation
@@ -3137,57 +3169,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -3203,7 +3199,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshratelimits.kuma.io
 spec:
   group: kuma.io
@@ -3221,9 +3217,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -3253,198 +3246,6 @@ spec:
           spec:
             description: Spec is the specification of the Kuma MeshRateLimit resource.
             properties:
-              from:
-                description: From list makes a match between clients and corresponding
-                  configurations
-                items:
-                  properties:
-                    default:
-                      description: |-
-                        Default is a configuration specific to the group of clients referenced in
-                        'targetRef'
-                      properties:
-                        local:
-                          description: LocalConf defines local http or/and tcp rate
-                            limit configuration
-                          properties:
-                            http:
-                              description: |-
-                                LocalHTTP defines configuration of local HTTP rate limiting
-                                https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/local_rate_limit_filter
-                              properties:
-                                disabled:
-                                  description: Define if rate limiting should be disabled.
-                                  type: boolean
-                                onRateLimit:
-                                  description: Describes the actions to take on a
-                                    rate limit event
-                                  properties:
-                                    headers:
-                                      description: The Headers to be added to the
-                                        HTTP response on a rate limit event
-                                      properties:
-                                        add:
-                                          items:
-                                            properties:
-                                              name:
-                                                maxLength: 256
-                                                minLength: 1
-                                                pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
-                                                type: string
-                                              value:
-                                                type: string
-                                            required:
-                                            - name
-                                            - value
-                                            type: object
-                                          maxItems: 16
-                                          type: array
-                                          x-kubernetes-list-map-keys:
-                                          - name
-                                          x-kubernetes-list-type: map
-                                        set:
-                                          items:
-                                            properties:
-                                              name:
-                                                maxLength: 256
-                                                minLength: 1
-                                                pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
-                                                type: string
-                                              value:
-                                                type: string
-                                            required:
-                                            - name
-                                            - value
-                                            type: object
-                                          maxItems: 16
-                                          type: array
-                                          x-kubernetes-list-map-keys:
-                                          - name
-                                          x-kubernetes-list-type: map
-                                      type: object
-                                    status:
-                                      description: The HTTP status code to be set
-                                        on a rate limit event
-                                      format: int32
-                                      type: integer
-                                  type: object
-                                requestRate:
-                                  description: Defines how many requests are allowed
-                                    per interval.
-                                  properties:
-                                    interval:
-                                      description: The interval the number of units
-                                        is accounted for.
-                                      type: string
-                                    num:
-                                      description: |-
-                                        Number of units per interval (depending on usage it can be a number of requests,
-                                        or a number of connections).
-                                      format: int32
-                                      type: integer
-                                  required:
-                                  - interval
-                                  - num
-                                  type: object
-                              type: object
-                            tcp:
-                              description: |-
-                                LocalTCP defines confguration of local TCP rate limiting
-                                https://www.envoyproxy.io/docs/envoy/latest/configuration/listeners/network_filters/local_rate_limit_filter
-                              properties:
-                                connectionRate:
-                                  description: Defines how many connections are allowed
-                                    per interval.
-                                  properties:
-                                    interval:
-                                      description: The interval the number of units
-                                        is accounted for.
-                                      type: string
-                                    num:
-                                      description: |-
-                                        Number of units per interval (depending on usage it can be a number of requests,
-                                        or a number of connections).
-                                      format: int32
-                                      type: integer
-                                  required:
-                                  - interval
-                                  - num
-                                  type: object
-                                disabled:
-                                  description: |-
-                                    Define if rate limiting should be disabled.
-                                    Default: false
-                                  type: boolean
-                              type: object
-                          type: object
-                      type: object
-                    targetRef:
-                      description: |-
-                        TargetRef is a reference to the resource that represents a group of
-                        clients.
-                      properties:
-                        kind:
-                          description: Kind of the referenced resource
-                          enum:
-                          - Mesh
-                          - MeshSubset
-                          - MeshService
-                          - MeshExternalService
-                          - MeshMultiZoneService
-                          - MeshServiceSubset
-                          - MeshHTTPRoute
-                          - Dataplane
-                          type: string
-                        labels:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
-                          type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
-                        sectionName:
-                          description: |-
-                            SectionName is used to target specific section of resource.
-                            For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
-                          type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
-                      required:
-                      - kind
-                      type: object
-                  required:
-                  - targetRef
-                  type: object
-                type: array
               rules:
                 description: Rules defines inbound rate limiting configurations.
                 items:
@@ -3625,57 +3426,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -3813,57 +3578,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -3881,7 +3613,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: dataplanes.kuma.io
 spec:
   group: kuma.io
@@ -3896,26 +3628,7 @@ spec:
     singular: dataplane
   scope: Namespaced
   versions:
-  - additionalPrinterColumns:
-    - description: Service tag of the first inbound
-      jsonPath: .spec.networking.inbound[0].tags['kuma\.io/service']
-      name: kuma.io/service
-      type: string
-    - description: Service tag of the second inbound
-      jsonPath: .spec.networking.inbound[1].tags['kuma\.io/service']
-      name: kuma.io/service
-      type: string
-    - description: Service tag of the third inbound
-      jsonPath: .spec.networking.inbound[2].tags['kuma\.io/service']
-      name: kuma.io/service
-      priority: 1
-      type: string
-    - description: Service tag of the fourth inbound
-      jsonPath: .spec.networking.inbound[3].tags['kuma\.io/service']
-      name: kuma.io/service
-      priority: 1
-      type: string
-    name: v1alpha1
+  - name: v1alpha1
     schema:
       openAPIV3Schema:
         properties:
@@ -3947,13 +3660,12 @@ spec:
         type: object
     served: true
     storage: true
-    subresources: {}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshretries.kuma.io
 spec:
   group: kuma.io
@@ -3971,9 +3683,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -4013,57 +3722,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -4292,7 +3965,6 @@ spec:
                                     pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
                                     type: string
                                   type:
-                                    default: Exact
                                     description: Type specifies how to match against
                                       the value of the header.
                                     enum:
@@ -4329,7 +4001,6 @@ spec:
                                     pattern: ^[a-z0-9!#$%&'*+\-.^_\x60|~]+$
                                     type: string
                                   type:
-                                    default: Exact
                                     description: Type specifies how to match against
                                       the value of the header.
                                     enum:
@@ -4376,6 +4047,9 @@ spec:
                               - "500"
                               - "503"
                               items:
+                                description: |-
+                                  HTTPRetryOn names a condition a request is retried on. Alongside the named
+                                  conditions it also accepts any numeric HTTP status code.
                                 type: string
                               type: array
                           type: object
@@ -4400,57 +4074,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -4468,7 +4109,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshservices.kuma.io
 spec:
   group: kuma.io
@@ -4521,7 +4162,6 @@ spec:
                   properties:
                     type:
                       enum:
-                      - ServiceTag
                       - SpiffeID
                       type: string
                     value:
@@ -4569,10 +4209,6 @@ spec:
                     properties:
                       name:
                         type: string
-                    type: object
-                  dataplaneTags:
-                    additionalProperties:
-                      type: string
                     type: object
                 type: object
               state:
@@ -4683,6 +4319,7 @@ spec:
                     enum:
                     - Ready
                     - NotReady
+                    - Pending
                     type: string
                 type: object
               vips:
@@ -4702,7 +4339,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshtcproutes.kuma.io
 spec:
   group: kuma.io
@@ -4720,9 +4357,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -4764,57 +4398,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -4837,71 +4435,34 @@ spec:
                             properties:
                               backendRefs:
                                 items:
-                                  description: BackendRef defines where to forward
-                                    traffic.
+                                  description: BackendRef defines the destination
+                                    traffic is routed to.
                                   properties:
                                     kind:
                                       description: Kind of the referenced resource
                                       enum:
-                                      - Mesh
-                                      - MeshSubset
                                       - MeshService
                                       - MeshExternalService
                                       - MeshMultiZoneService
-                                      - MeshServiceSubset
-                                      - MeshHTTPRoute
-                                      - Dataplane
                                       type: string
                                     labels:
                                       additionalProperties:
                                         type: string
-                                      description: |-
-                                        Labels are used to select group of MeshServices that match labels. Either Labels or
-                                        Name and Namespace can be used.
+                                      description: Labels are used to select the referenced
+                                        real resource.
                                       type: object
-                                    mesh:
-                                      description: Mesh is reserved for future use
-                                        to identify cross mesh resources.
-                                      type: string
-                                    name:
-                                      description: |-
-                                        Name of the referenced resource. Can only be used with kinds: `MeshService`
-                                        and `MeshServiceSubset`
-                                      type: string
-                                    namespace:
-                                      description: |-
-                                        Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                                        will be targeted.
-                                      type: string
                                     port:
                                       description: Port is only supported when this
                                         ref refers to a real MeshService object
                                       format: int32
                                       type: integer
-                                    proxyTypes:
-                                      description: |-
-                                        ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                                        all data plane types are targeted by the policy.
-                                      items:
-                                        enum:
-                                        - Sidecar
-                                        - Gateway
-                                        type: string
-                                      type: array
                                     sectionName:
                                       description: |-
-                                        SectionName is used to target specific section of resource.
-                                        For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
+                                        SectionName is used to target a specific section of the resource.
+                                        For example, you can target a port from MeshService.ports[] by its name.
                                       type: string
-                                    tags:
-                                      additionalProperties:
-                                        type: string
-                                      description: |-
-                                        Tags used to select a subset of proxies by tags. Can only be used with kinds
-                                        `MeshSubset` and `MeshServiceSubset`
-                                      type: object
                                     weight:
-                                      default: 1
+                                      maximum: 4294967295
                                       minimum: 0
                                       type: integer
                                   required:
@@ -4923,57 +4484,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -4993,7 +4521,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshtimeouts.kuma.io
 spec:
   group: kuma.io
@@ -5011,9 +4539,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -5157,57 +4682,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -5277,57 +4766,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -5345,7 +4801,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshtlses.kuma.io
 spec:
   group: kuma.io
@@ -5363,9 +4819,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -5395,129 +4848,6 @@ spec:
           spec:
             description: Spec is the specification of the Kuma MeshTLS resource.
             properties:
-              from:
-                description: From list makes a match between clients and corresponding
-                  configurations
-                items:
-                  properties:
-                    default:
-                      description: |-
-                        Default is a configuration specific to the group of clients referenced in
-                        'targetRef'
-                      properties:
-                        mode:
-                          description: Mode defines the behavior of inbound listeners
-                            with regard to traffic encryption.
-                          enum:
-                          - Permissive
-                          - Strict
-                          type: string
-                        tlsCiphers:
-                          description: TlsCiphers section for providing ciphers specification.
-                          items:
-                            enum:
-                            - ECDHE-ECDSA-AES128-GCM-SHA256
-                            - ECDHE-ECDSA-AES256-GCM-SHA384
-                            - ECDHE-ECDSA-CHACHA20-POLY1305
-                            - ECDHE-RSA-AES128-GCM-SHA256
-                            - ECDHE-RSA-AES256-GCM-SHA384
-                            - ECDHE-RSA-CHACHA20-POLY1305
-                            type: string
-                          type: array
-                        tlsVersion:
-                          description: Version section for providing version specification.
-                          properties:
-                            max:
-                              default: TLSAuto
-                              description: Max defines maximum supported version.
-                                One of `TLSAuto`, `TLS10`, `TLS11`, `TLS12`, `TLS13`.
-                              enum:
-                              - TLSAuto
-                              - TLS10
-                              - TLS11
-                              - TLS12
-                              - TLS13
-                              type: string
-                            min:
-                              default: TLSAuto
-                              description: Min defines minimum supported version.
-                                One of `TLSAuto`, `TLS10`, `TLS11`, `TLS12`, `TLS13`.
-                              enum:
-                              - TLSAuto
-                              - TLS10
-                              - TLS11
-                              - TLS12
-                              - TLS13
-                              type: string
-                          type: object
-                      type: object
-                    targetRef:
-                      description: |-
-                        TargetRef is a reference to the resource that represents a group of
-                        clients.
-                      properties:
-                        kind:
-                          description: Kind of the referenced resource
-                          enum:
-                          - Mesh
-                          - MeshSubset
-                          - MeshService
-                          - MeshExternalService
-                          - MeshMultiZoneService
-                          - MeshServiceSubset
-                          - MeshHTTPRoute
-                          - Dataplane
-                          type: string
-                        labels:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
-                          type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
-                        sectionName:
-                          description: |-
-                            SectionName is used to target specific section of resource.
-                            For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
-                          type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
-                      required:
-                      - kind
-                      type: object
-                  required:
-                  - targetRef
-                  type: object
-                type: array
               rules:
                 description: |-
                   Rules defines inbound tls configurations. Currently limited to
@@ -5585,57 +4915,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -5649,7 +4943,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshtraces.kuma.io
 spec:
   group: kuma.io
@@ -5667,9 +4961,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -5889,57 +5180,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -5996,7 +5251,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshtrafficpermissions.kuma.io
 spec:
   group: kuma.io
@@ -6014,9 +5269,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -6048,92 +5300,6 @@ spec:
             description: Spec is the specification of the Kuma MeshTrafficPermission
               resource.
             properties:
-              from:
-                description: From list makes a match between clients and corresponding
-                  configurations
-                items:
-                  properties:
-                    default:
-                      description: |-
-                        Default is a configuration specific to the group of clients referenced in
-                        'targetRef'
-                      properties:
-                        action:
-                          description: 'Action defines a behavior for the specified
-                            group of clients:'
-                          enum:
-                          - Allow
-                          - Deny
-                          - AllowWithShadowDeny
-                          type: string
-                      type: object
-                    targetRef:
-                      description: |-
-                        TargetRef is a reference to the resource that represents a group of
-                        clients.
-                      properties:
-                        kind:
-                          description: Kind of the referenced resource
-                          enum:
-                          - Mesh
-                          - MeshSubset
-                          - MeshService
-                          - MeshExternalService
-                          - MeshMultiZoneService
-                          - MeshServiceSubset
-                          - MeshHTTPRoute
-                          - Dataplane
-                          type: string
-                        labels:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
-                          type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
-                        sectionName:
-                          description: |-
-                            SectionName is used to target specific section of resource.
-                            For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
-                          type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
-                      required:
-                      - kind
-                      type: object
-                  required:
-                  - targetRef
-                  type: object
-                type: array
               rules:
                 description: Rules defines inbound permissions configuration
                 items:
@@ -6294,57 +5460,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -6358,7 +5488,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshtrusts.kuma.io
 spec:
   group: kuma.io
@@ -6459,7 +5589,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshzoneaddresses.kuma.io
 spec:
   group: kuma.io
@@ -6523,22 +5653,30 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
-  name: serviceinsights.kuma.io
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: workloads.kuma.io
 spec:
   group: kuma.io
   names:
     categories:
     - kuma
-    kind: ServiceInsight
-    listKind: ServiceInsightList
-    plural: serviceinsights
-    singular: serviceinsight
-  scope: Cluster
+    kind: Workload
+    listKind: WorkloadList
+    plural: workloads
+    shortNames:
+    - wl
+    singular: workload
+  scope: Namespaced
   versions:
   - name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: Workload represents a logical grouping of data plane proxies
+          in the mesh, providing visibility into their operational status. It tracks
+          statistics about the data plane proxies that belong to a workload, including
+          the number of connected, healthy, and total proxies, enabling monitoring
+          and health assessment of your workload deployments. Workloads is also the
+          primary way data-planes are grouped together in metrics and traces.
         properties:
           apiVersion:
             description: |-
@@ -6555,16 +5693,39 @@ spec:
               In CamelCase.
               More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
             type: string
-          mesh:
-            description: |-
-              Mesh is the name of the Kuma mesh this resource belongs to.
-              It may be omitted for cluster-scoped resources.
-            type: string
           metadata:
             type: object
           spec:
-            description: Spec is the specification of the Kuma ServiceInsight resource.
-            x-kubernetes-preserve-unknown-fields: true
+            description: Spec is the specification of the Kuma Workload resource.
+            type: object
+          status:
+            description: Status is the current status of the Kuma Workload resource.
+            properties:
+              dataplaneProxies:
+                description: DataplaneProxies defines statistics of data plane proxies
+                  that are part of this workload
+                properties:
+                  connected:
+                    description: Connected defines number of connected data plane
+                      proxies
+                    format: int32
+                    type: integer
+                  healthy:
+                    description: Healthy defines number of healthy data plane proxies
+                      for this workload
+                    format: int32
+                    type: integer
+                  total:
+                    description: Total defines total number of data plane proxies
+                      for this workload
+                    format: int32
+                    type: integer
+                required:
+                - connected
+                - healthy
+                - total
+                type: object
+            type: object
         type: object
     served: true
     storage: true
@@ -6573,7 +5734,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: hostnamegenerators.kuma.io
 spec:
   group: kuma.io
@@ -6666,305 +5827,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
-  name: workloads.kuma.io
-spec:
-  group: kuma.io
-  names:
-    categories:
-    - kuma
-    kind: Workload
-    listKind: WorkloadList
-    plural: workloads
-    shortNames:
-    - wl
-    singular: workload
-  scope: Namespaced
-  versions:
-  - name: v1alpha1
-    schema:
-      openAPIV3Schema:
-        description: Workload represents a logical grouping of data plane proxies
-          in the mesh, providing visibility into their operational status. It tracks
-          statistics about the data plane proxies that belong to a workload, including
-          the number of connected, healthy, and total proxies, enabling monitoring
-          and health assessment of your workload deployments. Workloads is also the
-          primary way data-planes are grouped together in metrics and traces.
-        properties:
-          apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-            type: string
-          kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-            type: string
-          metadata:
-            type: object
-          spec:
-            description: Spec is the specification of the Kuma Workload resource.
-            type: object
-          status:
-            description: Status is the current status of the Kuma Workload resource.
-            properties:
-              dataplaneProxies:
-                description: DataplaneProxies defines statistics of data plane proxies
-                  that are part of this workload
-                properties:
-                  connected:
-                    description: Connected defines number of connected data plane
-                      proxies
-                    format: int32
-                    type: integer
-                  healthy:
-                    description: Healthy defines number of healthy data plane proxies
-                      for this workload
-                    format: int32
-                    type: integer
-                  total:
-                    description: Total defines total number of data plane proxies
-                      for this workload
-                    format: int32
-                    type: integer
-                required:
-                - connected
-                - healthy
-                - total
-                type: object
-            type: object
-        type: object
-    served: true
-    storage: true
----
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
-  name: zoneegresses.kuma.io
-spec:
-  group: kuma.io
-  names:
-    categories:
-    - kuma
-    kind: ZoneEgress
-    listKind: ZoneEgressList
-    plural: zoneegresses
-    shortNames:
-    - ze
-    singular: zoneegress
-  scope: Namespaced
-  versions:
-  - additionalPrinterColumns:
-    - description: Zone name
-      jsonPath: .spec.zone
-      name: zone
-      type: string
-    name: v1alpha1
-    schema:
-      openAPIV3Schema:
-        properties:
-          apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-            type: string
-          kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-            type: string
-          mesh:
-            description: |-
-              Mesh is the name of the Kuma mesh this resource belongs to.
-              It may be omitted for cluster-scoped resources.
-            type: string
-          metadata:
-            type: object
-          spec:
-            description: Spec is the specification of the Kuma ZoneEgress resource.
-            x-kubernetes-preserve-unknown-fields: true
-        type: object
-    served: true
-    storage: true
-    subresources: {}
----
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
-  name: zoneegressinsights.kuma.io
-spec:
-  group: kuma.io
-  names:
-    categories:
-    - kuma
-    kind: ZoneEgressInsight
-    listKind: ZoneEgressInsightList
-    plural: zoneegressinsights
-    singular: zoneegressinsight
-  scope: Namespaced
-  versions:
-  - name: v1alpha1
-    schema:
-      openAPIV3Schema:
-        properties:
-          apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-            type: string
-          kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-            type: string
-          mesh:
-            description: |-
-              Mesh is the name of the Kuma mesh this resource belongs to.
-              It may be omitted for cluster-scoped resources.
-            type: string
-          metadata:
-            type: object
-          spec:
-            description: Spec is the specification of the Kuma ZoneEgressInsight resource.
-            x-kubernetes-preserve-unknown-fields: true
-        type: object
-    served: true
-    storage: true
----
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
-  name: zoneingresses.kuma.io
-spec:
-  group: kuma.io
-  names:
-    categories:
-    - kuma
-    kind: ZoneIngress
-    listKind: ZoneIngressList
-    plural: zoneingresses
-    shortNames:
-    - zi
-    singular: zoneingress
-  scope: Namespaced
-  versions:
-  - additionalPrinterColumns:
-    - description: Zone name
-      jsonPath: .spec.zone
-      name: zone
-      type: string
-    name: v1alpha1
-    schema:
-      openAPIV3Schema:
-        properties:
-          apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-            type: string
-          kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-            type: string
-          mesh:
-            description: |-
-              Mesh is the name of the Kuma mesh this resource belongs to.
-              It may be omitted for cluster-scoped resources.
-            type: string
-          metadata:
-            type: object
-          spec:
-            description: Spec is the specification of the Kuma ZoneIngress resource.
-            x-kubernetes-preserve-unknown-fields: true
-        type: object
-    served: true
-    storage: true
-    subresources: {}
----
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
-  name: zoneingressinsights.kuma.io
-spec:
-  group: kuma.io
-  names:
-    categories:
-    - kuma
-    kind: ZoneIngressInsight
-    listKind: ZoneIngressInsightList
-    plural: zoneingressinsights
-    singular: zoneingressinsight
-  scope: Namespaced
-  versions:
-  - name: v1alpha1
-    schema:
-      openAPIV3Schema:
-        properties:
-          apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
-            type: string
-          kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
-            type: string
-          mesh:
-            description: |-
-              Mesh is the name of the Kuma mesh this resource belongs to.
-              It may be omitted for cluster-scoped resources.
-            type: string
-          metadata:
-            type: object
-          spec:
-            description: Spec is the specification of the Kuma ZoneIngressInsight
-              resource.
-            x-kubernetes-preserve-unknown-fields: true
-        type: object
-    served: true
-    storage: true
----
-apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: zoneinsights.kuma.io
 spec:
   group: kuma.io
@@ -7014,7 +5877,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: zones.kuma.io
 spec:
   group: kuma.io
@@ -7066,7 +5929,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshaccesslogs.kuma.io
 spec:
   group: kuma.io
@@ -7084,9 +5947,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -7116,254 +5976,6 @@ spec:
           spec:
             description: Spec is the specification of the Kuma MeshAccessLog resource.
             properties:
-              from:
-                description: From list makes a match between clients and corresponding
-                  configurations
-                items:
-                  properties:
-                    default:
-                      description: |-
-                        Default is a configuration specific to the group of clients referenced in
-                        'targetRef'
-                      properties:
-                        backends:
-                          items:
-                            properties:
-                              file:
-                                description: FileBackend defines configuration for
-                                  file based access logs
-                                properties:
-                                  format:
-                                    description: |-
-                                      Format of access logs. Placeholders available on
-                                      https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
-                                    properties:
-                                      json:
-                                        example:
-                                        - key: start_time
-                                          value: '%START_TIME%'
-                                        - key: bytes_received
-                                          value: '%BYTES_RECEIVED%'
-                                        items:
-                                          properties:
-                                            key:
-                                              type: string
-                                            value:
-                                              type: string
-                                          required:
-                                          - key
-                                          - value
-                                          type: object
-                                        type: array
-                                      omitEmptyValues:
-                                        default: false
-                                        type: boolean
-                                      plain:
-                                        example: '[%START_TIME%] %KUMA_MESH% %UPSTREAM_HOST%'
-                                        type: string
-                                      type:
-                                        enum:
-                                        - Plain
-                                        - Json
-                                        type: string
-                                    required:
-                                    - type
-                                    type: object
-                                  path:
-                                    description: Path to a file that logs will be
-                                      written to
-                                    example: /tmp/access.log
-                                    minLength: 1
-                                    type: string
-                                required:
-                                - path
-                                type: object
-                              openTelemetry:
-                                description: Defines an OpenTelemetry logging backend.
-                                properties:
-                                  attributes:
-                                    description: |-
-                                      Attributes defines custom OpenTelemetry attributes. Keys must be static
-                                      OpenTelemetry attribute names. Values can contain placeholders available on
-                                      https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
-                                    example:
-                                    - key: mesh
-                                      value: '%KUMA_MESH%'
-                                    items:
-                                      properties:
-                                        key:
-                                          description: Key is the OpenTelemetry attribute
-                                            name.
-                                          pattern: ^[a-z]([a-z0-9]|[._][a-z0-9])*$
-                                          type: string
-                                        value:
-                                          description: Value can contain Kuma placeholders.
-                                          type: string
-                                      required:
-                                      - key
-                                      - value
-                                      type: object
-                                    type: array
-                                  backendRef:
-                                    description: |-
-                                      BackendRef is a reference to a MeshOpenTelemetryBackend resource that
-                                      defines the collector endpoint.
-                                    properties:
-                                      kind:
-                                        description: Kind of the backend resource.
-                                        enum:
-                                        - MeshOpenTelemetryBackend
-                                        type: string
-                                      labels:
-                                        additionalProperties:
-                                          type: string
-                                        description: |-
-                                          Labels to match the referenced resource. When multiple resources match,
-                                          the oldest by creation time wins.
-                                        type: object
-                                    required:
-                                    - kind
-                                    type: object
-                                  body:
-                                    description: |-
-                                      Body is a raw string or an OTLP any value as described at
-                                      https://github.com/open-telemetry/opentelemetry-specification/blob/main/specification/logs/data-model.md#field-body
-                                      It can contain placeholders available on
-                                      https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
-                                    example:
-                                      kvlistValue:
-                                        values:
-                                        - key: mesh
-                                          value:
-                                            stringValue: '%KUMA_MESH%'
-                                    x-kubernetes-preserve-unknown-fields: true
-                                type: object
-                              tcp:
-                                description: TCPBackend defines a TCP logging backend.
-                                properties:
-                                  address:
-                                    description: Address of the TCP logging backend
-                                    example: 127.0.0.1:5000
-                                    minLength: 1
-                                    type: string
-                                  format:
-                                    description: |-
-                                      Format of access logs. Placeholders available on
-                                      https://www.envoyproxy.io/docs/envoy/latest/configuration/observability/access_log/usage#command-operators
-                                    properties:
-                                      json:
-                                        example:
-                                        - key: start_time
-                                          value: '%START_TIME%'
-                                        - key: bytes_received
-                                          value: '%BYTES_RECEIVED%'
-                                        items:
-                                          properties:
-                                            key:
-                                              type: string
-                                            value:
-                                              type: string
-                                          required:
-                                          - key
-                                          - value
-                                          type: object
-                                        type: array
-                                      omitEmptyValues:
-                                        default: false
-                                        type: boolean
-                                      plain:
-                                        example: '[%START_TIME%] %KUMA_MESH% %UPSTREAM_HOST%'
-                                        type: string
-                                      type:
-                                        enum:
-                                        - Plain
-                                        - Json
-                                        type: string
-                                    required:
-                                    - type
-                                    type: object
-                                required:
-                                - address
-                                type: object
-                              type:
-                                enum:
-                                - Tcp
-                                - File
-                                - OpenTelemetry
-                                type: string
-                            required:
-                            - type
-                            type: object
-                          type: array
-                      type: object
-                    targetRef:
-                      description: |-
-                        TargetRef is a reference to the resource that represents a group of
-                        clients.
-                      properties:
-                        kind:
-                          description: Kind of the referenced resource
-                          enum:
-                          - Mesh
-                          - MeshSubset
-                          - MeshService
-                          - MeshExternalService
-                          - MeshMultiZoneService
-                          - MeshServiceSubset
-                          - MeshHTTPRoute
-                          - Dataplane
-                          type: string
-                        labels:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
-                          type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
-                        sectionName:
-                          description: |-
-                            SectionName is used to target specific section of resource.
-                            For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
-                          type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
-                      required:
-                      - kind
-                      type: object
-                  required:
-                  - default
-                  - targetRef
-                  type: object
-                type: array
               rules:
                 description: Rules defines inbound access log configurations.
                 items:
@@ -7603,57 +6215,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -7846,57 +6422,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -7958,7 +6501,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshcircuitbreakers.kuma.io
 spec:
   group: kuma.io
@@ -7976,9 +6519,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -8274,57 +6814,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -8591,57 +7095,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -8659,7 +7130,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshes.kuma.io
 spec:
   group: kuma.io
@@ -8711,7 +7182,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshexternalservices.kuma.io
 spec:
   group: kuma.io
@@ -8856,47 +7327,140 @@ spec:
                       caCert:
                         description: CaCert defines a certificate of CA.
                         properties:
-                          inline:
-                            description: Data source is inline bytes.
-                            format: byte
+                          envVar:
+                            properties:
+                              name:
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          file:
+                            properties:
+                              path:
+                                type: string
+                            required:
+                            - path
+                            type: object
+                          insecureInline:
+                            properties:
+                              value:
+                                type: string
+                            required:
+                            - value
+                            type: object
+                          secretRef:
+                            properties:
+                              kind:
+                                enum:
+                                - Secret
+                                type: string
+                              name:
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                          type:
+                            enum:
+                            - File
+                            - Secret
+                            - EnvVar
+                            - InsecureInline
                             type: string
-                          inlineString:
-                            description: Data source is inline string`
-                            type: string
-                          secret:
-                            description: Data source is a secret with given Secret
-                              key.
-                            type: string
+                        required:
+                        - type
                         type: object
                       clientCert:
                         description: ClientCert defines a certificate of a client.
                         properties:
-                          inline:
-                            description: Data source is inline bytes.
-                            format: byte
+                          envVar:
+                            properties:
+                              name:
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          file:
+                            properties:
+                              path:
+                                type: string
+                            required:
+                            - path
+                            type: object
+                          insecureInline:
+                            properties:
+                              value:
+                                type: string
+                            required:
+                            - value
+                            type: object
+                          secretRef:
+                            properties:
+                              kind:
+                                enum:
+                                - Secret
+                                type: string
+                              name:
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                          type:
+                            enum:
+                            - File
+                            - Secret
+                            - EnvVar
+                            - InsecureInline
                             type: string
-                          inlineString:
-                            description: Data source is inline string`
-                            type: string
-                          secret:
-                            description: Data source is a secret with given Secret
-                              key.
-                            type: string
+                        required:
+                        - type
                         type: object
                       clientKey:
                         description: ClientKey defines a client private key.
                         properties:
-                          inline:
-                            description: Data source is inline bytes.
-                            format: byte
+                          envVar:
+                            properties:
+                              name:
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          file:
+                            properties:
+                              path:
+                                type: string
+                            required:
+                            - path
+                            type: object
+                          insecureInline:
+                            properties:
+                              value:
+                                type: string
+                            required:
+                            - value
+                            type: object
+                          secretRef:
+                            properties:
+                              kind:
+                                enum:
+                                - Secret
+                                type: string
+                              name:
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                          type:
+                            enum:
+                            - File
+                            - Secret
+                            - EnvVar
+                            - InsecureInline
                             type: string
-                          inlineString:
-                            description: Data source is inline string`
-                            type: string
-                          secret:
-                            description: Data source is a secret with given Secret
-                              key.
-                            type: string
+                        required:
+                        - type
                         type: object
                       mode:
                         default: Secured
@@ -9061,7 +7625,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshfaultinjections.kuma.io
 spec:
   group: kuma.io
@@ -9079,9 +7643,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -9253,57 +7814,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -9401,57 +7926,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -9469,7 +7961,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.21.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: meshhealthchecks.kuma.io
 spec:
   group: kuma.io
@@ -9487,9 +7979,6 @@ spec:
   - additionalPrinterColumns:
     - jsonPath: .spec.targetRef.kind
       name: TargetRef Kind
-      type: string
-    - jsonPath: .spec.targetRef.name
-      name: TargetRef Name
       type: string
     name: v1alpha1
     schema:
@@ -9529,57 +8018,21 @@ spec:
                     description: Kind of the referenced resource
                     enum:
                     - Mesh
-                    - MeshSubset
-                    - MeshService
-                    - MeshExternalService
-                    - MeshMultiZoneService
-                    - MeshServiceSubset
-                    - MeshHTTPRoute
                     - Dataplane
                     type: string
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
-                      Labels are used to select group of MeshServices that match labels. Either Labels or
-                      Name and Namespace can be used.
+                      Labels are used to select referenced real resources and to carry legacy
+                      service identity when a common TargetRef must still target old
+                      service-tag based paths.
                     type: object
-                  mesh:
-                    description: Mesh is reserved for future use to identify cross
-                      mesh resources.
-                    type: string
-                  name:
-                    description: |-
-                      Name of the referenced resource. Can only be used with kinds: `MeshService`
-                      and `MeshServiceSubset`
-                    type: string
-                  namespace:
-                    description: |-
-                      Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                      will be targeted.
-                    type: string
-                  proxyTypes:
-                    description: |-
-                      ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                      all data plane types are targeted by the policy.
-                    items:
-                      enum:
-                      - Sidecar
-                      - Gateway
-                      type: string
-                    type: array
                   sectionName:
                     description: |-
                       SectionName is used to target specific section of resource.
                       For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                     type: string
-                  tags:
-                    additionalProperties:
-                      type: string
-                    description: |-
-                      Tags used to select a subset of proxies by tags. Can only be used with kinds
-                      `MeshSubset` and `MeshServiceSubset`
-                    type: object
                 required:
                 - kind
                 type: object
@@ -9629,18 +8082,6 @@ spec:
                                 to gRPC service
                               type: string
                           type: object
-                        healthyPanicThreshold:
-                          anyOf:
-                          - type: integer
-                          - type: string
-                          description: |-
-                            Allows to configure panic threshold for Envoy cluster. If not specified,
-                            the default is 50%. To disable panic mode, set to 0%.
-                            Either int or decimal represented as string.
-
-                            Deprecated: the setting has been moved to MeshCircuitBreaker policy,
-                            please use MeshCircuitBreaker policy instead.
-                          x-kubernetes-int-or-string: true
                         healthyThreshold:
                           description: |-
                             Number of consecutive healthy checks before considering a host healthy.
@@ -9796,57 +8237,24 @@ spec:
                           description: Kind of the referenced resource
                           enum:
                           - Mesh
-                          - MeshSubset
                           - MeshService
                           - MeshExternalService
                           - MeshMultiZoneService
-                          - MeshServiceSubset
                           - MeshHTTPRoute
-                          - Dataplane
                           type: string
                         labels:
                           additionalProperties:
                             type: string
                           description: |-
-                            Labels are used to select group of MeshServices that match labels. Either Labels or
-                            Name and Namespace can be used.
+                            Labels are used to select referenced real resources and to carry legacy
+                            service identity when a common TargetRef must still target old
+                            service-tag based paths.
                           type: object
-                        mesh:
-                          description: Mesh is reserved for future use to identify
-                            cross mesh resources.
-                          type: string
-                        name:
-                          description: |-
-                            Name of the referenced resource. Can only be used with kinds: `MeshService`
-                            and `MeshServiceSubset`
-                          type: string
-                        namespace:
-                          description: |-
-                            Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-                            will be targeted.
-                          type: string
-                        proxyTypes:
-                          description: |-
-                            ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-                            all data plane types are targeted by the policy.
-                          items:
-                            enum:
-                            - Sidecar
-                            - Gateway
-                            type: string
-                          type: array
                         sectionName:
                           description: |-
                             SectionName is used to target specific section of resource.
                             For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
                           type: string
-                        tags:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Tags used to select a subset of proxies by tags. Can only be used with kinds
-                            `MeshSubset` and `MeshServiceSubset`
-                          type: object
                       required:
                       - kind
                       type: object
@@ -9909,7 +8317,9 @@ rules:
   - apiGroups: # Gateway API
       - gateway.networking.k8s.io
     resources:
+      - grpcroutes
       - httproutes
+      - referencegrants
     verbs:
       - get
       - list
@@ -9930,25 +8340,8 @@ rules:
       - meshes
       - zones
       - zoneinsights
-      - zoneingresses
-      - zoneingressinsights
-      - zoneegresses
-      - zoneegressinsights
       - meshinsights
-      - serviceinsights
-      - proxytemplates
-      - ratelimits
-      - trafficpermissions
-      - trafficroutes
-      - timeouts
-      - retries
-      - circuitbreakers
-      - virtualoutbounds
       - containerpatches
-      - faultinjections
-      - healthchecks
-      - trafficlogs
-      - traffictraces
       - meshaccesslogs
       - meshcircuitbreakers
       - meshfaultinjections
@@ -10017,18 +8410,13 @@ rules:
       - create
       - patch
   - apiGroups:
-    # required by MeshGateway
+    # required to resolve the workload name behind a serviceless Pod
       - "apps"
     resources:
-      - deployments
       - replicasets
     verbs:
-      - create
-      - delete
       - get
       - list
-      - patch
-      - update
       - watch
   - apiGroups:
       - "batch"
@@ -10039,16 +8427,13 @@ rules:
       - list
       - watch
   - apiGroups:
-    # required by MeshGateway
       - ""
     resources:
       - services
     verbs:
       - get
-      - delete
       - list
       - watch
-      - create
       - update
       - patch
   - apiGroups:
@@ -10059,19 +8444,14 @@ rules:
       - get
       - patch
       - update
-  - apiGroups:
-    # Gateway API
+  - apiGroups: # Gateway API route status, used by the route reconcilers
       - gateway.networking.k8s.io
     resources:
-      - httproutes
+      - grpcroutes/status
     verbs:
-      - create
-      - delete
       - get
-      - list
       - patch
       - update
-      - watch
   - apiGroups:
       - gateway.networking.k8s.io
     resources:
@@ -10165,18 +8545,14 @@ rules:
       - pods
     verbs:
       - delete
-  - apiGroups:
+  - apiGroups: # Gateway API route status, used by the route reconcilers
       - gateway.networking.k8s.io
     resources:
-      - httproutes
+      - grpcroutes/status
     verbs:
-      - create
-      - delete
       - get
-      - list
       - patch
       - update
-      - watch
   - apiGroups:
       - gateway.networking.k8s.io
     resources:
@@ -10232,9 +8608,6 @@ spec:
       name: https-admission-server
       targetPort: 5443
       appProtocol: https
-    - port: 5676
-      name: mads-server
-      appProtocol: https
     - port: 5678
       name: dp-server
       appProtocol: https
@@ -10269,8 +8642,8 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: fd9d1d8386f97f2bd49e50f476520816168a1c9f60bbc43dec1347a64d239155
-        checksum/tls-secrets: e553765cc791cdd1dced7872505a2c7f6a1e034f9454ce4a107d9cc9a4f2b7c9
+        checksum/config: 1fa6f39d97a8aad47eff6f6670269d3333a30c2e107b0a9d14b2aa23e0f3bf24
+        checksum/tls-secrets: f6033fcf07311251d42af5ec4d088306bf0aa0300daf9ddcd142032744c4fdbd
       labels: 
         app: kuma-control-plane
         app.kubernetes.io/name: kuma
@@ -10314,6 +8687,10 @@ spec:
           image: "docker.io/kumahq/kuma-cp:0.0.1"
           imagePullPolicy: IfNotPresent
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
             readOnlyRootFilesystem: true
           env:
             - name: KUMA_API_SERVER_AUTHN_LOCALHOST_IS_ADMIN
@@ -10334,6 +8711,8 @@ spec:
               value: "/var/run/secrets/kuma.io/tls-cert/tls.key"
             - name: KUMA_INJECTOR_INIT_CONTAINER_IMAGE
               value: "docker.io/kumahq/kuma-init:0.0.1"
+            - name: KUMA_INJECTOR_INIT_CONTAINER_IMAGE_PULL_POLICY
+              value: "IfNotPresent"
             - name: KUMA_INJECTOR_INIT_CONTAINER_RESOURCES_LIMITS_CPU
               value: "0"
             - name: KUMA_INJECTOR_INIT_CONTAINER_RESOURCES_LIMITS_MEMORY
@@ -10361,7 +8740,7 @@ spec:
             - name: KUMA_MODE
               value: "zone"
             - name: KUMA_MONITORING_ASSIGNMENT_SERVER_ENABLED
-              value: "true"
+              value: "false"
             - name: KUMA_PLUGIN_POLICIES_ENABLED
               value: "meshaccesslogs,meshcircuitbreakers,meshfaultinjections,meshhealthchecks,meshhttproutes,meshloadbalancingstrategies,meshmetrics,meshpassthroughs,meshproxypatches,meshratelimits,meshretries,meshtcproutes,meshtimeouts,meshtlses,meshtraces,meshtrafficpermissions"
             - name: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_CERT_DIR
@@ -10378,6 +8757,10 @@ spec:
               value: "false"
             - name: KUMA_RUNTIME_KUBERNETES_INJECTOR_SIDECAR_CONTAINER_IMAGE
               value: "docker.io/kumahq/kuma-dp:0.0.1"
+            - name: KUMA_RUNTIME_KUBERNETES_INJECTOR_SIDECAR_CONTAINER_IMAGE_PULL_POLICY
+              value: "IfNotPresent"
+            - name: KUMA_RUNTIME_KUBERNETES_INJECTOR_TRANSPARENT_PROXY_CONFIGMAP_NAME
+              value: "kuma-transparent-proxy-config"
             - name: KUMA_STORE_KUBERNETES_SYSTEM_NAMESPACE
               value: "kuma-system"
             - name: KUMA_STORE_TYPE
@@ -10386,12 +8769,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
-            - name: GOMEMLIMIT
-              valueFrom:
-                resourceFieldRef:
-                  containerName: control-plane
-                  resource: limits.memory
-                  divisor: "1"
             - name: GOMAXPROCS
               valueFrom:
                 resourceFieldRef:
@@ -10495,12 +8872,7 @@ webhooks:
           - meshes
           - dataplanes
           - dataplaneinsights
-          - zoneingresses
-          - zoneingressinsights
-          - zoneegresses
-          - zoneegressinsights
-          - serviceinsights
-          - zone
+          - zones
           - zoneinsights
           - meshaccesslogs
           - meshcircuitbreakers
@@ -10553,18 +8925,6 @@ webhooks:
         operations:
           - CREATE
         resources:
-          - circuitbreakers
-          - faultinjections
-          - healthchecks
-          - proxytemplates
-          - ratelimits
-          - retries
-          - timeouts
-          - trafficlogs
-          - trafficpermissions
-          - trafficroutes
-          - traffictraces
-          - virtualoutbounds
           - meshaccesslogs
           - meshcircuitbreakers
           - meshfaultinjections
@@ -10728,19 +9088,8 @@ webhooks:
           - UPDATE
           - DELETE
         resources:
-          - circuitbreakers
           - dataplanes
-          - faultinjections
-          - healthchecks
           - meshes
-          - proxytemplates
-          - ratelimits
-          - retries
-          - trafficlogs
-          - trafficpermissions
-          - trafficroutes
-          - traffictraces
-          - virtualoutbounds
           - zones
           - containerpatches
           - meshaccesslogs

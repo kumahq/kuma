@@ -21,17 +21,19 @@ spec:
   targetRef:
     kind: Dataplane
     labels:
-      kuma.io/service: foo
+      app: foo
   to:
     - targetRef:
         kind: MeshService
-        name: foo
+        labels:
+          kuma.io/display-name: foo
       default:
         http:
           requestTimeout: 15s
     - targetRef:
         kind: MeshService
-        name: bar
+        labels:
+          kuma.io/display-name: bar
       default:
         http:
           requestTimeout: 20s

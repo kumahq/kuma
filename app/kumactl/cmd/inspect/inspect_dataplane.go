@@ -3,13 +3,15 @@ package inspect
 import (
 	"context"
 	"fmt"
-	"text/template"
+	"strings"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
+	api_common "github.com/kumahq/kuma/v3/api/openapi/types/common"
 	"github.com/kumahq/kuma/v3/app/kumactl/pkg/cmd"
-	api_server_types "github.com/kumahq/kuma/v3/pkg/api-server/types"
+	"github.com/kumahq/kuma/v3/app/kumactl/pkg/output"
+	"github.com/kumahq/kuma/v3/app/kumactl/pkg/output/printers"
 	kuma_cmd "github.com/kumahq/kuma/v3/pkg/cmd"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
@@ -23,44 +25,7 @@ const (
 	InspectionConfig         = "config"
 )
 
-var dataplaneInspectTemplate = `{{ with IsSidecar . }}{{ range $num, $item := .Items }}{{ .AttachmentEntry | FormatAttachment }}:
-{{ range $typ, $policies := .MatchedPolicies }}  {{ $typ }}
-    {{ range $policies }}{{ .Name }}
-{{ end }}{{ end }}
-{{ end }}{{ end }}{{ with IsGateway . }}MESHGATEWAY:
-{{ range $typ, $policy := .Policies }}  {{ $typ }}
-    {{ .Name }}
-{{ end }}
-{{ range .Listeners }}LISTENER ({{ .Protocol }}:{{ .Port }}):
-{{ range .Hosts }}  {{ .HostName }}:
-{{ range .Routes }}    ROUTE {{ .Route }}:
-{{ range .Destinations }}      {{ FormatTags .Tags }}:
-{{ range $typ, $policy := .Policies }}        {{ $typ }}
-          {{ .Name }}
-{{ end }}
-{{ end }}{{ end }}{{ end }}{{ end }}{{ end }}`
-
 func newInspectDataplaneCmd(pctx *cmd.RootContext) *cobra.Command {
-	tmpl, err := template.New("dataplane_inspect").Funcs(template.FuncMap{
-		"IsSidecar": func(e api_server_types.DataplaneInspectResponse) *api_server_types.DataplaneInspectEntryList {
-			if concrete, ok := e.DataplaneInspectResponseKind.(*api_server_types.DataplaneInspectEntryList); ok {
-				return concrete
-			}
-			return nil
-		},
-		"IsGateway": func(e api_server_types.DataplaneInspectResponse) *api_server_types.GatewayDataplaneInspectResult {
-			if concrete, ok := e.DataplaneInspectResponseKind.(*api_server_types.GatewayDataplaneInspectResult); ok {
-				return concrete
-			}
-			return nil
-		},
-		"FormatAttachment": attachmentToStr(true),
-		"FormatTags":       tagsToStr(true),
-	}).Parse(dataplaneInspectTemplate)
-	if err != nil {
-		panic("unable to parse template")
-	}
-	var configDump bool
 	var includeEDS bool
 	var inspectionType string
 	var shadow bool
@@ -72,10 +37,6 @@ func newInspectDataplaneCmd(pctx *cmd.RootContext) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
-			if configDump {
-				inspectionType = InspectionTypeConfigDump
-			}
-
 			if shadow && inspectionType != InspectionConfig {
 				return errors.New("flag '--shadow' can be used only when '--type=config'")
 			}
@@ -99,11 +60,30 @@ func newInspectDataplaneCmd(pctx *cmd.RootContext) *cobra.Command {
 					return errors.Wrap(err, "failed to create a dataplane inspect client")
 				}
 
-				entryList, err := client.InspectPolicies(context.Background(), pctx.CurrentMesh(), name)
+				policies, err := client.InspectPolicies(context.Background(), pctx.CurrentMesh(), name)
 				if err != nil {
 					return err
 				}
-				return tmpl.Execute(cmd.OutOrStdout(), entryList)
+				format := output.Format(pctx.InspectContext.Args.OutputFormat)
+				return printers.GenericPrint(format, policies, printers.Table{
+					Headers: []string{"Kind", "Origins"},
+					RowForItem: func(i int, container any) ([]string, error) {
+						list, ok := container.(api_common.PoliciesList)
+						if !ok {
+							return nil, errors.Errorf("unexpected container type %T, expected %T", container, api_common.PoliciesList{})
+						}
+						items := list.Policies
+						if i >= len(items) {
+							return nil, nil
+						}
+						itm := items[i]
+						origins := make([]string, len(itm.Origins))
+						for j, origin := range itm.Origins {
+							origins[j] = origin.Kri
+						}
+						return []string{itm.Kind, strings.Join(origins, ",")}, nil
+					},
+				}, cmd.OutOrStdout())
 			case InspectionTypeConfigDump:
 				bytes, err := client.ConfigDump(context.Background(), resourceKey, includeEDS)
 				if err != nil {
@@ -138,8 +118,6 @@ func newInspectDataplaneCmd(pctx *cmd.RootContext) *cobra.Command {
 		},
 	}
 	cmd.PersistentFlags().StringVar(&inspectionType, "type", InspectionTypePolicies, kuma_cmd.UsageOptions("inspection type", InspectionTypePolicies, InspectionTypeConfigDump, InspectionTypeStats, InspectionTypeClusters, InspectionConfig))
-	cmd.PersistentFlags().BoolVar(&configDump, "config-dump", false, "if set then the command returns envoy config dump for provided dataplane")
-	_ = cmd.PersistentFlags().MarkDeprecated("config-dump", "use --type=config-dump")
 	cmd.PersistentFlags().BoolVar(&includeEDS, "include-eds", false, "include EDS when dumping envoy config for dataplane")
 	cmd.PersistentFlags().StringVarP(&pctx.Args.Mesh, "mesh", "m", "default", "mesh to use")
 	cmd.PersistentFlags().BoolVar(&shadow, "shadow", false, "when computing XDS config the CP takes into account policies with 'kuma.io/effect: shadow' label")

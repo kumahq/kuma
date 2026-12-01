@@ -20,13 +20,11 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	unified_naming "github.com/kumahq/kuma/v3/pkg/core/naming/unified-naming"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/system_names"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 	clusters_v3 "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters/v3"
-	"github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
 	"github.com/kumahq/kuma/v3/pkg/xds/envoy/tls"
 )
 
@@ -38,22 +36,16 @@ func RegisterBootstrapCluster(c string) string {
 }
 
 var (
-	adsClusterName                 = RegisterBootstrapCluster(names.GetAdsClusterName())
-	accessLogSinkClusterName       = RegisterBootstrapCluster(names.GetAccessLogSinkClusterName())
 	systemAdsClusterName           = RegisterBootstrapCluster(system_names.MustBeSystemName("ads"))
 	systemAccessLogSinkClusterName = RegisterBootstrapCluster(system_names.MustBeSystemName("access_log_sink"))
 )
 
-func genConfig(parameters configParameters, enableReloadableTokens bool, meshResource *core_mesh.MeshResource) (*envoy_bootstrap_v3.Bootstrap, error) {
-	getNameOrDefault := system_names.GetNameOrDefault(
-		unified_naming.Enabled(&core_xds.DataplaneMetadata{Features: parameters.Features}, meshResource),
-	)
-
+func genConfig(parameters configParameters, enableReloadableTokens bool, _ *core_mesh.MeshResource) (*envoy_bootstrap_v3.Bootstrap, error) {
 	staticClusters, err := buildStaticClusters(
 		parameters,
 		enableReloadableTokens,
-		getNameOrDefault(systemAdsClusterName, adsClusterName),
-		getNameOrDefault(systemAccessLogSinkClusterName, accessLogSinkClusterName),
+		systemAdsClusterName,
+		systemAccessLogSinkClusterName,
 	)
 	if err != nil {
 		return nil, err
@@ -114,6 +106,7 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, meshRes
 			Layers: runtimeLayers,
 		},
 		StatsConfig: &envoy_metrics_v3.StatsConfig{
+			// Envoy runs a regex tag (std::regex) on every stat name unless the regex starts with "^<token>\.", so scope tags to a root token
 			StatsTags: []*envoy_metrics_v3.TagSpecifier{
 				{
 					TagName:  "name",
@@ -121,23 +114,28 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, meshRes
 				},
 				{
 					TagName:  "status",
-					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^grpc.*streams_closed(_([0-9]+))"},
-				},
-				{
-					TagName:  "kafka_name",
-					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^kafka(\\.(\\S*[0-9]))\\."},
-				},
-				{
-					TagName:  "kafka_type",
-					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^kafka\\..*\\.(.*?(?=_duration|$))"},
+					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^grpc\\..*streams_closed(_([0-9]+))"},
 				},
 				{
 					TagName:  "worker",
-					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "(worker_([0-9]+)\\.)"},
+					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^listener\\..*?(worker_([0-9]+)\\.)"},
 				},
 				{
-					TagName:  "listener",
-					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "((.+?)\\.)rbac\\."},
+					TagName:  "worker",
+					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^listener_manager\\..*?(worker_([0-9]+)\\.)"},
+				},
+				{
+					TagName:  "worker",
+					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^server\\..*?(worker_([0-9]+)\\.)"},
+				},
+				{
+					TagName:  "worker",
+					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^thread_local_cluster_manager\\..*?(worker_([0-9]+)\\.)"},
+				},
+				{
+					TagName: "listener",
+					// no root token (network RBAC stats start with the listener stat prefix), "^" at least avoids a quadratic retry at every offset
+					TagValue: &envoy_metrics_v3.TagSpecifier_Regex{Regex: "^((.+?)\\.)rbac\\."},
 				},
 			},
 		},
@@ -157,7 +155,7 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, meshRes
 				TransportApiVersion:       envoy_core_v3.ApiVersion_V3,
 				SetNodeOnFirstMessageOnly: true,
 				GrpcServices: []*envoy_core_v3.GrpcService{
-					buildGrpcService(parameters, enableReloadableTokens, getNameOrDefault(systemAdsClusterName, adsClusterName)),
+					buildGrpcService(parameters, enableReloadableTokens, systemAdsClusterName),
 				},
 			},
 		},
@@ -185,7 +183,7 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, meshRes
 		},
 	}
 	for _, r := range res.StaticResources.Clusters {
-		if r.Name == getNameOrDefault(systemAdsClusterName, adsClusterName) {
+		if r.Name == systemAdsClusterName {
 			transport := &envoy_tls.UpstreamTlsContext{
 				Sni: parameters.XdsHost,
 				CommonTlsContext: &envoy_tls.CommonTlsContext{
@@ -217,7 +215,7 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, meshRes
 			TransportApiVersion:       envoy_core_v3.ApiVersion_V3,
 			SetNodeOnFirstMessageOnly: true,
 			GrpcServices: []*envoy_core_v3.GrpcService{
-				buildGrpcService(parameters, enableReloadableTokens, getNameOrDefault(systemAdsClusterName, adsClusterName)),
+				buildGrpcService(parameters, enableReloadableTokens, systemAdsClusterName),
 			},
 		}
 	}

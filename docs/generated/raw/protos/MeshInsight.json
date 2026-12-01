@@ -8,13 +8,6 @@
                     "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DataplaneStat",
                     "additionalProperties": true
                 },
-                "policies": {
-                    "additionalProperties": {
-                        "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.PolicyStat",
-                        "additionalProperties": true
-                    },
-                    "type": "object"
-                },
                 "dpVersions": {
                     "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DpVersions",
                     "additionalProperties": true
@@ -23,14 +16,6 @@
                     "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.MTLS",
                     "additionalProperties": true,
                     "description": "mTLS statistics"
-                },
-                "services": {
-                    "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.ServiceStat",
-                    "additionalProperties": true
-                },
-                "dataplanesByType": {
-                    "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DataplanesByType",
-                    "additionalProperties": true
                 },
                 "resources": {
                     "additionalProperties": {
@@ -64,30 +49,6 @@
             "type": "object",
             "title": "Dataplane Stat",
             "description": "DataplaneStat defines statistic specifically for Dataplane"
-        },
-        "kuma.mesh.v1alpha1.MeshInsight.DataplanesByType": {
-            "properties": {
-                "standard": {
-                    "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DataplaneStat",
-                    "additionalProperties": true
-                },
-                "gateway": {
-                    "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DataplaneStat",
-                    "additionalProperties": true
-                },
-                "gatewayBuiltin": {
-                    "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DataplaneStat",
-                    "additionalProperties": true
-                },
-                "gatewayDelegated": {
-                    "$ref": "#/definitions/kuma.mesh.v1alpha1.MeshInsight.DataplaneStat",
-                    "additionalProperties": true
-                }
-            },
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Dataplanes By Type",
-            "description": "DataplanesByType defines statistics splitted by dataplane types"
         },
         "kuma.mesh.v1alpha1.MeshInsight.DpVersions": {
             "properties": {
@@ -136,17 +97,6 @@
             "type": "object",
             "title": "MTLS"
         },
-        "kuma.mesh.v1alpha1.MeshInsight.PolicyStat": {
-            "properties": {
-                "total": {
-                    "type": "integer"
-                }
-            },
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Policy Stat",
-            "description": "PolicyStat defines statistic for all policies in general Deprecated: use resources"
-        },
         "kuma.mesh.v1alpha1.MeshInsight.ResourceStat": {
             "properties": {
                 "total": {
@@ -156,23 +106,6 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Resource Stat"
-        },
-        "kuma.mesh.v1alpha1.MeshInsight.ServiceStat": {
-            "properties": {
-                "total": {
-                    "type": "integer"
-                },
-                "internal": {
-                    "type": "integer"
-                },
-                "external": {
-                    "type": "integer"
-                }
-            },
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Service Stat",
-            "description": "ServiceStat defines statistics of mesh services"
         }
     }
 }

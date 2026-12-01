@@ -12,6 +12,7 @@ import (
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
@@ -39,11 +40,11 @@ type DataplaneLifecycle struct {
 	deregistrationDelay time.Duration
 	cpInstanceID        string
 	cacheExpirationTime time.Duration
+	cp                  resource_labels.ControlPlane
 }
 
 type proxyInfo struct {
 	mtx       sync.Mutex
-	proxyType mesh_proto.ProxyType
 	connected bool
 	deleted   bool
 }
@@ -57,6 +58,7 @@ func NewDataplaneLifecycle(
 	deregistrationDelay time.Duration,
 	cpInstanceID string,
 	cacheExpirationTime time.Duration,
+	cp resource_labels.ControlPlane,
 ) *DataplaneLifecycle {
 	return &DataplaneLifecycle{
 		resManager:          resManager,
@@ -66,15 +68,32 @@ func NewDataplaneLifecycle(
 		deregistrationDelay: deregistrationDelay,
 		cpInstanceID:        cpInstanceID,
 		cacheExpirationTime: cacheExpirationTime,
+		cp:                  cp,
 	}
 }
 
 func (d *DataplaneLifecycle) OnProxyConnected(streamID core_xds.StreamID, proxyKey core_model.ResourceKey, ctx context.Context, md core_xds.DataplaneMetadata) error {
+	// Legacy ZoneIngress/ZoneEgress proxies are no longer supported. Reject them here,
+	// before registration and before the watchdog and the status sink start treating
+	// them as a Dataplane.
+	if pt := md.GetProxyType(); pt != mesh_proto.DataplaneProxyType {
+		return errors.Errorf("unsupported proxy type %q, only %q is supported", pt, mesh_proto.DataplaneProxyType)
+	}
 	if md.Resource == nil {
 		return nil
 	}
 	if err := d.validateProxyKey(proxyKey, md.Resource); err != nil {
 		return err
+	}
+	if verr := resource_labels.Validate(resource_labels.Write{
+		Descriptor:  md.Resource.Descriptor(),
+		Spec:        md.Resource.GetSpec(),
+		Namespace:   resource_labels.UnsetNamespace,
+		Mesh:        md.Resource.GetMeta().GetMesh(),
+		DisplayName: md.Resource.GetMeta().GetName(),
+		Labels:      md.Resource.GetMeta().GetLabels(),
+	}, d.cp); verr.HasViolations() {
+		return errors.Wrap(&verr, "invalid labels of the proxy resource passed in kuma-dp run")
 	}
 	return d.register(ctx, streamID, proxyKey, md)
 }
@@ -102,14 +121,11 @@ func (d *DataplaneLifecycle) register(
 	md core_xds.DataplaneMetadata,
 ) error {
 	log := lifecycleLog.
-		WithValues("proxyType", md.GetProxyType()).
 		WithValues("proxyKey", proxyKey).
 		WithValues("streamID", streamID).
 		WithValues("resource", md.Resource)
 
-	info, loaded := d.proxyInfos.LoadOrStore(proxyKey, &proxyInfo{
-		proxyType: md.GetProxyType(),
-	})
+	info, loaded := d.proxyInfos.LoadOrStore(proxyKey, &proxyInfo{})
 
 	info.mtx.Lock()
 	defer info.mtx.Unlock()
@@ -121,7 +137,7 @@ func (d *DataplaneLifecycle) register(
 
 	log.Info("register proxy")
 
-	err := manager.Upsert(ctx, d.resManager, core_model.MetaToResourceKey(md.Resource.GetMeta()), proxyResource(md.GetProxyType()), func(existing core_model.Resource) error {
+	err := manager.Upsert(ctx, d.resManager, core_model.MetaToResourceKey(md.Resource.GetMeta()), core_mesh.NewDataplaneResource(), func(existing core_model.Resource) error {
 		if err := d.validateUpsert(ctx, md.Resource); err != nil {
 			return errors.Wrap(err, "you are trying to override existing proxy to which you don't have an access.")
 		}
@@ -163,11 +179,9 @@ func (d *DataplaneLifecycle) deregister(
 	}
 
 	info.connected = false
-	proxyType := info.proxyType
 	info.mtx.Unlock()
 
 	log := lifecycleLog.
-		WithValues("proxyType", proxyType).
 		WithValues("proxyKey", proxyKey).
 		WithValues("streamID", streamID)
 
@@ -188,7 +202,7 @@ func (d *DataplaneLifecycle) deregister(
 		return
 	}
 
-	connected, err := d.proxyConnectedToAnotherCP(ctx, proxyType, proxyKey, log)
+	connected, err := d.proxyConnectedToAnotherCP(ctx, proxyKey, log)
 	if err != nil {
 		log.Error(err, "could not check if proxy connected to another CP")
 		return
@@ -196,7 +210,7 @@ func (d *DataplaneLifecycle) deregister(
 
 	if !connected {
 		log.Info("deregister proxy")
-		if err := d.resManager.Delete(ctx, proxyResource(proxyType), store.DeleteBy(proxyKey)); err != nil {
+		if err := d.resManager.Delete(ctx, core_mesh.NewDataplaneResource(), store.DeleteBy(proxyKey)); err != nil {
 			log.Error(err, "could not unregister proxy")
 		}
 	}
@@ -206,8 +220,9 @@ func (d *DataplaneLifecycle) deregister(
 }
 
 // validateUpsert checks if a new data plane proxy can replace the old one.
-// We cannot just upsert a new data plane proxy over the old one, because if you generate token bound to mesh + kuma.io/service
-// then you would be able to just replace any other data plane proxy in the system.
+// We cannot just upsert a new data plane proxy over the old one, because if you generate a
+// token bound to mesh + tag, then you would be able to just replace any other data plane
+// proxy in the system.
 // Ideally, when starting a new data plane proxy, the old one should be deleted, so we could do Create instead of Upsert, but this may not be the case.
 // For example, if you spin down CP, then DP, then start CP, the old DP is still there for a couple of minutes (see pkg/gc).
 // We could check if Dataplane is identical, but CP may alter Dataplane resource after is connected.
@@ -222,7 +237,8 @@ func (d *DataplaneLifecycle) validateUpsert(ctx context.Context, existing core_m
 	if err != nil {
 		return err
 	}
-	return d.authenticator.Authenticate(ctx, existing, credential)
+	_, err = d.authenticator.Authenticate(ctx, existing, credential)
+	return err
 }
 
 func (d *DataplaneLifecycle) validateProxyKey(proxyKey core_model.ResourceKey, proxyResource core_model.Resource) error {
@@ -234,11 +250,10 @@ func (d *DataplaneLifecycle) validateProxyKey(proxyKey core_model.ResourceKey, p
 
 func (d *DataplaneLifecycle) proxyConnectedToAnotherCP(
 	ctx context.Context,
-	pt mesh_proto.ProxyType,
 	key core_model.ResourceKey,
 	log logr.Logger,
 ) (bool, error) {
-	insight := proxyInsight(pt)
+	insight := core_mesh.NewDataplaneInsightResource()
 
 	err := d.resManager.Get(ctx, insight, store.GetBy(key))
 	switch {
@@ -261,30 +276,4 @@ func (d *DataplaneLifecycle) proxyConnectedToAnotherCP(
 	}
 
 	return false, nil
-}
-
-func proxyResource(pt mesh_proto.ProxyType) core_model.Resource {
-	switch pt {
-	case mesh_proto.DataplaneProxyType:
-		return core_mesh.NewDataplaneResource()
-	case mesh_proto.IngressProxyType:
-		return core_mesh.NewZoneIngressResource()
-	case mesh_proto.EgressProxyType:
-		return core_mesh.NewZoneEgressResource()
-	default:
-		return nil
-	}
-}
-
-func proxyInsight(pt mesh_proto.ProxyType) core_model.Resource {
-	switch pt {
-	case mesh_proto.DataplaneProxyType:
-		return core_mesh.NewDataplaneInsightResource()
-	case mesh_proto.IngressProxyType:
-		return core_mesh.NewZoneIngressInsightResource()
-	case mesh_proto.EgressProxyType:
-		return core_mesh.NewZoneEgressInsightResource()
-	default:
-		return nil
-	}
 }

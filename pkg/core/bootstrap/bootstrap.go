@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/url"
 
 	"github.com/pkg/errors"
 
@@ -11,6 +12,7 @@ import (
 	kuma_cp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	"github.com/kumahq/kuma/v3/pkg/config/core/resources/store"
+	"github.com/kumahq/kuma/v3/pkg/config/multizone"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/access"
 	config_manager "github.com/kumahq/kuma/v3/pkg/core/config/manager"
@@ -20,8 +22,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/managers/apis/dataplaneinsight"
 	mesh_managers "github.com/kumahq/kuma/v3/pkg/core/managers/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/managers/apis/zone"
-	"github.com/kumahq/kuma/v3/pkg/core/managers/apis/zoneegressinsight"
-	"github.com/kumahq/kuma/v3/pkg/core/managers/apis/zoneingressinsight"
 	"github.com/kumahq/kuma/v3/pkg/core/managers/apis/zoneinsight"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
 	resources_access "github.com/kumahq/kuma/v3/pkg/core/resources/access"
@@ -45,6 +45,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/intercp"
 	"github.com/kumahq/kuma/v3/pkg/intercp/catalog"
 	"github.com/kumahq/kuma/v3/pkg/intercp/envoyadmin"
+	kds_auth "github.com/kumahq/kuma/v3/pkg/kds/auth"
 	kds_context "github.com/kumahq/kuma/v3/pkg/kds/context"
 	kds_envoyadmin "github.com/kumahq/kuma/v3/pkg/kds/envoyadmin"
 	"github.com/kumahq/kuma/v3/pkg/metrics"
@@ -60,7 +61,6 @@ import (
 	mesh_cache "github.com/kumahq/kuma/v3/pkg/xds/cache/mesh"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	xds_runtime "github.com/kumahq/kuma/v3/pkg/xds/runtime"
-	"github.com/kumahq/kuma/v3/pkg/xds/secrets"
 	xds_server "github.com/kumahq/kuma/v3/pkg/xds/server"
 )
 
@@ -115,7 +115,7 @@ func buildRuntime(appCtx context.Context, cfg kuma_cp.Config) (core_runtime.Runt
 
 	builder.WithResourceValidators(core_runtime.ResourceValidators{
 		Dataplane: dataplane.NewMembershipValidator(),
-		Mesh:      mesh_managers.NewMeshValidator(builder.CaManagers(), builder.ResourceStore()),
+		Mesh:      mesh_managers.NewMeshValidator(builder.ResourceStore()),
 	})
 
 	if err := initializeResourceManager(cfg, builder); err != nil { //nolint:contextcheck
@@ -124,9 +124,6 @@ func buildRuntime(appCtx context.Context, cfg kuma_cp.Config) (core_runtime.Runt
 
 	builder.WithDataSourceLoader(datasource.NewDataSourceLoader(builder.ReadOnlyResourceManager()))
 
-	if err := initializeCaManagers(builder); err != nil {
-		return nil, err
-	}
 	if err := initializeIdentityProviders(builder); err != nil {
 		return nil, err
 	}
@@ -136,12 +133,7 @@ func buildRuntime(appCtx context.Context, cfg kuma_cp.Config) (core_runtime.Runt
 
 	builder.WithLookupIP(lookup.CachedLookupIP(net.LookupIP, cfg.General.DNSCacheTTL.Duration))
 	builder.WithAPIManager(customization.NewAPIList())
-	caProvider, err := secrets.NewCaProvider(builder.CaManagers(), builder.Metrics())
-	if err != nil {
-		return nil, err
-	}
-	builder.WithCAProvider(caProvider)
-	dpServer, err := server.NewDpServer(*cfg.DpServer, builder.Metrics(), func(writer http.ResponseWriter, request *http.Request) bool {
+	dpServer, err := server.NewDpServer(*cfg.DpServer, builder.Metrics(), builder.CertWatchers(), func(writer http.ResponseWriter, request *http.Request) bool {
 		return true
 	})
 	if err != nil {
@@ -149,7 +141,10 @@ func buildRuntime(appCtx context.Context, cfg kuma_cp.Config) (core_runtime.Runt
 	}
 	builder.WithDpServer(dpServer)
 	resourceManager := builder.ResourceManager()
-	kdsContext := kds_context.DefaultContext(appCtx, resourceManager, cfg)
+	kdsContext := kds_context.DefaultContext(appCtx, builder.ReadOnlyResourceManager(), cfg)
+	if err := configureKDSAuth(kdsContext, builder.ReadOnlyResourceManager(), cfg); err != nil {
+		return nil, errors.Wrap(err, "could not configure KDS authentication")
+	}
 	builder.WithKDSContext(kdsContext)
 	builder.WithInterCPClientPool(intercp.DefaultClientPool(int(cfg.Multizone.Global.KDS.MaxMsgSize)))
 
@@ -169,7 +164,6 @@ func buildRuntime(appCtx context.Context, cfg kuma_cp.Config) (core_runtime.Runt
 	} else {
 		builder.WithEnvoyAdminClient(admin.NewEnvoyAdminClient(
 			resourceManager,
-			builder.CaManagers(),
 			builder.Config().GetEnvoyAdminPort(),
 		))
 	}
@@ -230,6 +224,9 @@ func buildRuntime(appCtx context.Context, cfg kuma_cp.Config) (core_runtime.Runt
 func logWarnings(config kuma_cp.Config) {
 	if config.ApiServer.Authn.LocalhostIsAdmin {
 		log.Info("WARNING: you can access Control Plane API as admin by sending requests from the same machine where Control Plane runs. To increase security, it is recommended to extract admin credentials and set KUMA_API_SERVER_AUTHN_LOCALHOST_IS_ADMIN to false.")
+	}
+	if !config.Defaults.IsOutboundRestricted() {
+		log.Info("WARNING: KUMA_DEFAULTS_RESTRICT_OUTBOUND is disabled. Data plane proxies without reachableBackends can send traffic to every destination in the mesh and receive configuration for all of them, which increases control plane and proxy CPU and memory usage in large meshes. Data plane proxies without MeshPassthrough can send traffic to any address outside the mesh. To increase security and performance, define reachableBackends on data plane proxies, use MeshPassthrough or MeshExternalService for external traffic, and set KUMA_DEFAULTS_RESTRICT_OUTBOUND to true.")
 	}
 }
 
@@ -362,26 +359,13 @@ func initializeConfigStore(cfg kuma_cp.Config, builder *core_runtime.Builder) er
 
 func initializeGlobalInsightService(cfg kuma_cp.Config, builder *core_runtime.Builder) {
 	globalInsightService := globalinsight.NewDefaultGlobalInsightService(builder.ResourceStore())
-	if cfg.Store.Cache.Enabled {
-		globalInsightService = globalinsight.NewCachedGlobalInsightService(
-			globalInsightService,
-			builder.Tenants(),
-			cfg.Store.Cache.ExpirationTime.Duration,
-		)
-	}
+	globalInsightService = globalinsight.NewCachedGlobalInsightService(
+		globalInsightService,
+		builder.Tenants(),
+		cfg.Store.Cache.ExpirationTime.Duration,
+	)
 
 	builder.WithGlobalInsightService(globalInsightService)
-}
-
-func initializeCaManagers(builder *core_runtime.Builder) error {
-	for pluginName, caPlugin := range core_plugins.Plugins().CaPlugins() {
-		caManager, err := caPlugin.NewCaManager(builder, nil)
-		if err != nil {
-			return errors.Wrapf(err, "could not create CA manager for plugin %q", pluginName)
-		}
-		builder.WithCaManager(string(pluginName), caManager)
-	}
-	return nil
 }
 
 func initializeIdentityProviders(builder *core_runtime.Builder) error {
@@ -418,7 +402,6 @@ func initializeResourceManager(cfg kuma_cp.Config, builder *core_runtime.Builder
 		mesh_managers.NewMeshManager(
 			builder.ResourceStore(),
 			customizableManager,
-			builder.CaManagers(),
 			registry.Global(),
 			builder.ResourceValidators().Mesh,
 			builder.Extensions(),
@@ -453,16 +436,6 @@ func initializeResourceManager(cfg kuma_cp.Config, builder *core_runtime.Builder
 		zoneinsight.NewZoneInsightManager(builder.ResourceStore(), builder.Config().Metrics.Zone),
 	)
 
-	customizableManager.Customize(
-		mesh.ZoneIngressInsightType,
-		zoneingressinsight.NewZoneIngressInsightManager(builder.ResourceStore(), builder.Config().Metrics.Dataplane),
-	)
-
-	customizableManager.Customize(
-		mesh.ZoneEgressInsightType,
-		zoneegressinsight.NewZoneEgressInsightManager(builder.ResourceStore(), builder.Config().Metrics.Dataplane),
-	)
-
 	var cipher secret_cipher.Cipher
 	switch cfg.Store.Type {
 	case store.KubernetesStore:
@@ -472,16 +445,9 @@ func initializeResourceManager(cfg kuma_cp.Config, builder *core_runtime.Builder
 	default:
 		return errors.Errorf("unknown store type %s", cfg.Store.Type)
 	}
-	var secretValidator secret_manager.SecretValidator
-	if cfg.IsFederatedZoneCP() {
-		secretValidator = secret_manager.ValidateDelete(func(ctx context.Context, secretName string, secretMesh string) error { return nil })
-	} else {
-		secretValidator = secret_manager.NewSecretValidator(builder.CaManagers(), builder.ResourceStore())
-	}
-
 	customizableManager.Customize(
 		system.SecretType,
-		secret_manager.NewSecretManager(builder.SecretStore(), cipher, secretValidator, cfg.Store.UnsafeDelete),
+		secret_manager.NewSecretManager(builder.SecretStore(), cipher),
 	)
 
 	customizableManager.Customize(
@@ -491,20 +457,16 @@ func initializeResourceManager(cfg kuma_cp.Config, builder *core_runtime.Builder
 
 	builder.WithResourceManager(customizableManager)
 
-	if builder.Config().Store.Cache.Enabled {
-		cachedManager, err := core_manager.NewCachedManager(
-			customizableManager,
-			builder.Config().Store.Cache.ExpirationTime.Duration,
-			builder.Metrics(),
-			builder.Tenants(),
-		)
-		if err != nil {
-			return err
-		}
-		builder.WithReadOnlyResourceManager(cachedManager)
-	} else {
-		builder.WithReadOnlyResourceManager(customizableManager)
+	cachedManager, err := core_manager.NewCachedManager(
+		customizableManager,
+		builder.Config().Store.Cache.ExpirationTime.Duration,
+		builder.Metrics(),
+		builder.Tenants(),
+	)
+	if err != nil {
+		return err
 	}
+	builder.WithReadOnlyResourceManager(cachedManager)
 	return nil
 }
 
@@ -513,16 +475,20 @@ func initializeConfigManager(builder *core_runtime.Builder) {
 }
 
 func initializeMeshCache(builder *core_runtime.Builder) error {
-	var mcbOpts []xds_context.MeshContextBuilderOption
+	mcbOpts := []xds_context.MeshContextBuilderOption{
+		xds_context.WithRestrictOutbound(builder.Config().Defaults.IsOutboundRestricted()),
+	}
 	if builder.Config().XdsServer.PolicyMatchingCacheSize > 0 {
 		mcbOpts = append(mcbOpts, xds_context.WithPolicyMatchingHash())
+	}
+	if builder.Config().Mode == config_core.Global {
+		mcbOpts = append(mcbOpts, xds_context.WithoutAddressResolution())
 	}
 	meshContextBuilder := xds_context.NewMeshContextBuilder(
 		builder.ReadOnlyResourceManager(),
 		xds_server.MeshResourceTypes(),
 		builder.LookupIP(),
 		builder.Config().Multizone.Zone.Name,
-		builder.CAProvider(),
 		mcbOpts...,
 	)
 
@@ -546,10 +512,39 @@ func initializeTokenIssuers(builder *core_runtime.Builder) {
 	} else {
 		issuers.DataplaneToken = issuer.DisabledIssuer{}
 	}
-	if builder.Config().DpServer.Authn.ZoneProxy.ZoneToken.EnableIssuer {
+	if builder.Config().Multizone.Global.KDS.Auth.ZoneToken.EnableIssuer {
 		issuers.ZoneToken = builtin.NewZoneTokenIssuer(builder.ResourceManager())
 	} else {
 		issuers.ZoneToken = zone2.DisabledIssuer{}
 	}
 	builder.WithTokenIssuers(issuers)
+}
+
+func configureKDSAuth(kdsContext *kds_context.Context, resManager core_manager.ReadOnlyResourceManager, cfg kuma_cp.Config) error {
+	switch cfg.Mode {
+	case config_core.Global:
+		authCfg := cfg.Multizone.Global.KDS.Auth
+		if authCfg.Type != multizone.KDSAuthZoneToken {
+			return nil
+		}
+		validator, err := builtin.NewZoneTokenValidator(resManager, cfg.Store.Type, authCfg.ZoneToken.Validator)
+		if err != nil {
+			return err
+		}
+		return kdsContext.RegisterZoneAuthenticator(multizone.KDSAuthZoneToken, kds_auth.NewZoneTokenAuthenticator(validator))
+	case config_core.Zone:
+		authCfg := cfg.Multizone.Zone.KDS.Auth
+		if !authCfg.HasToken() || !cfg.IsFederatedZoneCP() {
+			return nil
+		}
+		if u, err := url.Parse(cfg.Multizone.Zone.GlobalAddress); err == nil && u.Scheme != "grpcs" {
+			return errors.New("zone token cannot be sent over a plaintext connection. Use grpcs scheme in multizone.zone.globalAddress")
+		}
+		// fail on startup instead of on the first KDS stream
+		if _, err := authCfg.LoadToken(); err != nil {
+			return err
+		}
+		kdsContext.ZoneCredentials = kds_auth.NewTokenCredentials(authCfg.LoadToken, true)
+	}
+	return nil
 }

@@ -2,11 +2,15 @@ package readiness
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/kumahq/kuma/v3/app/kuma-dp/pkg/dataplane/httpclient"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/runtime/component"
+	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 )
 
 const (
@@ -26,18 +31,113 @@ const (
 	dnsConfigGateTimeout = 15 * time.Second
 )
 
+// IdentityGate checks that Envoy loaded the identity certificate selected by the control plane.
+type IdentityGate struct {
+	client http.Client
+	config atomic.Pointer[core_xds.IdentityReadinessConfig]
+}
+
+// NewIdentityGate creates an identity readiness gate backed by an Envoy Unix listener.
+func NewIdentityGate(socketPath string) *IdentityGate {
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	return &IdentityGate{client: http.Client{
+		Timeout: 3 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", socketPath)
+			},
+			DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true, // #nosec G402 -- local sentinel; peer certificate is checked below
+				MinVersion:         tls.VersionTLS12,
+			},
+		},
+	}}
+}
+
+// OnChange updates the identity certificate required for readiness.
+func (g *IdentityGate) OnChange(_ context.Context, reader io.Reader) error {
+	config := &core_xds.IdentityReadinessConfig{}
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(config); err != nil {
+		return err
+	}
+	g.config.Store(config)
+	return nil
+}
+
+// Ready reports whether Envoy serves the expected, unexpired identity certificate.
+func (g *IdentityGate) Ready(ctx context.Context) (bool, error) {
+	config := g.config.Load()
+	if config == nil {
+		return false, nil
+	}
+	if !config.Required {
+		return true, nil
+	}
+	if config.ExpirationTime != nil && !time.Now().Before(*config.ExpirationTime) {
+		return false, errors.New("identity certificate expired")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://localhost/ready", http.NoBody)
+	if err != nil {
+		return false, err
+	}
+	resp, err := g.client.Do(req) // #nosec G704 -- fixed URL over the generated Envoy Unix listener
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("identity listener returned status %d", resp.StatusCode)
+	}
+	if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+		return false, errors.New("identity listener did not present a certificate")
+	}
+	certificate := resp.TLS.PeerCertificates[0]
+	now := time.Now()
+	if now.Before(certificate.NotBefore) || !now.Before(certificate.NotAfter) {
+		return false, errors.New("identity listener presented an invalid certificate")
+	}
+	if config.CertificateHash != "" {
+		hash := sha256.Sum256(certificate.Raw)
+		if fmt.Sprintf("%x", hash) != config.CertificateHash {
+			return false, errors.New("identity listener presented a stale certificate")
+		}
+	}
+	return true, nil
+}
+
+// EnvoyAdmin locates the Envoy admin interface. SocketPath is set when admin
+// runs over a Unix domain socket, otherwise Address and Port are.
+type EnvoyAdmin struct {
+	SocketPath string
+	Address    string
+	Port       uint32
+}
+
+func (e EnvoyAdmin) configured() bool {
+	return e.SocketPath != "" || e.Port != 0
+}
+
+func (e EnvoyAdmin) readyURL() string {
+	if e.SocketPath != "" {
+		return "http://localhost/ready"
+	}
+	return "http://" + net.JoinHostPort(e.Address, strconv.Itoa(int(e.Port))) + "/ready"
+}
+
 // Reporter reports the health status of this Kuma Dataplane Proxy.
-// The listener serves only /ready. When adminSocketPath is set, /ready is
-// proxied to Envoy admin over the Unix domain socket so the pod is marked
-// ready only after Envoy has its config. No other Envoy admin endpoint is
-// exposed on this listener: the readiness port is reachable over the pod
-// network (K8s probes), so proxying admin here would expose config_dump,
-// certs, logging, etc. to any co-located or pod-network peer. Admin stays
-// on the UDS, which is not reachable over the pod network.
+// The listener serves only /ready, which is proxied to Envoy admin so the pod
+// is marked ready only after Envoy has its config. No other Envoy admin
+// endpoint is exposed on this listener: the readiness port is reachable over
+// the pod network (K8s probes), so proxying admin here would expose
+// config_dump, certs, logging, etc. to any co-located or pod-network peer.
 type Reporter struct {
 	localListenAddr string
 	localListenPort uint32
-	adminSocketPath string
+	envoyAdmin      EnvoyAdmin
 	adminClient     *http.Client
 	isTerminating   atomic.Bool
 	// dnsConfigReady, when non-nil, blocks /ready until the DNS proxy has
@@ -46,28 +146,29 @@ type Reporter struct {
 	dnsConfigReady    <-chan struct{}
 	dnsConfigDeadline time.Time
 	dnsBypassed       atomic.Bool
+	identityGate      *IdentityGate
 }
 
 var logger = core.Log.WithName("readiness")
 
-func NewReporter(localIPAddr string, localListenPort uint32, adminSocketPath string, dnsConfigReady <-chan struct{}) *Reporter {
+func NewReporter(localIPAddr string, localListenPort uint32, envoyAdmin EnvoyAdmin, dnsConfigReady <-chan struct{}) *Reporter {
 	var deadline time.Time
 	if dnsConfigReady != nil {
 		deadline = time.Now().Add(dnsConfigGateTimeout)
 	}
-	return newReporterWithDeadline(localIPAddr, localListenPort, adminSocketPath, dnsConfigReady, deadline)
+	return newReporterWithDeadline(localIPAddr, localListenPort, envoyAdmin, dnsConfigReady, deadline)
 }
 
-func newReporterWithDeadline(localIPAddr string, localListenPort uint32, adminSocketPath string, dnsConfigReady <-chan struct{}, dnsConfigDeadline time.Time) *Reporter {
+func newReporterWithDeadline(localIPAddr string, localListenPort uint32, envoyAdmin EnvoyAdmin, dnsConfigReady <-chan struct{}, dnsConfigDeadline time.Time) *Reporter {
 	r := &Reporter{
 		localListenPort:   localListenPort,
 		localListenAddr:   localIPAddr,
-		adminSocketPath:   adminSocketPath,
+		envoyAdmin:        envoyAdmin,
 		dnsConfigReady:    dnsConfigReady,
 		dnsConfigDeadline: dnsConfigDeadline,
 	}
-	if adminSocketPath != "" {
-		c := httpclient.NewUDS(adminSocketPath, 2*time.Second, 3*time.Second)
+	if envoyAdmin.configured() {
+		c := httpclient.NewTCPOrUDS(envoyAdmin.SocketPath, 2*time.Second, 3*time.Second)
 		r.adminClient = &c
 	}
 	return r
@@ -131,6 +232,11 @@ func (r *Reporter) Terminating() {
 	r.isTerminating.Store(true)
 }
 
+// SetIdentityGate enables identity certificate readiness checks.
+func (r *Reporter) SetIdentityGate(gate *IdentityGate) {
+	r.identityGate = gate
+}
+
 func (r *Reporter) handleReadiness(writer http.ResponseWriter, req *http.Request) {
 	if r.isTerminating.Load() {
 		r.writeState(writer, req, stateTerminating, http.StatusServiceUnavailable)
@@ -157,9 +263,20 @@ func (r *Reporter) handleReadiness(writer http.ResponseWriter, req *http.Request
 		}
 	}
 
-	// When admin is on UDS, proxy /ready to Envoy admin so that
-	// the pod is only marked ready after Envoy receives its config.
-	if r.adminSocketPath != "" {
+	if r.identityGate != nil {
+		ready, err := r.identityGate.Ready(req.Context())
+		if err != nil {
+			logger.V(1).Info("identity certificate not ready", "err", err)
+		}
+		if !ready {
+			r.writeState(writer, req, stateNotReady, http.StatusServiceUnavailable)
+			return
+		}
+	}
+
+	// Proxy /ready to Envoy admin so that the pod is only marked ready
+	// after Envoy receives its config.
+	if r.envoyAdmin.configured() {
 		r.proxyAdminReady(writer)
 		return
 	}
@@ -182,13 +299,13 @@ func (r *Reporter) writeState(writer http.ResponseWriter, req *http.Request, sta
 }
 
 func (r *Reporter) proxyAdminReady(writer http.ResponseWriter) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://localhost/ready", http.NoBody)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, r.envoyAdmin.readyURL(), http.NoBody)
 	if err != nil {
 		logger.Info("envoy admin not ready", "err", err)
 		http.Error(writer, "envoy not ready", http.StatusServiceUnavailable)
 		return
 	}
-	resp, err := r.adminClient.Do(req) // #nosec G704 -- constant localhost /ready URL over the fixed Envoy admin UDS client
+	resp, err := r.adminClient.Do(req) // #nosec G704 -- fixed /ready URL on the Envoy admin endpoint from bootstrap
 	if err != nil {
 		logger.Info("envoy admin not ready", "err", err)
 		http.Error(writer, "envoy not ready", http.StatusServiceUnavailable)

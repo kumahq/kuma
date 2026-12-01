@@ -22,7 +22,12 @@ env:
   GH_REPO: ${{ github.repository }}
 jobs:
   pr-info:
-    runs-on: ${{ vars.RUNS_ON_MASTER_AMD64 || vars.RUNS_ON_AMD64 || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name == 'pull_request' && vars.RUNNERS_PR_AMD64)
+      || vars.RUNNERS_MASTER_AMD64
+      || vars.RUNNERS_AMD64
+      || '{}').sm
+      || 'ubuntu-24.04' }}
     outputs:
       pr_title: ${{ steps.get-pr-info.outputs.pr_title }}
       pr_change_log: ${{ steps.get-pr-info.outputs.pr_change_log }}
@@ -76,9 +81,10 @@ jobs:
           BASE_REF=$(echo -n "$PR_INFO_JSON" | jq -r '.baseRefName //empty')
           COMMIT=$(echo -n "$PR_INFO_JSON" | jq -r '.mergeCommit.oid //empty')
           # Carry the original PR's labels over to the backport PR. Drop labels
-          # that would auto-act on the backport (auto-merge, publish).
+          # that would auto-act on the backport (publish) and 'backport',
+          # which only marks the original PR as needing this run.
           LABELS=$(echo -n "$PR_INFO_JSON" | jq -r '
-            [(.labels // [])[].name | select(. != "ci/auto-merge" and . != "ci/force-publish")]
+            [(.labels // [])[].name | select(. != "ci/force-publish" and . != "backport")]
             | join(",")')
 
           {
@@ -108,7 +114,12 @@ jobs:
       branches: ${{ inputs.branches }}
   open-prs:
     needs: [pr-info, active-branches]
-    runs-on: ${{ vars.RUNS_ON_MASTER_AMD64 || vars.RUNS_ON_AMD64 || 'ubuntu-24.04' }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name == 'pull_request' && vars.RUNNERS_PR_AMD64)
+      || vars.RUNNERS_MASTER_AMD64
+      || vars.RUNNERS_AMD64
+      || '{}').md
+      || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
@@ -127,12 +138,12 @@ jobs:
           message: backporting to ${{ matrix.branch }} with [action](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
       - name: Generate GitHub app token
         id: github-app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: ${{ env.USE_APP_TOKEN == 'true' }}
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ env.TARGET_BRANCH }}
@@ -153,18 +164,33 @@ jobs:
             echo "Cherry-picked without conflicts!"
           else
             echo "LABELS=${BASE_LABELS},conflict" >> "$GITHUB_ENV"
+            # A path the target branch does not have, modified by the commit,
+            # cannot be resolved by staging it: that writes a whole file this
+            # branch never carried, and the result reads like a real backport.
+            DROPPED=$(git status --porcelain | awk '$1 == "DU" || $1 == "UD" { print $2 }')
             {
               echo "DIFF<<EOF"
               echo ":warning: :warning: :warning: Conflicts happened when cherry-picking! :warning: :warning: :warning:"
               echo '```'
               git status
               echo '```'
+              if [[ -n "${DROPPED}" ]]; then
+                echo ":x: These paths do not exist on \`${TARGET_BRANCH}\`, so they were left out rather than created from the source branch. Decide where the change belongs here:"
+                echo '```'
+                echo "${DROPPED}"
+                echo '```'
+              fi
               echo "EOF"
             } >> "$GITHUB_ENV"
+            if [[ -n "${DROPPED}" ]]; then
+              echo "${DROPPED}" | xargs git rm -q -f --
+            fi
             git add .
-            git cherry-pick --continue
+            # Dropping every conflicted path can leave nothing to commit, and an
+            # empty draft still has to reach review.
+            git -c core.editor=true cherry-pick --continue || git commit --allow-empty --no-edit
           fi
-      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           title: "${{ env.PR_TITLE }} (backport of #${{ env.PR_NUMBER }})"
           signoff: true

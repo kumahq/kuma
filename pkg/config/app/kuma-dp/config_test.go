@@ -28,6 +28,8 @@ var _ = Describe("Config", func() {
 		// and
 		Expect(cfg.ControlPlane.URL).To(Equal("https://kuma-control-plane.internal:5682"))
 		Expect(cfg.Dataplane.DrainTime.Duration).To(Equal(60 * time.Second))
+		Expect(cfg.DataplaneRuntime.EnvoyLogLevel).To(Equal("trace"))
+		Expect(cfg.DataplaneRuntime.ComponentLogLevel).To(Equal("dnsproxy:debug"))
 	})
 
 	Context("with modified environment variables", func() {
@@ -56,16 +58,14 @@ var _ = Describe("Config", func() {
 				"KUMA_DATAPLANE_MESH":                                           "demo",
 				"KUMA_DATAPLANE_NAME":                                           "example",
 				"KUMA_DATAPLANE_DRAIN_TIME":                                     "60s",
-				"KUMA_DATAPLANE_PROXY_TYPE":                                     "ingress",
+				"KUMA_DATAPLANE_PROXY_TYPE":                                     "dataplane",
 				"KUMA_READINESS_PORT":                                           "9902",
 				"KUMA_DATAPLANE_RUNTIME_BINARY_PATH":                            "envoy.sh",
-				"KUMA_DATAPLANE_RUNTIME_CONFIG_DIR":                             "/var/run/envoy",
-				"KUMA_DATAPLANE_RUNTIME_SOCKET_DIR":                             "/var/run/envoy",
 				"KUMA_DATAPLANE_RUNTIME_WORK_DIR":                               "/var/run/envoy",
 				"KUMA_DATAPLANE_RUNTIME_TOKEN_PATH":                             "/tmp/token",
 				"KUMA_DATAPLANE_RUNTIME_ENVOY_LOG_LEVEL":                        "trace",
+				"KUMA_DATAPLANE_RUNTIME_COMPONENT_LOG_LEVEL":                    "dnsproxy:debug",
 				"KUMA_DATAPLANE_RUNTIME_DYNAMIC_CONFIGURATION_REFRESH_INTERVAL": "5s",
-				"KUMA_DATAPLANE_RUNTIME_UNIFIED_RESOURCE_NAMING_ENABLED":        "true",
 				"KUMA_DNS_ENABLED":                                              "true",
 				"KUMA_DNS_PROXY_PORT":                                           "5300",
 			}
@@ -90,13 +90,11 @@ var _ = Describe("Config", func() {
 			Expect(cfg.Dataplane.Name).To(Equal("example"))
 			Expect(cfg.Dataplane.DrainTime.Duration).To(Equal(60 * time.Second))
 			Expect(cfg.DataplaneRuntime.BinaryPath).To(Equal("envoy.sh"))
-			Expect(cfg.DataplaneRuntime.ConfigDir).To(Equal("/var/run/envoy"))
-			Expect(cfg.DataplaneRuntime.SocketDir).To(Equal("/var/run/envoy"))
 			Expect(cfg.DataplaneRuntime.WorkDir).To(Equal("/var/run/envoy"))
 			Expect(cfg.DataplaneRuntime.TokenPath).To(Equal("/tmp/token"))
 			Expect(cfg.DataplaneRuntime.EnvoyLogLevel).To(Equal("trace"))
+			Expect(cfg.DataplaneRuntime.ComponentLogLevel).To(Equal("dnsproxy:debug"))
 			Expect(cfg.DataplaneRuntime.DynamicConfiguration.RefreshInterval.Duration).To(Equal(5 * time.Second))
-			Expect(cfg.DataplaneRuntime.UnifiedResourceNamingEnabled).To(BeTrue())
 			Expect(cfg.DNS.Enabled).To(BeTrue())
 			Expect(cfg.DNS.ProxyPort).To(Equal(uint32(5300)))
 		})
@@ -153,6 +151,12 @@ var _ = Describe("Config", func() {
 		},
 		Entry("unsupported proxy type", func(cfg *kuma_dp.Config) {
 			cfg.Dataplane.ProxyType = "gateway"
+		}),
+		Entry("legacy ingress proxy type", func(cfg *kuma_dp.Config) {
+			cfg.Dataplane.ProxyType = "ingress"
+		}),
+		Entry("legacy egress proxy type", func(cfg *kuma_dp.Config) {
+			cfg.Dataplane.ProxyType = "egress"
 		}),
 		Entry("invalid cp url", func(cfg *kuma_dp.Config) {
 			cfg.ControlPlane.URL = ":333"

@@ -113,10 +113,9 @@ var _ = Describe("MeshSnapshot Cache", func() {
 		}
 		meshContextBuilder := xds_context.NewMeshContextBuilder(
 			countingManager,
-			[]core_model.ResourceType{core_mesh.DataplaneType, meshhttproute_api.MeshHTTPRouteType, core_mesh.ZoneIngressType},
+			[]core_model.ResourceType{core_mesh.DataplaneType, meshhttproute_api.MeshHTTPRouteType},
 			lookupIPFunc,
 			"zone-1",
-			nil,
 		)
 		meshCache, err = mesh.NewCache(
 			expiration,
@@ -147,13 +146,12 @@ var _ = Describe("MeshSnapshot Cache", func() {
 		By("getting Hash for the first time")
 		meshCtx, err := meshCache.GetMeshContext(context.Background(), "mesh-0")
 		Expect(err).ToNot(HaveOccurred())
-		expectedHash := "Bb0BH8ZeIPLSjv+XpGp8zQ=="
+		expectedHash := "wn0Wm0wYZKXX3kTC2LFcjg=="
 		Expect(meshCtx.Hash).To(Equal(expectedHash))
 		Expect(countingManager.getQueries).To(Equal(1)) // one Get to obtain Mesh
 		Expect(countingManager.listQueries).To(MatchAllKeys(Keys{
 			core_mesh.DataplaneType:             Equal(1),
 			meshhttproute_api.MeshHTTPRouteType: Equal(1),
-			core_mesh.ZoneIngressType:           Equal(1),
 		}))
 
 		By("getting cached Hash")
@@ -163,7 +161,6 @@ var _ = Describe("MeshSnapshot Cache", func() {
 		Expect(countingManager.listQueries).To(MatchAllKeys(Keys{ // same as above
 			core_mesh.DataplaneType:             Equal(1),
 			meshhttproute_api.MeshHTTPRouteType: Equal(1),
-			core_mesh.ZoneIngressType:           Equal(1),
 		}))
 
 		By("updating Dataplane in store and waiting until cache invalidation")
@@ -178,14 +175,25 @@ var _ = Describe("MeshSnapshot Cache", func() {
 
 		meshCtx, err = meshCache.GetMeshContext(context.Background(), "mesh-0")
 		Expect(err).ToNot(HaveOccurred())
-		expectedHash = "Z/dsGlHEKi4Q8VwhEHwvpQ=="
+		expectedHash = "DMNP6w3lh00P6FAcz3JWgQ=="
 		Expect(meshCtx.Hash).To(Equal(expectedHash))
 		Expect(countingManager.getQueries).To(Equal(2))
 		Expect(countingManager.listQueries).To(MatchAllKeys(Keys{
 			core_mesh.DataplaneType:             Equal(2),
 			meshhttproute_api.MeshHTTPRouteType: Equal(2),
-			core_mesh.ZoneIngressType:           Equal(2),
 		}))
+	})
+
+	It("records build durations by the parts that were rebuilt", func() {
+		_, err := meshCache.GetMeshContext(context.Background(), "mesh-0")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(test_metrics.FindMetric(metrics, "mesh_context_build_seconds", "rebuilt", "all").GetHistogram().GetSampleCount()).To(Equal(uint64(1)))
+
+		<-time.After(expiration)
+
+		_, err = meshCache.GetMeshContext(context.Background(), "mesh-0")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(test_metrics.FindMetric(metrics, "mesh_context_build_seconds", "rebuilt", "none").GetHistogram().GetSampleCount()).To(Equal(uint64(1)))
 	})
 
 	It("should count hashes independently for each mesh", func() {
@@ -278,13 +286,12 @@ var _ = Describe("MeshSnapshot Cache", func() {
 		countingManager.reset()
 		meshCtx, err = meshCache.GetMeshContext(context.Background(), "mesh-0")
 		Expect(err).ToNot(HaveOccurred())
-		expectedHash := "Bb0BH8ZeIPLSjv+XpGp8zQ=="
+		expectedHash := "wn0Wm0wYZKXX3kTC2LFcjg=="
 		Expect(meshCtx.Hash).To(Equal(expectedHash))
 		Expect(countingManager.getQueries).To(Equal(1)) // one Get to obtain Mesh
 		Expect(countingManager.listQueries).To(MatchAllKeys(Keys{
 			core_mesh.DataplaneType:             Equal(1),
 			meshhttproute_api.MeshHTTPRouteType: Equal(1),
-			core_mesh.ZoneIngressType:           Equal(1),
 		}))
 
 		By("Now it should cache the hash once manager is fixed")
@@ -296,7 +303,6 @@ var _ = Describe("MeshSnapshot Cache", func() {
 		Expect(countingManager.listQueries).To(MatchAllKeys(Keys{ // same as above
 			core_mesh.DataplaneType:             Equal(1),
 			meshhttproute_api.MeshHTTPRouteType: Equal(1),
-			core_mesh.ZoneIngressType:           Equal(1),
 		}))
 	})
 })

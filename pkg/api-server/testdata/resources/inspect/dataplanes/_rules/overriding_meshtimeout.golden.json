@@ -8,14 +8,11 @@
  },
  "rules": [
   {
-   "fromRules": [],
    "inboundRules": [
     {
      "inbound": {
       "port": 8080,
-      "tags": {
-       "kuma.io/service": "foo"
-      }
+      "tags": null
      },
      "rules": [
       {
@@ -77,7 +74,7 @@
        "resourceMeta": {
         "labels": {},
         "mesh": "default",
-        "name": "default",
+        "name": "default-to",
         "type": "MeshTimeout"
        },
        "ruleIndex": 0
@@ -92,7 +89,6 @@
      "resourceSectionName": ""
     }
    ],
-   "toRules": [],
    "type": "MeshTimeout",
    "warnings": []
   }

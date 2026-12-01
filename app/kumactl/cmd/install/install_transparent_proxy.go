@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"slices"
 	"time"
 
 	"github.com/pkg/errors"
@@ -20,13 +19,12 @@ import (
 )
 
 const (
-	flagHelp                       = "help"
-	flagDryRun                     = "dry-run"
-	flagTransparentProxyConfig     = "config"
-	flagTransparentProxyConfigFile = "config-file"
-	flagIptablesExecutables        = "iptables-executables"
-	flagRedirectDNS                = "redirect-dns"
-	flagRedirectAllDNSTraffic      = "redirect-all-dns-traffic"
+	flagHelp                   = "help"
+	flagDryRun                 = "dry-run"
+	flagTransparentProxyConfig = "config"
+	flagIptablesExecutables    = "iptables-executables"
+	flagRedirectDNS            = "redirect-dns"
+	flagRedirectAllDNSTraffic  = "redirect-all-dns-traffic"
 )
 
 const (
@@ -35,7 +33,6 @@ const (
 
 func newInstallTransparentProxy() *cobra.Command {
 	var configValues []string
-	var configFile string
 
 	cfg := config.DefaultConfig()
 	cfgLoader := core_config.NewLoader(&cfg).WithEnvVarsLoading("KUMA_TRANSPARENT_PROXY")
@@ -67,16 +64,8 @@ networking:
   address: {{ address }}
   inbound:
   - port: {{ port }}
-    tags:
-      kuma.io/service: demo-client
-  transparentProxying:
-    redirectPortInbound: 15006
-    redirectPortOutbound: 15001
 
-The values in 'transparentProxying' section are the defaults set by this command and if needed be changed by supplying 
-'--redirect-inbound-port' and '--redirect-outbound-port' respectively.
-
- 4) the kuma-dp command shall be run with the designated user. 
+ 4) the kuma-dp command shall be run with the designated user and the '--transparent-proxy' flag.
     - if using systemd to run add 'User=kuma-dp' in the '[Service]' section of the service file
     - leverage 'runuser' similar to (assuming aforementioned yaml):
 
@@ -88,7 +77,11 @@ runuser -u kuma-dp -- \
     --dataplane-var name=dp-demo \
     --dataplane-var address=172.19.0.4 \
     --dataplane-var port=80  \
+    --transparent-proxy \
     --binary-path /usr/local/bin/envoy
+
+'--transparent-proxy' assumes this command's defaults. If you change the IP family mode, the redirect ports,
+inbound redirection, or virtual networks, pass the same values to kuma-dp with '--transparent-proxy-config'.
 
 `,
 		// Disable automatic flag parsing to ensure that our custom order of precedence
@@ -115,7 +108,7 @@ runuser -u kuma-dp -- \
 
 			parseConfigFlags := func(flag *pflag.Flag, value string) error {
 				switch flag.Name {
-				case flagHelp, flagDryRun, flagTransparentProxyConfig, flagTransparentProxyConfigFile,
+				case flagHelp, flagDryRun, flagTransparentProxyConfig,
 					flagRedirectDNS, flagRedirectAllDNSTraffic:
 					return flag.Value.Set(value)
 				default:
@@ -123,8 +116,8 @@ runuser -u kuma-dp -- \
 				}
 			}
 
-			// To ensure the correct order of precedence, we first need to parse the `--config` and
-			// `--config-file` flags if they are set. Additionally, since `DisableFlagParsing`
+			// To ensure the correct order of precedence, we first need to parse the `--config`
+			// flag if it is set. Additionally, since `DisableFlagParsing`
 			// is enabled, we must handle the `--help` flag manually. During this parsing, if any
 			// unknown flag errors are encountered, we wrap the error with a usage message because
 			// the automatic usage display is disabled to prevent it from appearing for other
@@ -158,7 +151,7 @@ runuser -u kuma-dp -- \
 
 			// After parsing the config flags, we load the configuration, which involves parsing
 			// the provided YAML or JSON, and including environment variables if present
-			if err := cfgLoader.Load(cmd.InOrStdin(), slices.Concat([]string{configFile}, configValues)...); err != nil {
+			if err := cfgLoader.Load(cmd.InOrStdin(), configValues...); err != nil {
 				return errors.Wrap(err, "failed to load configuration from provided input")
 			}
 
@@ -211,13 +204,12 @@ runuser -u kuma-dp -- \
 	cmd.Flags().BoolVar(&cfg.DryRun, "dry-run", cfg.DryRun, "dry run")
 	cmd.Flags().BoolVar(&cfg.Verbose, "verbose", cfg.Verbose, "verbose")
 	cmd.Flags().Var(&cfg.IPFamilyMode, "ip-family-mode", "The IP family mode to enable traffic redirection for. Can be 'dualstack' or 'ipv4'")
-	cmd.Flags().Var(&cfg.Redirect.Outbound.Port, "redirect-outbound-port", `outbound port redirected to Envoy, as specified in dataplane's "networking.transparentProxying.redirectPortOutbound"`)
+	cmd.Flags().Var(&cfg.Redirect.Outbound.Port, "redirect-outbound-port", "outbound port redirected to Envoy")
 	cmd.Flags().BoolVar(&cfg.Redirect.Inbound.Enabled, "redirect-inbound", cfg.Redirect.Inbound.Enabled, "redirect the inbound traffic to the Envoy. Should be disabled for Gateway data plane proxies.")
-	cmd.Flags().Var(&cfg.Redirect.Inbound.Port, "redirect-inbound-port", `inbound port redirected to Envoy, as specified in dataplane's "networking.transparentProxying.redirectPortInbound"`)
+	cmd.Flags().Var(&cfg.Redirect.Inbound.Port, "redirect-inbound-port", "inbound port redirected to Envoy")
 	cmd.Flags().Var(&cfg.Redirect.Inbound.ExcludePorts, "exclude-inbound-ports", "a comma separated list of inbound ports to exclude from redirect to Envoy")
 	cmd.Flags().Var(&cfg.Redirect.Outbound.ExcludePorts, "exclude-outbound-ports", "a comma separated list of outbound ports to exclude from redirect to Envoy")
 	cmd.Flags().StringVar(&cfg.KumaDPUser, "kuma-dp-user", cfg.KumaDPUser, fmt.Sprintf("the username or UID of the user that will run kuma-dp. If not provided, the system will search for a user with the default UID ('%s') or the default username ('%s')", consts.OwnerDefaultUID, consts.OwnerDefaultUsername))
-	cmd.Flags().StringVar(&cfg.KumaDPUser, "kuma-dp-uid", cfg.KumaDPUser, "the uid of the user that will run kuma-dp")
 	cmd.Flags().BoolVar(&cfg.Redirect.DNS.Enabled, flagRedirectDNS, cfg.Redirect.DNS.Enabled, "redirect only DNS requests targeted to the servers listed in /etc/resolv.conf to a specified port")
 	cmd.Flags().BoolVar(&cfg.Redirect.DNS.CaptureAll, flagRedirectAllDNSTraffic, cfg.Redirect.DNS.CaptureAll, "redirect all DNS traffic to a specified port, unlike --redirect-dns this will not be limited to the dns servers identified in /etc/resolve.conf")
 	cmd.Flags().Var(&cfg.Redirect.DNS.Port, "redirect-dns-port", "the port where the DNS agent is listening")
@@ -270,9 +262,8 @@ runuser -u kuma-dp -- \
 		&cfg.Executables,
 		flagIptablesExecutables,
 		fmt.Sprintf(
-			"specify custom paths for iptables executables in the format name:path[,name:path...]. Valid names are 'iptables', 'iptables-save', 'iptables-restore', 'ip6tables', 'ip6tables-save', and 'ip6tables-restore'. You must provide all three executables for each IP version you want to customize (IPv4 or IPv6), meaning if you configure one for IPv6 (e.g., 'ip6tables'), you must also specify 'ip6tables-save' and 'ip6tables-restore'. Partial configurations for either IPv4 or IPv6 are not allowed. Configuration values can be set through a combination of sources: config file (via --%s or --%s), environment variables, and the '--%s' flag. For example, you can specify 'ip6tables' in the config file, 'ip6tables-save' as an environment variable, and 'ip6tables-restore' via the '--%[3]s' flag. [WARNING] Provided paths are not extensively validated, so ensure you specify correct paths and that the executables are actual iptables binaries to avoid misconfigurations and unexpected behavior",
+			"specify custom paths for iptables executables in the format name:path[,name:path...]. Valid names are 'iptables', 'iptables-save', 'iptables-restore', 'ip6tables', 'ip6tables-save', and 'ip6tables-restore'. You must provide all three executables for each IP version you want to customize (IPv4 or IPv6), meaning if you configure one for IPv6 (e.g., 'ip6tables'), you must also specify 'ip6tables-save' and 'ip6tables-restore'. Partial configurations for either IPv4 or IPv6 are not allowed. Configuration values can be set through a combination of sources: config file (via --%s), environment variables, and the '--%s' flag. For example, you can specify 'ip6tables' in the config file, 'ip6tables-save' as an environment variable, and 'ip6tables-restore' via the '--%[2]s' flag. [WARNING] Provided paths are not extensively validated, so ensure you specify correct paths and that the executables are actual iptables binaries to avoid misconfigurations and unexpected behavior",
 			flagTransparentProxyConfig,
-			flagTransparentProxyConfigFile,
 			flagIptablesExecutables,
 		),
 	)
@@ -287,12 +278,6 @@ runuser -u kuma-dp -- \
 			"Later values override earlier ones when merging. "+
 			"Use this flag to pass detailed transparent proxy settings to kuma-dp.",
 	)
-	cmd.Flags().StringVar(&configFile, flagTransparentProxyConfigFile, configFile, "path to the file containing the transparent proxy configuration in YAML or JSON format")
-
-	_ = cmd.Flags().MarkDeprecated(flagTransparentProxyConfigFile, fmt.Sprintf("please use --%s", flagTransparentProxyConfig))
-
-	_ = cmd.Flags().MarkDeprecated("kuma-dp-uid", "please use --kuma-dp-user, which accepts both UIDs and usernames")
-
 	// Manually define the `--help` flag since we are handling flag parsing ourselves due to
 	// `DisableFlagParsing` being set
 	_ = cmd.Flags().BoolP(flagHelp, "h", false, "show this help message")

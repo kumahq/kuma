@@ -10,8 +10,9 @@ labels:
   kuma.io/env: universal
 spec:
   selector:
-    dataplaneTags:
-      app: test-server
+    dataplaneLabels:
+      matchLabels:
+        app: test-server
   ports:
     - port: 80
       targetPort: 80
@@ -21,32 +22,38 @@ spec:
 type: Dataplane
 name: ts-01
 mesh: default
+labels:
+  app: test-server
 networking:
   address: 127.0.0.1
   inbound:
     - port: 80
       tags:
-        kuma.io/service: test-server
+        kuma.io/display-name: test-server
         app: test-server
 ---
 type: Dataplane
 name: ts-02
 mesh: default
+labels:
+  app: test-server
 networking:
   address: 127.0.0.2
   inbound:
     - port: 80
       tags:
-        kuma.io/service: test-server
+        kuma.io/display-name: test-server
         app: test-server
 ---
 type: Dataplane
 name: not-ts-01
 mesh: default
+labels:
+  app: not-test-server
 networking:
   address: 127.0.0.2
   inbound:
     - port: 80
       tags:
-        kuma.io/service: not-test-server
+        kuma.io/display-name: not-test-server
         app: not-test-server

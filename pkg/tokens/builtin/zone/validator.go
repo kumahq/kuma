@@ -3,32 +3,30 @@ package zone
 import (
 	"context"
 
-	core_tokens "github.com/kumahq/kuma/v3/pkg/core/tokens"
+	"github.com/kumahq/kuma/v3/pkg/core/tokens"
 )
 
 type Validator interface {
 	Validate(ctx context.Context, token Token) (Identity, error)
 }
 
-type jwtValidator struct {
-	validator core_tokens.Validator
+type jwtTokenValidator struct {
+	validator tokens.Validator
 }
 
-var _ Validator = &jwtValidator{}
+var _ Validator = &jwtTokenValidator{}
 
-func NewValidator(validator core_tokens.Validator) Validator {
-	return &jwtValidator{
+func NewValidator(validator tokens.Validator) Validator {
+	return &jwtTokenValidator{
 		validator: validator,
 	}
 }
 
-func (j *jwtValidator) Validate(ctx context.Context, token Token) (Identity, error) {
+func (j *jwtTokenValidator) Validate(ctx context.Context, token Token) (Identity, error) {
 	claims := &ZoneClaims{}
-
 	if err := j.validator.ParseWithValidation(ctx, token, claims); err != nil {
 		return Identity{}, err
 	}
-
 	return Identity{
 		Zone:  claims.Zone,
 		Scope: claims.Scope,

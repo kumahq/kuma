@@ -1,10 +1,9 @@
 package meshroute
 
 import (
-	"fmt"
-
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
+	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/core"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/core/destinationname"
@@ -13,11 +12,8 @@ import (
 	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/resolve"
 	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
-	"github.com/kumahq/kuma/v3/pkg/util/pointer"
-	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
-	envoy_tags "github.com/kumahq/kuma/v3/pkg/xds/envoy/tags"
 )
 
 func MakeTCPSplit(
@@ -25,12 +21,10 @@ func MakeTCPSplit(
 	servicesAcc envoy_common.ServicesAccumulator,
 	refs []resolve.ResolvedBackendRef,
 	meshCtx xds_context.MeshContext,
-	unifiedNaming bool,
 ) []envoy_common.Split {
 	return makeSplits(
 		map[core_meta.Protocol]struct{}{
 			core_meta.ProtocolUnknown: {},
-			core_meta.ProtocolKafka:   {},
 			core_meta.ProtocolTCP:     {},
 			core_meta.ProtocolHTTP:    {},
 			core_meta.ProtocolHTTP2:   {},
@@ -40,7 +34,6 @@ func MakeTCPSplit(
 		servicesAcc,
 		refs,
 		meshCtx,
-		unifiedNaming,
 	)
 }
 
@@ -49,7 +42,6 @@ func MakeHTTPSplit(
 	servicesAcc envoy_common.ServicesAccumulator,
 	refs []resolve.ResolvedBackendRef,
 	meshCtx xds_context.MeshContext,
-	unifiedNaming bool,
 ) []envoy_common.Split {
 	return makeSplits(
 		map[core_meta.Protocol]struct{}{
@@ -61,56 +53,41 @@ func MakeHTTPSplit(
 		servicesAcc,
 		refs,
 		meshCtx,
-		unifiedNaming,
 	)
 }
 
 type DestinationService struct {
 	Outbound            *xds_types.Outbound
 	Protocol            core_meta.Protocol
-	KumaServiceTagValue string
+	DestinationResource string
 }
 
-// ConditionallyResolveKRIWithFallback returns the identifier for this DestinationService.
-// If provided condition is met and the Outbound has an associated real resource,
-// the identifier is derived from that resource (KRI). Otherwise, the given fallback
-// is returned
-func (ds *DestinationService) ConditionallyResolveKRIWithFallback(condition bool, fallback string) string {
-	if condition && ds.Outbound != nil {
-		if id, ok := ds.Outbound.AssociatedServiceResource(); ok {
-			return id.String()
-		}
+// OutboundListenerTags returns the outbound listener's io.kuma.tags: the
+// destination KRI under kuma.io/unified-name.
+func (ds *DestinationService) OutboundListenerTags() map[string]string {
+	if ds.Outbound == nil {
+		return nil
 	}
-	return fallback
+	if id, ok := ds.Outbound.AssociatedServiceResource(); ok {
+		return map[string]string{mesh_proto.UnifiedNameTag: id.String()}
+	}
+	return nil
 }
 
 func (ds *DestinationService) DefaultBackendRef() *resolve.ResolvedBackendRef {
-	if r, ok := ds.Outbound.AssociatedServiceResource(); ok {
-		return resolve.NewResolvedBackendRef(&resolve.RealResourceBackendRef{
-			Resource: r,
-			Weight:   100,
-		})
-	} else {
-		return resolve.NewResolvedBackendRef(&resolve.LegacyBackendRef{
-			TargetRef: common_api.TargetRef{
-				Kind: common_api.MeshService,
-				Name: pointer.To(ds.Outbound.LegacyOutbound.GetService()),
-				Tags: pointer.To(ds.Outbound.LegacyOutbound.GetTags()),
-			},
-			Weight: pointer.To(uint(100)),
-		})
-	}
+	return resolve.NewResolvedBackendRef(&resolve.RealResourceBackendRef{
+		Resource: ds.Outbound.Resource,
+		Weight:   100,
+	})
 }
 
 // CollectServices builds a slice of DestinationService from proxy.Outbounds
 //
-// It handles two types of outbounds:
-// - Legacy outbounds: resolved using service name and protocol from mesh context
-// - Real-resource outbounds: resolved by matching KRI identifier and port name
+// Every outbound is resolved by matching its KRI identifier and port name.
 //
 // Skips outbounds that are incomplete or invalid:
 // - nil entries
-// - real-resource outbounds with missing resource reference
+// - outbounds with missing resource reference
 // - no service found for the given KRI
 // - no port matching the SectionName
 //
@@ -120,19 +97,6 @@ func CollectServices(proxy *core_xds.Proxy, meshCtx xds_context.MeshContext) []D
 
 	for _, outbound := range proxy.Outbounds {
 		if outbound == nil {
-			continue
-		}
-
-		if lo := outbound.LegacyOutbound; lo != nil {
-			result = append(
-				result,
-				DestinationService{
-					Outbound:            outbound,
-					Protocol:            meshCtx.GetServiceProtocol(lo.GetService()),
-					KumaServiceTagValue: lo.GetService(),
-				},
-			)
-
 			continue
 		}
 
@@ -149,9 +113,17 @@ func CollectServices(proxy *core_xds.Proxy, meshCtx xds_context.MeshContext) []D
 			continue
 		}
 
-		// skip outbounds when no port matches SectionName
-		if port, ok = svc.FindPortByName(outbound.Resource.SectionName); !ok {
-			continue
+		if outbound.Resource.SectionName == "" {
+			ports := svc.GetPorts()
+			if len(ports) != 1 {
+				continue
+			}
+			port = ports[0]
+		} else {
+			// skip outbounds when no port matches SectionName
+			if port, ok = svc.FindPortByName(outbound.Resource.SectionName); !ok {
+				continue
+			}
 		}
 
 		// determine protocol, default to TCP if unspecified
@@ -164,7 +136,7 @@ func CollectServices(proxy *core_xds.Proxy, meshCtx xds_context.MeshContext) []D
 			DestinationService{
 				Outbound:            outbound,
 				Protocol:            protocol,
-				KumaServiceTagValue: destinationname.MustResolve(false, svc, port),
+				DestinationResource: outbound.Resource.String(),
 			},
 		)
 	}
@@ -184,6 +156,14 @@ func DestinationPortFromRef(
 		return nil, nil, false
 	}
 
+	if ref.Resource.SectionName == "" {
+		ports := dest.GetPorts()
+		if len(ports) != 1 {
+			return nil, nil, false
+		}
+		return dest, ports[0], true
+	}
+
 	if port, ok = dest.FindPortByName(ref.Resource.SectionName); !ok {
 		return nil, nil, false
 	}
@@ -197,29 +177,22 @@ func makeSplits(
 	servicesAcc envoy_common.ServicesAccumulator,
 	refs []resolve.ResolvedBackendRef,
 	meshCtx xds_context.MeshContext,
-	unifiedNaming bool,
 ) []envoy_common.Split {
 	var result []envoy_common.Split
 
-	splitFromRef := func(ref resolve.ResolvedBackendRef) envoy_common.Split {
-		if ref.ReferencesRealResource() {
-			return handleRealResources(protocols, clusterCache, servicesAcc, ref.RealResourceBackendRef(), meshCtx, unifiedNaming)
-		}
-
-		return handleLegacyBackendRef(protocols, clusterCache, servicesAcc, ref.LegacyBackendRef(), meshCtx)
-	}
-
 	for _, ref := range refs {
-		result = append(result, splitFromRef(ref))
+		// A ref that resolves to no real resource gets no cluster from
+		// GenerateClusters, so splitting towards it would leave the route
+		// pointing at a cluster that is never emitted.
+		if !ref.ReferencesRealResource() {
+			continue
+		}
+		if split := handleRealResources(protocols, clusterCache, servicesAcc, ref.RealResourceBackendRef(), meshCtx); split != nil {
+			result = append(result, split)
+		}
 	}
 
-	// return only non-nil splits
-	return util_slices.Filter(
-		result,
-		func(s envoy_common.Split) bool {
-			return s != nil
-		},
-	)
+	return result
 }
 
 func handleRealResources(
@@ -228,7 +201,6 @@ func handleRealResources(
 	servicesAcc envoy_common.ServicesAccumulator,
 	ref *resolve.RealResourceBackendRef,
 	meshCtx xds_context.MeshContext,
-	unifiedNaming bool,
 ) envoy_common.Split {
 	if ref.Weight == 0 {
 		return nil
@@ -243,12 +215,13 @@ func handleRealResources(
 		return nil
 	}
 
-	service := destinationname.MustResolve(false, dest, port)
-
-	clusterName := service
-	if unifiedNaming {
-		clusterName = ref.Resource.String()
+	if common_api.TargetRefKind(ref.Resource.ResourceType) == common_api.MeshService && ref.Resource.SectionName == "" {
+		ref.Resource = kri.WithSectionName(ref.Resource, port.GetName())
 	}
+
+	service := destinationname.MustResolve(dest, port)
+
+	clusterName := ref.Resource.String()
 
 	isExternalService := ref.Resource.ResourceType == meshexternalservice_api.MeshExternalServiceType
 
@@ -273,74 +246,9 @@ func handleRealResources(
 	clusterBuilder := plugins_xds.NewClusterBuilder().
 		WithService(service).
 		WithName(clusterName).
-		WithTags(envoy_tags.Tags{}.WithTags(mesh_proto.ServiceTag, service)). // todo(lobkovilya): do we need tags for real resource cluster?
 		WithExternalService(isExternalService)
 
 	servicesAcc.AddBackendRef(resolve.NewResolvedBackendRef(ref), clusterBuilder.Build())
 
 	return splitTo(clusterName)
-}
-
-func handleLegacyBackendRef(
-	protocols map[core_meta.Protocol]struct{},
-	clusterCache map[common_api.BackendRefHash]string,
-	servicesAcc envoy_common.ServicesAccumulator,
-	ref *resolve.LegacyBackendRef,
-	meshCtx xds_context.MeshContext,
-) envoy_common.Split {
-	if ref.Weight != nil && *ref.Weight == 0 {
-		return nil
-	}
-
-	service := pointer.Deref(ref.Name)
-	protocol := meshCtx.GetServiceProtocol(service)
-	if _, ok := protocols[protocol]; !ok {
-		return nil
-	}
-	clusterName, _ := envoy_tags.Tags(pointer.Deref(ref.Tags)).
-		WithTags(mesh_proto.ServiceTag, service).
-		DestinationClusterName(nil)
-
-	// The mesh tag is present here if this destination is generated
-	// from a cross-mesh MeshGateway listener virtual outbound.
-	// It is not part of the service tags.
-	if mesh, ok := pointer.Deref(ref.Tags)[mesh_proto.MeshTag]; ok {
-		// The name should be distinct to the service & mesh combination
-		clusterName = fmt.Sprintf("%s_%s", clusterName, mesh)
-	}
-
-	isExternalService := meshCtx.IsExternalService(service)
-	refHash := common_api.BackendRef(*ref).Hash()
-
-	if existingClusterName, ok := clusterCache[refHash]; ok {
-		// cluster already exists, so adding only split
-		return plugins_xds.NewSplitBuilder().
-			WithClusterName(existingClusterName).
-			WithWeight(uint32(pointer.DerefOr(ref.Weight, 1))).
-			WithExternalService(isExternalService).
-			Build()
-	}
-
-	clusterCache[refHash] = clusterName
-
-	split := plugins_xds.NewSplitBuilder().
-		WithClusterName(clusterName).
-		WithWeight(uint32(pointer.DerefOr(ref.Weight, 1))).
-		WithExternalService(isExternalService).
-		Build()
-
-	clusterBuilder := plugins_xds.NewClusterBuilder().
-		WithService(service).
-		WithName(clusterName).
-		WithTags(envoy_tags.Tags(pointer.Deref(ref.Tags)).
-			WithTags(mesh_proto.ServiceTag, pointer.Deref(ref.Name)).
-			WithoutTags(mesh_proto.MeshTag)).
-		WithExternalService(isExternalService)
-
-	if mesh, ok := pointer.Deref(ref.Tags)[mesh_proto.MeshTag]; ok {
-		clusterBuilder.WithMesh(mesh)
-	}
-
-	servicesAcc.AddBackendRef(resolve.NewResolvedBackendRef(ref), clusterBuilder.Build())
-	return split
 }

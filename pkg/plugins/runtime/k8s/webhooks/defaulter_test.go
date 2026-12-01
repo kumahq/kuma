@@ -6,7 +6,6 @@ import (
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	admissionv1 "k8s.io/api/admission/v1"
 	v1 "k8s.io/api/authentication/v1"
 	kube_meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kube_runtime "k8s.io/apimachinery/pkg/runtime"
@@ -16,19 +15,13 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/config/core"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	meshexternalservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshexternalservice/api/v1alpha1"
-	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtrafficpermission/api/v1alpha1"
 	k8s_resources "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
 	. "github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/webhooks"
 )
 
 var _ = Describe("Defaulter", func() {
-	var converter k8s_common.Converter
-
-	BeforeEach(func() {
-		converter = k8s_resources.NewSimpleConverter()
-	})
-
 	type testCase struct {
 		inputObject string
 		expected    string
@@ -41,43 +34,38 @@ var _ = Describe("Defaulter", func() {
 
 	globalChecker := func() ResourceAdmissionChecker {
 		return ResourceAdmissionChecker{
-			AllowedUsers:                 allowedUsers,
-			Mode:                         core.Global,
-			FederatedZone:                false,
-			DisableOriginLabelValidation: false,
-			SystemNamespace:              "kuma-system",
+			AllowedUsers:    allowedUsers,
+			ControlPlane:    resource_labels.ControlPlane{Mode: core.Global, IsK8s: true},
+			SystemNamespace: "kuma-system",
 		}
 	}
 
-	zoneChecker := func(federatedZone, originValidation bool) ResourceAdmissionChecker {
+	zoneChecker := func() ResourceAdmissionChecker {
 		return ResourceAdmissionChecker{
-			AllowedUsers:                 allowedUsers,
-			Mode:                         core.Zone,
-			FederatedZone:                federatedZone,
-			DisableOriginLabelValidation: !originValidation,
-			SystemNamespace:              "kuma-system",
-			ZoneName:                     "zone-1",
+			AllowedUsers:    allowedUsers,
+			ControlPlane:    resource_labels.ControlPlane{Mode: core.Zone, Zone: "zone-1", IsK8s: true, FederatedZone: true},
+			SystemNamespace: "kuma-system",
 		}
 	}
 
 	DescribeTable("should apply defaults on a target object",
 		func(given testCase) {
-			// given
+			// given - in production both the converter and the checker read the system
+			// namespace from the same config, so they always agree
+			converter := k8s_resources.NewSimpleConverter(given.checker.SystemNamespace, resource_labels.ControlPlane{})
 			handler := DefaultingWebhookFor(scheme, converter, given.checker)
 
 			req := kube_admission.Request{
-				AdmissionRequest: admissionv1.AdmissionRequest{
-					Namespace: "kuma-system",
-					UID:       kube_types.UID("12345"),
-					Object: kube_runtime.RawExtension{
-						Raw: []byte(given.inputObject),
-					},
-					Kind: kube_meta.GroupVersionKind{
-						Kind: given.kind,
-					},
-					UserInfo: v1.UserInfo{
-						Username: given.username,
-					},
+				Namespace: "kuma-system",
+				UID:       kube_types.UID("12345"),
+				Object: kube_runtime.RawExtension{
+					Raw: []byte(given.inputObject),
+				},
+				Kind: kube_meta.GroupVersionKind{
+					Kind: given.kind,
+				},
+				UserInfo: v1.UserInfo{
+					Username: given.username,
 				},
 			}
 
@@ -100,117 +88,6 @@ var _ = Describe("Defaulter", func() {
 			}
 			Expect(actual).To(MatchJSON(given.expected))
 		},
-		Entry("should apply defaults to empty conf", testCase{
-			checker: globalChecker(),
-			kind:    string(mesh.MeshType),
-			inputObject: `
-            {
-              "apiVersion": "kuma.io/v1alpha1",
-              "kind": "Mesh",
-              "metadata": {
-				"name": "empty"
-              },
-              "spec": {
-				"metrics": {
-				  "backends": [
-					{
-					  "type": "prometheus"
-					}
-				  ]
-				}
-              }
-            }
-`,
-			expected: `
-            {
-              "apiVersion": "kuma.io/v1alpha1",
-              "kind": "Mesh",
-              "metadata": {
-				"name": "empty",
-				"labels": {
-				  "kuma.io/origin": "global"
-				},
-				"annotations": {
-				  "kuma.io/display-name": "empty"
-				}
-              },
-              "spec": {
-				"metrics": {
-				  "backends": [
-					{
-					  "type": "prometheus",
-					  "conf": {
-						"path": "/metrics",
-						"port": 5670,
-						"tags": {
-						  "kuma.io/service": "dataplane-metrics"
-						},
-						"tls": {}
-					  }
-					}
-				  ]
-				}
-              }
-            }
-`,
-		}),
-		Entry("should not override non-empty spec fields", testCase{
-			checker: globalChecker(),
-			kind:    string(mesh.MeshType),
-			inputObject: `
-            {
-              "apiVersion": "kuma.io/v1alpha1",
-              "kind": "Mesh",
-              "metadata": {
-				"name": "empty"
-              },
-              "spec": {
-				"metrics": {
-				  "backends": [
-					{
-					  "type": "prometheus",
-					  "conf": {
-						"path": "/dont/override"
-					  }
-					}
-				  ]
-				}
-              }
-            }
-`,
-			expected: `
-            {
-              "apiVersion": "kuma.io/v1alpha1",
-              "kind": "Mesh",
-              "metadata": {
-				"name": "empty",
-				"labels": {
-				  "kuma.io/origin": "global"
-				},
-				"annotations": {
-				  "kuma.io/display-name": "empty"
-				}
-              },
-              "spec": {
-				"metrics": {
-				  "backends": [
-					{
-					  "type": "prometheus",
-					  "conf": {
-						"path": "/dont/override",
-						"port": 5670,
-						"tags": {
-						  "kuma.io/service": "dataplane-metrics"
-						},
-						"tls": {}
-					  }
-					}
-				  ]
-				}
-              }
-            }
-`,
-		}),
 		Entry("should not override mesh label if it's already set", testCase{
 			checker: globalChecker(),
 			kind:    string(meshexternalservice_api.MeshExternalServiceType),
@@ -275,7 +152,7 @@ var _ = Describe("Defaulter", func() {
 `,
 		}),
 		Entry("should set mesh label when apply new policy on Zone", testCase{
-			checker: zoneChecker(true, true),
+			checker: zoneChecker(),
 			kind:    string(v1alpha1.MeshTrafficPermissionType),
 			inputObject: `
             {
@@ -322,54 +199,8 @@ var _ = Describe("Defaulter", func() {
             }
 `,
 		}),
-		Entry("should set mesh and origin label when origin validation is disabled, federated zone", testCase{
-			checker: zoneChecker(true, false),
-			kind:    string(v1alpha1.MeshTrafficPermissionType),
-			inputObject: `
-            {
-              "apiVersion": "kuma.io/v1alpha1",
-              "kind": "MeshTrafficPermission",
-              "metadata": {
-                "namespace": "example",
-                "name": "empty",
-                "creationTimestamp": null
-              },
-              "spec": {
-                "targetRef": {
-                  "kind": "Mesh"
-                }
-              }
-            }
-`,
-			expected: `
-            {
-              "apiVersion": "kuma.io/v1alpha1",
-              "kind": "MeshTrafficPermission",
-              "metadata": {
-                "namespace": "example",
-                "name": "empty",
-                "labels": {
-                  "k8s.kuma.io/namespace": "example",
-                  "kuma.io/mesh": "default",
-                  "kuma.io/env": "kubernetes",
-                  "kuma.io/origin": "zone",
-                  "kuma.io/zone": "zone-1",
-                  "kuma.io/policy-role": "workload-owner"
-                },
-                "annotations": {
-                  "kuma.io/display-name": "empty"
-                }
-              },
-              "spec": {
-                "targetRef": {
-                  "kind": "Mesh"
-                }
-              }
-            }
-`,
-		}),
-		Entry("should set mesh and origin label when origin validation is disabled, non-federated zone", testCase{
-			checker: zoneChecker(false, false),
+		Entry("should set mesh and origin label when origin label is missing", testCase{
+			checker: zoneChecker(),
 			kind:    string(v1alpha1.MeshTrafficPermissionType),
 			inputObject: `
             {
@@ -415,7 +246,7 @@ var _ = Describe("Defaulter", func() {
 `,
 		}),
 		Entry("should set mesh and origin label on DPP", testCase{
-			checker: zoneChecker(true, true),
+			checker: zoneChecker(),
 			kind:    string(mesh.DataplaneType),
 			inputObject: `
             {
@@ -431,10 +262,7 @@ var _ = Describe("Defaulter", func() {
                   "address": "127.0.0.1",
                   "inbound": [
                     {
-                      "port": 11011,
-                      "tags": {
-                        "kuma.io/service": "backend"
-                      }
+                      "port": 11011
                     }
                   ]
                 }
@@ -453,7 +281,6 @@ var _ = Describe("Defaulter", func() {
                   "kuma.io/mesh": "demo",
                   "kuma.io/env": "kubernetes",
                   "kuma.io/origin": "zone",
-                  "kuma.io/proxy-type": "sidecar",
                   "kuma.io/zone": "zone-1"
                 },
                 "annotations": {
@@ -465,10 +292,7 @@ var _ = Describe("Defaulter", func() {
                   "address": "127.0.0.1",
                   "inbound": [
                     {
-                      "port": 11011,
-                      "tags": {
-                        "kuma.io/service": "backend"
-                      }
+                      "port": 11011
                     }
                   ]
                 }

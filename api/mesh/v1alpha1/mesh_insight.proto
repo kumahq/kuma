@@ -19,6 +19,8 @@ message MeshInsight {
   option (kuma.mesh.resource).policy_matching_exempt = true;
 
   reserved 1; // formerly last_sync
+  reserved 3; // formerly policies
+  reserved "policies";
 
   // DataplaneStat defines statistic specifically for Dataplane
   message DataplaneStat {
@@ -28,13 +30,6 @@ message MeshInsight {
     uint32 partially_degraded = 4;
   }
   DataplaneStat dataplanes = 2;
-
-  // PolicyStat defines statistic for all policies in general
-  // Deprecated: use resources
-  message PolicyStat {
-    uint32 total = 1;
-  }
-  map<string, PolicyStat> policies = 3;
 
   // DpVersions defines statistics grouped by dataplane versions
   message DpVersions {
@@ -56,22 +51,11 @@ message MeshInsight {
   // mTLS statistics
   MTLS mTLS = 5;
 
-  // ServiceStat defines statistics of mesh services
-  message ServiceStat {
-    uint32 total = 1;
-    uint32 internal = 2;
-    uint32 external = 3;
-  }
-  ServiceStat services = 6;
+  reserved 6; // formerly services
+  reserved "services";
 
-  // DataplanesByType defines statistics splitted by dataplane types
-  message DataplanesByType {
-    DataplaneStat standard = 1;
-    DataplaneStat gateway = 2;
-    DataplaneStat gatewayBuiltin = 3;
-    DataplaneStat gatewayDelegated = 4;
-  }
-  DataplanesByType dataplanesByType = 7;
+  reserved 7; // formerly dataplanesByType, removed with the gateway proxy split
+  reserved "dataplanesByType";
 
   message ResourceStat {
     uint32 total = 1;

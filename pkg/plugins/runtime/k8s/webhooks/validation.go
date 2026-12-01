@@ -2,20 +2,24 @@ package webhooks
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	v1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kube_runtime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	core_registry "github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/validator"
 	"github.com/kumahq/kuma/v3/pkg/core/validators"
 	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
+	"github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
+	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	k8s_model "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/pkg/model"
 	k8s_registry "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/pkg/registry"
 )
@@ -54,11 +58,28 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 		return admission.Allowed("")
 	}
 
-	coreRes, k8sObj, err := h.decode(req)
+	raw := req.Object
+	if req.Operation == v1.Delete {
+		raw = req.OldObject
+	}
+	coreRes, k8sObj, err := h.decode(req.Kind.Kind, raw)
 	if err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
 	}
-	if resp := h.IsOperationAllowed(req.UserInfo, coreRes, req.Namespace); !resp.Allowed {
+	privileged := h.isPrivilegedUser(h.AllowedUsers, req.UserInfo)
+	var previousRes core_model.Resource
+	var storedLabels map[string]string
+	switch {
+	case req.Operation == v1.Delete:
+		storedLabels = k8s.SuppliedLabels(k8sObj)
+	case req.Operation == v1.Update && !privileged:
+		var previousObj k8s_model.KubernetesObject
+		if previousRes, previousObj, err = h.decode(req.Kind.Kind, req.OldObject); err != nil {
+			return admission.Errored(http.StatusBadRequest, err)
+		}
+		storedLabels = k8s.SuppliedLabels(previousObj)
+	}
+	if resp := h.IsOperationAllowed(req, coreRes, storedLabels); !resp.Allowed {
 		return resp
 	}
 
@@ -71,8 +92,14 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 			return convertValidationErrorOf(err, k8sObj, k8sObj.GetObjectMeta())
 		}
 
-		if err := h.validateLabels(coreRes.GetMeta()); err.HasViolations() {
+		if err := h.validateLabels(coreRes, req.Namespace, privileged); err.HasViolations() {
 			return convertValidationErrorOf(err, k8sObj, k8sObj.GetObjectMeta())
+		}
+
+		if !privileged && coreRes.Descriptor().Scope == core_model.ScopeMesh {
+			if err := h.validateMeshOwnerReference(k8sObj); err.HasViolations() {
+				return convertValidationErrorOf(err, k8sObj, k8sObj.GetObjectMeta())
+			}
 		}
 
 		if err := validator.Validate(coreRes); err != nil {
@@ -83,13 +110,26 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 			return admission.Denied(err.Error())
 		}
 
+		// Privileged writers are exempt for the same reason they are exempt from
+		// IsOperationAllowed: a KDS sync replaying a resource the user recreated with a
+		// new value upstream must not be wedged by a guard that exists to protect the
+		// user from an in-place edit.
+		if previousRes != nil {
+			if err := validator.ValidateUpdate(previousRes, coreRes); err != nil {
+				if kumaErr, ok := err.(*validators.ValidationError); ok {
+					return convertSpecValidationError(kumaErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
+				}
+				return admission.Denied(err.Error())
+			}
+		}
+
 		warnings = append(warnings, core_model.Deprecations(coreRes)...)
 		return admission.Allowed("").WithWarnings(warnings...)
 	}
 }
 
-func (h *validatingHandler) decode(req admission.Request) (core_model.Resource, k8s_model.KubernetesObject, error) {
-	coreRes, err := h.coreRegistry.NewObject(core_model.ResourceType(req.Kind.Kind))
+func (h *validatingHandler) decode(kind string, raw kube_runtime.RawExtension) (core_model.Resource, k8s_model.KubernetesObject, error) {
+	coreRes, err := h.coreRegistry.NewObject(core_model.ResourceType(kind))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -97,30 +137,41 @@ func (h *validatingHandler) decode(req admission.Request) (core_model.Resource, 
 	if err != nil {
 		return nil, nil, err
 	}
-
-	switch req.Operation {
-	case v1.Delete:
-		if err := h.decoder.DecodeRaw(req.OldObject, k8sObj); err != nil {
-			return nil, nil, err
-		}
-	default:
-		if err := h.decoder.Decode(req, k8sObj); err != nil {
-			return nil, nil, err
-		}
+	if err := h.decoder.DecodeRaw(raw, k8sObj); err != nil {
+		return nil, nil, err
 	}
-
 	if err := h.converter.ToCoreResource(k8sObj, coreRes); err != nil {
 		return nil, nil, err
 	}
 	return coreRes, k8sObj, nil
 }
 
-func (h *validatingHandler) validateLabels(rm core_model.ResourceMeta) validators.ValidationError {
+func (h *validatingHandler) validateLabels(r core_model.Resource, ns string, trustedWriter bool) validators.ValidationError {
 	var verr validators.ValidationError
-	labelsPath := validators.Root().Field("labels")
-	if origin, ok := core_model.ResourceOrigin(rm); ok {
-		if err := origin.IsValid(); err != nil {
-			verr.AddViolationAt(labelsPath.Key(mesh_proto.ResourceOriginLabel), err.Error())
+	verr.AddError("labels", resource_labels.ValidateFormat(resource_labels.Write{
+		Descriptor:    r.Descriptor(),
+		Spec:          r.GetSpec(),
+		Namespace:     resource_labels.NewNamespace(ns, ns == h.SystemNamespace),
+		Mesh:          r.GetMeta().GetMesh(),
+		DisplayName:   r.GetMeta().GetName(),
+		Labels:        r.GetMeta().GetLabels(),
+		TrustedWriter: trustedWriter,
+	}))
+	return verr
+}
+
+func (h *validatingHandler) validateMeshOwnerReference(obj k8s_model.KubernetesObject) validators.ValidationError {
+	var verr validators.ValidationError
+	path := validators.RootedAt("metadata").Field("ownerReferences")
+	for i, ref := range obj.GetObjectMeta().GetOwnerReferences() {
+		gv, err := schema.ParseGroupVersion(ref.APIVersion)
+		if err != nil || gv.Group != mesh_k8s.GroupVersion.Group || ref.Kind != string(core_mesh.MeshType) {
+			continue
+		}
+		if ref.Name != obj.GetMesh() {
+			verr.AddViolationAt(path.Index(i).Field("name"), fmt.Sprintf(
+				"must be the same as the mesh of the resource %q, got %q. A resource cannot be moved between meshes, delete it and apply it again in the new mesh", obj.GetMesh(), ref.Name,
+			))
 		}
 	}
 	return verr
@@ -148,15 +199,13 @@ func convertValidationErrorOf(kumaErr validators.ValidationError, obj kube_runti
 		Kind: obj.GetObjectKind().GroupVersionKind().Kind,
 	}
 	resp := admission.Response{
-		AdmissionResponse: v1.AdmissionResponse{
-			Allowed: false,
-			Result: &metav1.Status{
-				Status:  "Failure",
-				Message: kumaErr.Error(),
-				Reason:  "Invalid",
-				Code:    int32(422),
-				Details: details,
-			},
+		Allowed: false,
+		Result: &metav1.Status{
+			Status:  "Failure",
+			Message: kumaErr.Error(),
+			Reason:  "Invalid",
+			Code:    int32(422),
+			Details: details,
 		},
 	}
 	for _, violation := range kumaErr.Violations {

@@ -1,18 +1,24 @@
 package readiness_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/kumahq/kuma/v3/app/kuma-dp/pkg/dataplane/readiness"
+	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 )
 
 var _ = Describe("Readiness Reporter", func() {
@@ -32,7 +38,7 @@ var _ = Describe("Readiness Reporter", func() {
 		Expect(lis.Close()).To(Succeed())
 
 		baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
-		reporter = readiness.NewReporter("127.0.0.1", port, adminSocketPath, nil)
+		reporter = readiness.NewReporter("127.0.0.1", port, readiness.EnvoyAdmin{SocketPath: adminSocketPath}, nil)
 		go func() {
 			defer GinkgoRecover()
 			_ = reporter.Start(stopCh)
@@ -65,7 +71,7 @@ var _ = Describe("Readiness Reporter", func() {
 
 			baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
 			dnsReady = make(chan struct{})
-			reporter = readiness.NewReporter("127.0.0.1", port, "", dnsReady)
+			reporter = readiness.NewReporter("127.0.0.1", port, readiness.EnvoyAdmin{}, dnsReady)
 			go func() {
 				defer GinkgoRecover()
 				_ = reporter.Start(stopCh)
@@ -113,7 +119,7 @@ var _ = Describe("Readiness Reporter", func() {
 
 			baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
 			dnsReady := make(chan struct{})
-			reporter = readiness.NewReporterWithDeadline("127.0.0.1", port, "", dnsReady, time.Now().Add(-time.Second))
+			reporter = readiness.NewReporterWithDeadline("127.0.0.1", port, readiness.EnvoyAdmin{}, dnsReady, time.Now().Add(-time.Second))
 			go func() {
 				defer GinkgoRecover()
 				_ = reporter.Start(stopCh)
@@ -277,7 +283,7 @@ var _ = Describe("Readiness Reporter", func() {
 			port = uint32(lis.Addr().(*net.TCPAddr).Port)
 			Expect(lis.Close()).To(Succeed())
 
-			reporter = readiness.NewReporter("::", port, "", nil)
+			reporter = readiness.NewReporter("::", port, readiness.EnvoyAdmin{}, nil)
 			go func() {
 				defer GinkgoRecover()
 				_ = reporter.Start(stopCh)
@@ -306,5 +312,169 @@ var _ = Describe("Readiness Reporter", func() {
 			defer resp.Body.Close()
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		})
+	})
+})
+
+var _ = Describe("IdentityGate", func() {
+	var (
+		gate     *readiness.IdentityGate
+		listener net.Listener
+		server   *http.Server
+	)
+
+	BeforeEach(func() {
+		socketPath := filepath.Join(GinkgoT().TempDir(), "identity.sock")
+		certificate, err := tls.LoadX509KeyPair(
+			filepath.Join("..", "..", "..", "..", "..", "test", "certs", "server-cert.pem"),
+			filepath.Join("..", "..", "..", "..", "..", "test", "certs", "server-key.pem"),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		rawListener, err := net.Listen("unix", socketPath)
+		Expect(err).ToNot(HaveOccurred())
+		listener = tls.NewListener(rawListener, &tls.Config{
+			Certificates: []tls.Certificate{certificate},
+			MinVersion:   tls.VersionTLS12,
+		})
+		server = &http.Server{
+			ReadHeaderTimeout: time.Second,
+			Handler: http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				_, _ = writer.Write([]byte("ready"))
+			}),
+		}
+		go func(server *http.Server, listener net.Listener) {
+			_ = server.Serve(listener)
+		}(server, listener)
+		gate = readiness.NewIdentityGate(socketPath)
+	})
+
+	AfterEach(func() {
+		Expect(server.Close()).To(Succeed())
+	})
+
+	setConfig := func(config core_xds.IdentityReadinessConfig) {
+		bytes, err := json.Marshal(config)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(gate.OnChange(context.Background(), strings.NewReader(string(bytes)))).To(Succeed())
+	}
+
+	It("fails closed until dynamic configuration arrives", func() {
+		ready, err := gate.Ready(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ready).To(BeFalse())
+	})
+
+	It("is ready when workload identity is not required", func() {
+		setConfig(core_xds.IdentityReadinessConfig{Required: false})
+		ready, err := gate.Ready(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ready).To(BeTrue())
+	})
+
+	It("requires the current identity certificate", func() {
+		certificate, err := tls.LoadX509KeyPair(
+			filepath.Join("..", "..", "..", "..", "..", "test", "certs", "server-cert.pem"),
+			filepath.Join("..", "..", "..", "..", "..", "test", "certs", "server-key.pem"),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		hash := sha256.Sum256(certificate.Certificate[0])
+		setConfig(core_xds.IdentityReadinessConfig{Required: true, CertificateHash: fmt.Sprintf("%x", hash)})
+		ready, err := gate.Ready(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ready).To(BeTrue())
+
+		setConfig(core_xds.IdentityReadinessConfig{Required: true, CertificateHash: "stale"})
+		ready, err = gate.Ready(context.Background())
+		Expect(err).To(MatchError("identity listener presented a stale certificate"))
+		Expect(ready).To(BeFalse())
+	})
+
+	It("rejects an expired identity", func() {
+		expiration := time.Now().Add(-time.Second)
+		setConfig(core_xds.IdentityReadinessConfig{
+			Required:       true,
+			ExpirationTime: &expiration,
+		})
+		ready, err := gate.Ready(context.Background())
+		Expect(err).To(MatchError("identity certificate expired"))
+		Expect(ready).To(BeFalse())
+	})
+})
+
+var _ = Describe("Readiness Reporter with Envoy admin on TCP", func() {
+	var (
+		reporter  *readiness.Reporter
+		baseURL   string
+		stopCh    chan struct{}
+		adminSrv  *http.Server
+		adminCode int
+	)
+
+	BeforeEach(func() {
+		adminCode = http.StatusOK
+
+		adminLis, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).ToNot(HaveOccurred())
+		adminAddr := adminLis.Addr().(*net.TCPAddr)
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/ready", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(adminCode)
+			_, _ = w.Write([]byte("LIVE"))
+		})
+		adminSrv = &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+		go func() {
+			defer GinkgoRecover()
+			_ = adminSrv.Serve(adminLis)
+		}()
+
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).ToNot(HaveOccurred())
+		port := uint32(lis.Addr().(*net.TCPAddr).Port)
+		Expect(lis.Close()).To(Succeed())
+
+		baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+		stopCh = make(chan struct{})
+		reporter = readiness.NewReporter("127.0.0.1", port, readiness.EnvoyAdmin{
+			Address: "127.0.0.1",
+			Port:    uint32(adminAddr.Port),
+		}, nil)
+		go func() {
+			defer GinkgoRecover()
+			_ = reporter.Start(stopCh)
+		}()
+		Eventually(func() error {
+			resp, err := http.Get(baseURL + "/ready")
+			if err != nil {
+				return err
+			}
+			resp.Body.Close()
+			return nil
+		}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
+	})
+
+	AfterEach(func() {
+		close(stopCh)
+		Expect(adminSrv.Close()).To(Succeed())
+	})
+
+	It("should report ready when Envoy admin is ready", func() {
+		resp, err := http.Get(baseURL + "/ready")
+		Expect(err).ToNot(HaveOccurred())
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(resp.StatusCode).To(Equal(http.StatusOK))
+		Expect(string(body)).To(Equal("LIVE"))
+	})
+
+	It("should report not ready when Envoy admin is not ready", func() {
+		adminCode = http.StatusServiceUnavailable
+
+		resp, err := http.Get(baseURL + "/ready")
+		Expect(err).ToNot(HaveOccurred())
+		defer resp.Body.Close()
+
+		Expect(resp.StatusCode).To(Equal(http.StatusServiceUnavailable))
 	})
 })

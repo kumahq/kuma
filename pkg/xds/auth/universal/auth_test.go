@@ -24,7 +24,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/test/resources/samples"
 	"github.com/kumahq/kuma/v3/pkg/tokens/builtin"
 	builtin_issuer "github.com/kumahq/kuma/v3/pkg/tokens/builtin/issuer"
-	"github.com/kumahq/kuma/v3/pkg/tokens/builtin/zone"
 	"github.com/kumahq/kuma/v3/pkg/xds/auth"
 	"github.com/kumahq/kuma/v3/pkg/xds/auth/universal"
 )
@@ -36,8 +35,12 @@ var _ = Describe("Authentication flow", func() {
 	var resManager manager.ResourceManager
 	var ctx context.Context
 
+	authenticate := func(dp *core_mesh.DataplaneResource, token string) error {
+		_, err := authenticator.Authenticate(ctx, dp, token)
+		return err
+	}
+
 	dpRes := *samples.DataplaneWebBuilder().
-		AddInboundOfService("web-api").
 		Build()
 
 	var dpResWithWorkload core_mesh.DataplaneResource
@@ -56,26 +59,25 @@ var _ = Describe("Authentication flow", func() {
 			UseSecrets: true,
 		})
 		Expect(err).ToNot(HaveOccurred())
-		zoneTokenValidator, err := builtin.NewZoneTokenValidator(resManager, false, store_config.MemoryStore, dp_server.ZoneTokenValidatorConfig{
-			UseSecrets: true,
-		})
-		Expect(err).ToNot(HaveOccurred())
-		authenticator = universal.NewAuthenticator(dataplaneValidator, zoneTokenValidator, resManager, config_core.UniversalEnvironment, "zone-1")
+		authenticator = universal.NewAuthenticator(dataplaneValidator, resManager, "zone-1", config_core.UniversalEnvironment)
 
 		signingKeyManager := tokens.NewMeshedSigningKeyManager(resManager, system.DataplaneTokenSigningKey("default"), "default")
 		Expect(signingKeyManager.CreateDefaultSigningKey(ctx)).To(Succeed())
 		signingKeyManager = tokens.NewMeshedSigningKeyManager(resManager, system.DataplaneTokenSigningKey("demo"), "demo")
 		Expect(signingKeyManager.CreateDefaultSigningKey(ctx)).To(Succeed())
 
-		err = resStore.Create(ctx, &dpRes, core_store.CreateByKey("dp-1", "default"))
+		err = resStore.Create(ctx, &dpRes, core_store.CreateByKey("dp-1", "default"), core_store.CreateWithLabels(map[string]string{
+			"team":                 "web",
+			"env":                  "prod",
+			"kuma.io/display-name": "web-api",
+		}))
 		Expect(err).ToNot(HaveOccurred())
 
 		dpResWithWorkload = *samples.DataplaneWebBuilder().
 			WithName("dp-with-workload").
-			WithLabels(map[string]string{metadata.KumaWorkload: "backend"}).
-			AddInboundOfService("web-api").
+			WithLabels(map[string]string{metadata.KumaWorkload: "backend", "team": "web"}).
 			Build()
-		err = resStore.Create(ctx, &dpResWithWorkload, core_store.CreateByKey("dp-with-workload", "default"), core_store.CreateWithLabels(map[string]string{metadata.KumaWorkload: "backend"}))
+		err = resStore.Create(ctx, &dpResWithWorkload, core_store.CreateByKey("dp-with-workload", "default"), core_store.CreateWithLabels(map[string]string{metadata.KumaWorkload: "backend", "team": "web"}))
 		Expect(err).ToNot(HaveOccurred())
 	})
 
@@ -93,7 +95,7 @@ var _ = Describe("Authentication flow", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// when
-			err = authenticator.Authenticate(ctx, given.dpRes, credential)
+			_, err = authenticator.Authenticate(ctx, given.dpRes, credential)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())
@@ -115,9 +117,8 @@ var _ = Describe("Authentication flow", func() {
 			id: builtin_issuer.DataplaneIdentity{
 				Mesh: "default",
 				Tags: map[string]map[string]bool{
-					"kuma.io/service": {
-						"web":     true,
-						"web-api": true,
+					"team": {
+						"web": true,
 					},
 				},
 			},
@@ -130,6 +131,20 @@ var _ = Describe("Authentication flow", func() {
 			},
 			dpRes: &dpResWithWorkload,
 		}),
+		Entry("should auth with a token bound to one of several allowed tag values", testCase{
+			// The token allows either "web" or "web-api"; dpRes's actual
+			// kuma.io/display-name label is "web-api", so it still matches.
+			id: builtin_issuer.DataplaneIdentity{
+				Mesh: "default",
+				Tags: map[string]map[string]bool{
+					"kuma.io/display-name": {
+						"web":     true,
+						"web-api": true,
+					},
+				},
+			},
+			dpRes: &dpRes,
+		}),
 	)
 
 	DescribeTable("should fail auth",
@@ -141,7 +156,7 @@ var _ = Describe("Authentication flow", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// when
-			err = authenticator.Authenticate(ctx, given.dpRes, token)
+			_, err = authenticator.Authenticate(ctx, given.dpRes, token)
 
 			// then
 			Expect(err).To(HaveOccurred())
@@ -167,7 +182,7 @@ var _ = Describe("Authentication flow", func() {
 			id: builtin_issuer.DataplaneIdentity{
 				Mesh: "default",
 				Tags: map[string]map[string]bool{
-					"kuma.io/service": {
+					"team": {
 						"backend": true,
 					},
 				},
@@ -187,18 +202,20 @@ var _ = Describe("Authentication flow", func() {
 			dpRes: &dpRes,
 			err:   `dataplane has no tag "kuma.io/zone" required by the token`,
 		}),
-		Entry("on token with missing one tag value", testCase{
+		Entry("on token bound to multiple tags where one does not match", testCase{
 			id: builtin_issuer.DataplaneIdentity{
 				Mesh: "default",
 				Tags: map[string]map[string]bool{
-					"kuma.io/service": {
+					"team": {
 						"web": true,
-						// "web-api": true valid token should have also web-api
+					},
+					"env": {
+						"staging": true,
 					},
 				},
 			},
 			dpRes: &dpRes,
-			err:   `which is not allowed with this token. Allowed values in token are ["web"]`, // web and web-api order is not stable
+			err:   `which is not allowed with this token. Allowed values in token are ["staging"]`,
 		}),
 		Entry("on token with different workload", testCase{
 			id: builtin_issuer.DataplaneIdentity{
@@ -218,95 +235,178 @@ var _ = Describe("Authentication flow", func() {
 		}),
 	)
 
-	// A MeshIdentity whose SPIFFE ID path template references the workload makes
-	// the kuma.io/workload label the proxy's identity, so a token that is not
-	// bound to that workload must not be accepted when the dataplane declares a
-	// workload label. MeshIdentities whose path does not reference the workload
-	// (the Kubernetes ns/sa template, custom non-workload templates) leave
-	// unbound tokens valid, since the workload label is not the identity.
-	Context("workload label as the proxy's SPIFFE identity", func() {
-		// tagsOnlyToken returns a token bound to tags but not to a workload; it
-		// matches both dpRes and dpResWithWorkload.
-		tagsOnlyToken := func() string {
-			token, err := dpTokenIssuer.Generate(ctx, builtin_issuer.DataplaneIdentity{
-				Mesh: "default",
-				Tags: map[string]map[string]bool{
-					"kuma.io/service": {
-						"web":     true,
-						"web-api": true,
-					},
-				},
-			}, 24*time.Hour)
+	// On Universal the proxy declares its own labels, so every label a selected
+	// MeshIdentity builds the SPIFFE ID from must be bound by the token.
+	Context("labels the SPIFFE ID is built from", func() {
+		generate := func(id builtin_issuer.DataplaneIdentity) string {
+			token, err := dpTokenIssuer.Generate(ctx, id, 24*time.Hour)
 			Expect(err).ToNot(HaveOccurred())
 			return token
 		}
+		// tagsOnlyToken is bound to the team tag only; it matches both dpRes and
+		// dpResWithWorkload.
+		tagsOnlyToken := func() string {
+			return generate(builtin_issuer.DataplaneIdentity{
+				Mesh: "default",
+				Tags: map[string]map[string]bool{"team": {"web": true}},
+			})
+		}
+		createIdentity := func(spiffeIDPath string) {
+			Expect(builders.MeshIdentity().
+				WithName("identity-1").
+				WithSpiffeID("{{ .Mesh }}.{{ .Zone }}.mesh.local", spiffeIDPath).
+				Create(resStore)).To(Succeed())
+		}
 
-		Context("when the matched MeshIdentity derives the identity from the workload label", func() {
+		Context("with the default Universal template", func() {
 			BeforeEach(func() {
-				// Empty selector matches every dataplane and, with no custom
-				// SpiffeID, uses the default universal template
-				// (/workload/{{ .Workload }}).
+				// Empty selector matches every dataplane; no SpiffeID means the
+				// default /workload/{{ .Workload }} path.
 				Expect(builders.MeshIdentity().WithName("identity-1").Create(resStore)).To(Succeed())
 			})
 
 			It("should reject a tags-only token when the dataplane declares a workload label", func() {
-				// when a token that is not bound to a workload is presented for a
-				// dataplane that declares a workload label
-				err := authenticator.Authenticate(ctx, &dpResWithWorkload, tagsOnlyToken())
+				// when
+				err := authenticate(&dpResWithWorkload, tagsOnlyToken())
 
-				// then it is rejected
+				// then
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("requires a workload-bound token"))
 			})
 
-			It("should accept a workload-bound token matching the dataplane workload label", func() {
-				// given a token bound to the workload
-				token, err := dpTokenIssuer.Generate(ctx, builtin_issuer.DataplaneIdentity{
+			It("should accept a workload-bound token and return its binding", func() {
+				// when
+				binding, err := authenticator.Authenticate(ctx, &dpResWithWorkload, generate(builtin_issuer.DataplaneIdentity{
 					Mesh:     "default",
 					Workload: "backend",
-				}, 24*time.Hour)
-				Expect(err).ToNot(HaveOccurred())
+				}))
 
-				// when / then
-				Expect(authenticator.Authenticate(ctx, &dpResWithWorkload, token)).To(Succeed())
+				// then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(binding).To(Equal(auth.Binding{
+					Labels: mesh_proto.MultiValueTagSet{metadata.KumaWorkload: {"backend": true}},
+				}))
+			})
+
+			It("should accept a token that binds the workload label through a tag", func() {
+				// given
+				tags := map[string]map[string]bool{metadata.KumaWorkload: {"backend": true}}
+
+				// when
+				binding, err := authenticator.Authenticate(ctx, &dpResWithWorkload, generate(builtin_issuer.DataplaneIdentity{
+					Mesh: "default",
+					Tags: tags,
+				}))
+
+				// then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(binding).To(Equal(auth.Binding{Labels: tags}))
+			})
+
+			It("should prove only the workload both the claim and its tag allow", func() {
+				// when
+				binding, err := authenticator.Authenticate(ctx, &dpResWithWorkload, generate(builtin_issuer.DataplaneIdentity{
+					Mesh:     "default",
+					Workload: "backend",
+					Tags:     map[string]map[string]bool{metadata.KumaWorkload: {"backend": true, "frontend": true}},
+				}))
+
+				// then
+				Expect(err).ToNot(HaveOccurred())
+				Expect(binding.Labels).To(Equal(mesh_proto.MultiValueTagSet{metadata.KumaWorkload: {"backend": true}}))
 			})
 
 			It("should accept a tags-only token when the dataplane has no workload label", func() {
-				// when a tags-only token is presented for a dataplane that does
-				// not declare a workload label, there is no workload label to bind
-				Expect(authenticator.Authenticate(ctx, &dpRes, tagsOnlyToken())).To(Succeed())
+				Expect(authenticate(&dpRes, tagsOnlyToken())).To(Succeed())
 			})
 		})
 
-		DescribeTable("should accept a tags-only token when the identity does not derive from the workload label",
+		DescribeTable("should reject a tags-only token whenever the path reads the workload label",
 			func(spiffeIDPath string) {
-				// given a MeshIdentity whose SPIFFE path does not reference the workload
-				Expect(builders.MeshIdentity().
-					WithName("identity-1").
-					WithSpiffeID("{{ .Mesh }}.{{ .Zone }}.mesh.local", spiffeIDPath).
-					Create(resStore)).To(Succeed())
+				// given
+				createIdentity(spiffeIDPath)
 
-				// when a token that is not bound to a workload is presented for a
-				// dataplane that declares a workload label
-				err := authenticator.Authenticate(ctx, &dpResWithWorkload, tagsOnlyToken())
+				// when
+				err := authenticate(&dpResWithWorkload, tagsOnlyToken())
 
-				// then it is accepted, because the workload label is not the identity
-				Expect(err).ToNot(HaveOccurred())
+				// then
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("requires a workload-bound token"))
 			},
-			Entry("Kubernetes ns/sa template", "/ns/{{ .Namespace }}/sa/{{ .ServiceAccount }}"),
-			Entry("custom non-workload template", "/custom/{{ .Mesh }}"),
+			Entry("canonical workload template", "/workload/{{ .Workload }}"),
+			Entry("root-scoped .Workload", "/workload/{{ $.Workload }}"),
+			Entry(".Workload with trim markers", "/workload/{{- .Workload -}}"),
+			Entry("label with trim marker", "/workload/{{ label \"kuma.io/workload\" -}}"),
+			Entry(".Workload through a pipeline", "/workload/{{ .Workload | printf \"%s\" }}"),
+			Entry("workload read via a variable", "/workload/{{ $w := label \"kuma.io/workload\" }}{{ $w }}"),
+			Entry("workload label via computed key", "/workload/{{ label (printf \"kuma.io/%s\" \"workload\") }}"),
+			Entry("workload read on a branch of the trust domain", "{{ if eq .TrustDomain \"default.zone-1.mesh.local\" }}/workload/{{ .Workload }}{{ else }}/static{{ end }}"),
 		)
 
+		DescribeTable("should accept a tags-only token when the path reads no unbound label",
+			func(spiffeIDPath string) {
+				// given
+				createIdentity(spiffeIDPath)
+
+				// when / then
+				Expect(authenticate(&dpResWithWorkload, tagsOnlyToken())).To(Succeed())
+			},
+			Entry("Kubernetes ns/sa template, labels absent on the dataplane", "/ns/{{ .Namespace }}/sa/{{ .ServiceAccount }}"),
+			Entry("static path", "/custom/static"),
+			Entry("label bound by the token", "/team/{{ label \"team\" }}"),
+		)
+
+		It("should require a tag for any other label the path reads", func() {
+			// given a path built from the env label
+			createIdentity("/env/{{ label \"env\" }}")
+
+			// when the token doesn't bind env
+			err := authenticate(&dpRes, tagsOnlyToken())
+
+			// then
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(`built from its "env" label "prod", which the token does not bind`))
+
+			// when the token binds env
+			Expect(authenticate(&dpRes, generate(builtin_issuer.DataplaneIdentity{
+				Mesh: "default",
+				Tags: map[string]map[string]bool{"team": {"web": true}, "env": {"prod": true}},
+			}))).To(Succeed())
+		})
+
+		It("should require a name-bound token when the path reads the display name", func() {
+			// given a path built from the display name, which on Universal is the dataplane name
+			createIdentity("/dp/{{ label \"kuma.io/display-name\" }}")
+			dp := *samples.DataplaneWebBuilder().Build()
+			dpLabels := map[string]string{"team": "web", mesh_proto.DisplayName: "dp-named"}
+			Expect(resStore.Create(ctx, &dp, core_store.CreateByKey("dp-named", "default"), core_store.CreateWithLabels(dpLabels))).To(Succeed())
+
+			// when the token doesn't bind the name
+			err := authenticate(&dp, tagsOnlyToken())
+
+			// then
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("requires a name-bound token"))
+
+			// when the token binds the name
+			binding, err := authenticator.Authenticate(ctx, &dp, generate(builtin_issuer.DataplaneIdentity{
+				Mesh: "default",
+				Name: "dp-named",
+			}))
+
+			// then
+			Expect(err).ToNot(HaveOccurred())
+			Expect(binding.Labels).To(Equal(mesh_proto.MultiValueTagSet{mesh_proto.DisplayName: {"dp-named": true}}))
+		})
+
 		It("should accept a tags-only token with a workload label when no MeshIdentity matches", func() {
-			// given no MeshIdentity in the mesh, the identity does not derive from
-			// the workload label, so a tags-only token stays valid
-			Expect(authenticator.Authenticate(ctx, &dpResWithWorkload, tagsOnlyToken())).To(Succeed())
+			Expect(authenticate(&dpResWithWorkload, tagsOnlyToken())).To(Succeed())
 		})
 	})
 
 	It("should throw an error on invalid token", func() {
 		// when
-		err := authenticator.Authenticate(ctx, &dpRes, "this-is-not-valid-jwt-token")
+		_, err := authenticator.Authenticate(ctx, &dpRes, "this-is-not-valid-jwt-token")
 
 		// then
 		Expect(err.Error()).To(ContainSubstring("could not parse token. kuma-cp runs with an in-memory database and its state isn't preserved between restarts." +
@@ -327,7 +427,7 @@ var _ = Describe("Authentication flow", func() {
 		Expect(signingKeyManager.CreateDefaultSigningKey(ctx)).To(Succeed())
 
 		// when
-		err = authenticator.Authenticate(ctx, &dpRes, credential)
+		_, err = authenticator.Authenticate(ctx, &dpRes, credential)
 
 		// then
 		Expect(err.Error()).To(ContainSubstring("could not parse token. kuma-cp runs with an in-memory database and its state isn't preserved between restarts." +
@@ -344,43 +444,38 @@ var _ = Describe("Authentication flow", func() {
 		Expect(err.Error()).To(ContainSubstring(`there is no signing key`))
 	})
 
-	Context("Zone Ingress", func() {
-		ziRes := core_mesh.ZoneIngressResource{
+	Context("zone proxy", func() {
+		zoneProxyRes := core_mesh.DataplaneResource{
 			Meta: &test_model.ResourceMeta{
-				Mesh: "zi-1",
+				Name: "zone-proxy-1",
+				Mesh: "default",
 			},
-			Spec: &mesh_proto.ZoneIngress{
-				Networking: &mesh_proto.ZoneIngress_Networking{
+			Spec: &mesh_proto.Dataplane{
+				Networking: &mesh_proto.Dataplane_Networking{
 					Address: "127.0.0.1",
+					Listeners: []*mesh_proto.Dataplane_Networking_Listener{{
+						Type:    mesh_proto.Dataplane_Networking_Listener_ZoneIngress,
+						Address: "127.0.0.1",
+						Port:    10001,
+					}},
 				},
 			},
 		}
 
-		var zoneTokenIssuer zone.TokenIssuer
-
 		BeforeEach(func() {
-			err := resStore.Create(ctx, &ziRes, core_store.CreateByKey("zi-1", model.NoMesh))
-			Expect(err).ToNot(HaveOccurred())
-
-			zoneKeyManager := tokens.NewSigningKeyManager(resManager, system.ZoneTokenSigningKeyPrefix)
-			Expect(zoneKeyManager.CreateDefaultSigningKey(ctx)).To(Succeed())
-			zoneTokenIssuer = builtin.NewZoneTokenIssuer(resManager)
+			Expect(resStore.Create(ctx, &zoneProxyRes, core_store.CreateByKey("zone-proxy-1", "default"))).To(Succeed())
 		})
 
-		It("should authenticate zone ingress with zone token", func() {
+		It("should authenticate a zone proxy Dataplane with a dataplane token", func() {
 			// given
-			identity := zone.Identity{
-				Zone:  "zone-1",
-				Scope: []string{zone.IngressScope},
-			}
-			token, err := zoneTokenIssuer.Generate(ctx, identity, time.Hour)
+			token, err := dpTokenIssuer.Generate(ctx, builtin_issuer.DataplaneIdentity{
+				Name: "zone-proxy-1",
+				Mesh: "default",
+			}, 24*time.Hour)
 			Expect(err).ToNot(HaveOccurred())
 
-			// when
-			err = authenticator.Authenticate(ctx, &ziRes, token)
-
-			// then
-			Expect(err).ToNot(HaveOccurred())
+			// when / then
+			Expect(authenticate(&zoneProxyRes, token)).To(Succeed())
 		})
 	})
 })

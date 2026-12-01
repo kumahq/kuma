@@ -12,19 +12,18 @@ import (
 	kube_apps "k8s.io/api/apps/v1"
 	kube_batch "k8s.io/api/batch/v1"
 	kube_core "k8s.io/api/core/v1"
-	kube_meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kube_intstr "k8s.io/apimachinery/pkg/util/intstr"
 	kube_client "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	"github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
 	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	. "github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/controllers"
 	. "github.com/kumahq/kuma/v3/pkg/test/matchers"
 	"github.com/kumahq/kuma/v3/pkg/test/resources/builders"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
-	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 	util_yaml "github.com/kumahq/kuma/v3/pkg/util/yaml"
 )
 
@@ -42,17 +41,16 @@ func Parse[T any](values []string) ([]T, error) {
 
 var _ = Describe("PodToDataplane(..)", func() {
 	type testCase struct {
-		pod                 string
-		servicesForPod      string
-		otherReplicaSets    string
-		otherJobs           string
-		node                string
-		dataplane           string
-		existingDataplane   string
-		nodeLabelsToCopy    []string
-		workloadLabels      []string
-		inboundTagsDisabled bool
-		expectedErr         string
+		pod               string
+		servicesForPod    string
+		otherReplicaSets  string
+		otherJobs         string
+		node              string
+		dataplane         string
+		existingDataplane string
+		nodeLabelsToCopy  []string
+		workloadLabels    []string
+		expectedErr       string
 	}
 	DescribeTable("should convert Pod into a Dataplane YAML version",
 		func(given testCase) {
@@ -111,12 +109,11 @@ var _ = Describe("PodToDataplane(..)", func() {
 						ReplicaSetGetter: replicaSetGetter,
 						JobGetter:        jobGetter,
 					},
-					NodeGetter:          nodeGetter,
-					NodeLabelsToCopy:    given.nodeLabelsToCopy,
-					InboundTagsDisabled: given.inboundTagsDisabled,
+					NodeGetter:       nodeGetter,
+					NodeLabelsToCopy: given.nodeLabelsToCopy,
 				},
 				Zone:              "zone-1",
-				ResourceConverter: k8s.NewSimpleConverter(),
+				ResourceConverter: k8s.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}),
 				WorkloadLabels:    given.workloadLabels,
 			}
 
@@ -142,7 +139,7 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "01.services-for-pod.yaml",
 			dataplane:      "01.dataplane.yaml",
 		}),
-		Entry("03. Pod with gateway annotation and 1 service - legacy", testCase{
+		Entry("03. Pod with 1 service - legacy", testCase{
 			pod:            "03.pod.yaml",
 			servicesForPod: "03.services-for-pod.yaml",
 			dataplane:      "03.dataplane.yaml",
@@ -157,15 +154,17 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "05.services-for-pod.yaml",
 			dataplane:      "05.dataplane.yaml",
 		}),
-		Entry("07. Pod with metrics override", testCase{
-			pod:            "07.pod.yaml",
-			servicesForPod: "07.services-for-pod.yaml",
-			dataplane:      "07.dataplane.yaml",
-		}),
 		Entry("08. Pod with transparent proxy enabled, without direct access servies", testCase{
 			pod:            "08.pod.yaml",
 			servicesForPod: "08.services-for-pod.yaml",
 			dataplane:      "08.dataplane.yaml",
+		}),
+		// A pod the 2.14 injector produced. Its sidecar reports no transparent
+		// proxy of its own, so the ports have to reach the Dataplane from here.
+		Entry("Pod carrying the 2.14 injector's transparent proxy annotations", testCase{
+			pod:            "legacy-tproxy-annotations.pod.yaml",
+			servicesForPod: "legacy-tproxy-annotations.services-for-pod.yaml",
+			dataplane:      "legacy-tproxy-annotations.dataplane.yaml",
 		}),
 		Entry("09. Pod with Kuma Ingress", testCase{
 			pod:            "09.pod.yaml",
@@ -191,10 +190,6 @@ var _ = Describe("PodToDataplane(..)", func() {
 			pod:       "13.pod.yaml",
 			dataplane: "13.dataplane.yaml",
 		}),
-		Entry("14. Gateway pod without a service", testCase{
-			pod:       "14.pod.yaml",
-			dataplane: "14.dataplane.yaml",
-		}),
 		Entry("15. Pod with transparent proxy enabled, IPv6 and without direct access servies", testCase{
 			pod:            "15.pod.yaml",
 			servicesForPod: "15.services-for-pod.yaml",
@@ -205,12 +200,7 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "16.services-for-pod.yaml",
 			dataplane:      "16.dataplane.yaml",
 		}),
-		Entry("17. Pod with reachable services", testCase{
-			pod:            "17.pod.yaml",
-			servicesForPod: "17.services-for-pod.yaml",
-			dataplane:      "17.dataplane.yaml",
-		}),
-		Entry("18. Gateway with non tcp appProtocol", testCase{
+		Entry("18. Service with non tcp appProtocol", testCase{
 			pod:            "18.pod.yaml",
 			servicesForPod: "18.services-for-pod.yaml",
 			dataplane:      "18.dataplane.yaml",
@@ -220,18 +210,7 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "19.services-for-pod.yaml",
 			dataplane:      "19.dataplane.yaml",
 		}),
-		Entry("20. Pod with gateway annotation and 1 service identified by deployment", testCase{
-			pod:              "20.pod.yaml",
-			servicesForPod:   "20.services-for-pod.yaml",
-			otherReplicaSets: "20.replicasets-for-pod.yaml",
-			dataplane:        "20.dataplane.yaml",
-		}),
-		Entry("21. Pod with gateway annotation and 1 service with no replicaset", testCase{
-			pod:            "21.pod.yaml",
-			servicesForPod: "21.services-for-pod.yaml",
-			dataplane:      "21.dataplane.yaml",
-		}),
-		Entry("22. Pod with gateway annotation and 1 service with replicaset but no deployment", testCase{
+		Entry("22. Pod owned by a ReplicaSet", testCase{
 			pod:              "22.pod.yaml",
 			servicesForPod:   "22.services-for-pod.yaml",
 			otherReplicaSets: "22.replicasets-for-pod.yaml",
@@ -252,7 +231,7 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "08.services-for-pod.yaml",
 			dataplane:      "25.dataplane.yaml",
 		}),
-		Entry("26. Should copy node label to the inbound tags", testCase{
+		Entry("26. Should copy node label to the dataplane labels", testCase{
 			pod:              "26.pod.yaml",
 			node:             "26.node.yaml",
 			dataplane:        "26.dataplane.yaml",
@@ -263,13 +242,6 @@ var _ = Describe("PodToDataplane(..)", func() {
 			node:             "27.node.yaml",
 			dataplane:        "27.dataplane.yaml",
 			nodeLabelsToCopy: []string{"topology.kubernetes.io/region"},
-		}),
-		Entry("27. Should copy node label to the dataplane labels even when inbound tags are disabled", testCase{
-			pod:                 "26.pod.yaml",
-			node:                "26.node.yaml",
-			dataplane:           "node-labels-inbound-tags-disabled.dataplane.yaml",
-			nodeLabelsToCopy:    []string{"topology.kubernetes.io/region"},
-			inboundTagsDisabled: true,
 		}),
 		Entry("28. Pod with reachable backend refs", testCase{
 			pod:            "28.pod.yaml",
@@ -297,19 +269,23 @@ var _ = Describe("PodToDataplane(..)", func() {
 			existingDataplane: "update-dataplane.existing-dataplane.yaml",
 			dataplane:         "update-dataplane.dataplane.yaml",
 		}),
-		Entry("Multiple services selecting a single port deduplicated when inbound tags disabled", testCase{
-			pod:                 "duplicated-inbounds.pod.yaml",
-			servicesForPod:      "duplicated-inbounds.services-for-pod.yaml",
-			dataplane:           "duplicated-inbounds.dataplane.yaml",
-			inboundTagsDisabled: true,
+		Entry("Reserved pod labels and stale Dataplane labels are dropped", testCase{
+			pod:               "reserved-pod-labels.pod.yaml",
+			servicesForPod:    "reserved-pod-labels.services-for-pod.yaml",
+			existingDataplane: "reserved-pod-labels.existing-dataplane.yaml",
+			dataplane:         "reserved-pod-labels.dataplane.yaml",
 		}),
-		Entry("Multiple services selecting a single port deduplicated when inbound tags disabled and MeshServices mode is non-Exclusive", testCase{
-			pod:                 "duplicated-inbounds.pod.yaml",
-			servicesForPod:      "duplicated-inbounds.services-for-pod.yaml",
-			dataplane:           "duplicated-inbounds.dataplane.yaml",
-			inboundTagsDisabled: true,
+		Entry("Multiple services selecting a single port deduplicates overlapping inbounds", testCase{
+			pod:            "duplicated-inbounds.pod.yaml",
+			servicesForPod: "duplicated-inbounds.services-for-pod.yaml",
+			dataplane:      "duplicated-inbounds.dataplane.yaml",
 		}),
-		Entry("Multiple services selecting a single port keeps all inbounds when inbound tags enabled", testCase{
+		Entry("Multiple services selecting a single port deduplicates overlapping inbounds when MeshServices mode is non-Exclusive", testCase{
+			pod:            "duplicated-inbounds.pod.yaml",
+			servicesForPod: "duplicated-inbounds.services-for-pod.yaml",
+			dataplane:      "duplicated-inbounds.dataplane.yaml",
+		}),
+		Entry("Multiple services selecting a single port collapses tag-free inbounds to one listener", testCase{
 			pod:            "overlapping-inbounds.pod.yaml",
 			servicesForPod: "overlapping-inbounds.services-for-pod.yaml",
 			dataplane:      "overlapping-inbounds.dataplane.yaml",
@@ -331,16 +307,14 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "33.services-for-pod.yaml",
 			dataplane:      "33.dataplane.yaml",
 		}),
-		Entry("34. Pod with skip inbound tag generation enabled", testCase{
-			pod:                 "34.pod.yaml",
-			servicesForPod:      "34.services-for-pod.yaml",
-			dataplane:           "34.dataplane.yaml",
-			inboundTagsDisabled: true,
+		Entry("34. Pod with service generates tag-free inbounds", testCase{
+			pod:            "34.pod.yaml",
+			servicesForPod: "34.services-for-pod.yaml",
+			dataplane:      "34.dataplane.yaml",
 		}),
-		Entry("35. Pod without service with skip inbound tag generation enabled", testCase{
-			pod:                 "35.pod.yaml",
-			dataplane:           "35.dataplane.yaml",
-			inboundTagsDisabled: true,
+		Entry("35. Pod without service keeps the fallback tag-free inbound", testCase{
+			pod:       "35.pod.yaml",
+			dataplane: "35.dataplane.yaml",
 		}),
 		Entry("36. Zone-proxy-only Pod with ZoneIngress listener", testCase{
 			pod:            "36.pod.yaml",
@@ -387,236 +361,71 @@ var _ = Describe("PodToDataplane(..)", func() {
 			servicesForPod: "44.services-for-pod.yaml",
 			dataplane:      "44.dataplane.yaml",
 		}),
-	)
-
-	DescribeTable("should convert Ingress Pod into an Ingress Dataplane YAML version",
-		func(given testCase) {
-			// given
-			// pod
-			pod := &kube_core.Pod{}
-			bytes, err := os.ReadFile(filepath.Join("testdata", "ingress", given.pod))
-			Expect(err).ToNot(HaveOccurred())
-			err = yaml.Unmarshal(bytes, pod)
-			Expect(err).ToNot(HaveOccurred())
-
-			// services for pod
-			bytes, err = os.ReadFile(filepath.Join("testdata", "ingress", given.servicesForPod))
-			Expect(err).ToNot(HaveOccurred())
-			YAMLs := util_yaml.SplitYAML(string(bytes))
-			services, err := Parse[*kube_core.Service](YAMLs)
-			Expect(err).ToNot(HaveOccurred())
-
-			// node
-			var nodeGetter kube_client.Reader
-			if given.node != "" {
-				bytes, err = os.ReadFile(filepath.Join("testdata", "ingress", given.node))
-				Expect(err).ToNot(HaveOccurred())
-				nodeGetter = fakeNodeReader(bytes)
-			}
-
-			converter := PodConverter{
-				NodeGetter:        nodeGetter,
-				ResourceConverter: k8s.NewSimpleConverter(),
-				Zone:              "zone-1",
-				InboundConverter: InboundConverter{
-					NodeGetter: nodeGetter,
-				},
-			}
-
-			// when
-			ingress := &mesh_k8s.ZoneIngress{}
-			if given.existingDataplane != "" {
-				bytes, err = os.ReadFile(filepath.Join("testdata", "ingress", given.existingDataplane))
-				Expect(err).ToNot(HaveOccurred())
-				err = yaml.Unmarshal(bytes, ingress)
-				Expect(err).ToNot(HaveOccurred())
-			}
-			ingress.Name = pod.Name
-
-			// then
-			err = converter.PodToIngress(context.Background(), ingress, pod, services)
-			Expect(err).ToNot(HaveOccurred())
-
-			actual, err := yaml.Marshal(ingress)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(actual).To(MatchGoldenYAML(filepath.Join("testdata", "ingress", given.dataplane)))
-		},
-		Entry("01. Ingress with load balancer service and hostname", testCase{ // AWS use case
-			pod:            "01.pod.yaml",
-			servicesForPod: "01.services-for-pod.yaml",
-			dataplane:      "01.dataplane.yaml",
+		Entry("45. Pod without transparent-proxy-config annotation still keeps direct access and reachable backends", testCase{
+			pod:            "45.pod.yaml",
+			servicesForPod: "45.services-for-pod.yaml",
+			dataplane:      "45.dataplane.yaml",
 		}),
-		Entry("02. Ingress with load balancer and ip", testCase{ // GCP use case
-			pod:            "02.pod.yaml",
-			servicesForPod: "02.services-for-pod.yaml",
-			dataplane:      "02.dataplane.yaml",
+		// the Pod reaches the converter through ignoredServiceSelectorLabels, so its inbound must be
+		// ready before the selector moves onto it. MeshService selectors decide who gets traffic.
+		Entry("47. Pod that the Service selector does not fully match gets a ready inbound", testCase{
+			pod:            "47.pod.yaml",
+			servicesForPod: "47.services-for-pod.yaml",
+			dataplane:      "47.dataplane.yaml",
 		}),
-		Entry("03. Ingress with load balancer without public ip", testCase{
-			pod:            "03.pod.yaml",
-			servicesForPod: "03.services-for-pod.yaml",
-			dataplane:      "03.dataplane.yaml",
+		// only b-preview selects the Pod, so its protocol has to win over the alphabetically
+		// earlier a-active, which reaches the Pod through ignoredServiceSelectorLabels
+		Entry("48. Two Services on one port, one matching only on the ignored label", testCase{
+			pod:            "48.pod.yaml",
+			servicesForPod: "48.services-for-pod.yaml",
+			dataplane:      "48.dataplane.yaml",
 		}),
-		Entry("04. Ingress with node port external IP", testCase{ // Real deployment use case
-			pod:            "04.pod.yaml",
-			servicesForPod: "04.services-for-pod.yaml",
-			dataplane:      "04.dataplane.yaml",
-			node:           "04.node.yaml",
+		// A port excluded from inbound redirection is not an inbound: Envoy
+		// never receives traffic on it, so advertising it would have clients
+		// open mTLS connections against the workload's own listener.
+		Entry("49. Service port excluded from inbound redirection", testCase{
+			pod:            "49.pod.yaml",
+			servicesForPod: "49.services-for-pod.yaml",
+			dataplane:      "49.dataplane.yaml",
 		}),
-		Entry("05. Ingress with node port internal IP", testCase{ // KIND / Minikube use case
-			pod:            "05.pod.yaml",
-			servicesForPod: "05.services-for-pod.yaml",
-			dataplane:      "05.dataplane.yaml",
-			node:           "05.node.yaml",
+		Entry("50. Pod with a name-based reachable backend ref", testCase{
+			pod:         "50.pod.yaml",
+			expectedErr: "kuma.io/reachable-backends has invalid format",
 		}),
-		Entry("06. Ingress with annotations override", testCase{
-			pod:            "06.pod.yaml",
-			servicesForPod: "06.services-for-pod.yaml",
-			dataplane:      "06.dataplane.yaml",
-		}),
-		Entry("Existing ZoneIngress with load balancer and ip should not be updated when no change", testCase{
-			pod:               "ingress-exists.pod.yaml",
-			servicesForPod:    "ingress-exists.services-for-pod.yaml",
-			existingDataplane: "ingress-exists.existing-dataplane.yaml",
-			dataplane:         "ingress-exists.dataplane.yaml",
-		}),
-		Entry("Existing ZoneIngress with load balancer and ip should not be updated when no change", testCase{
-			pod:               "ingress-exists.pod.yaml",
-			servicesForPod:    "ingress-exists.services-for-pod.yaml",
-			existingDataplane: "ingress-exists.existing-dataplane.yaml",
-			dataplane:         "ingress-exists.dataplane.yaml",
-		}),
-		Entry("Existing ZoneIngress should be updated when pod labels changes", testCase{
-			pod:               "ingress-exists-labels.pod.yaml",
-			servicesForPod:    "ingress-exists-labels.services-for-pod.yaml",
-			existingDataplane: "ingress-exists-labels.existing-dataplane.yaml",
-			dataplane:         "ingress-exists-labels.dataplane.yaml",
-		}),
-	)
-
-	DescribeTable("should convert Egress Pod into an Egress Dataplane YAML version",
-		func(given testCase) {
-			// given
-			// pod
-			pod := &kube_core.Pod{}
-			bytes, err := os.ReadFile(filepath.Join("testdata", "egress", given.pod))
-			Expect(err).ToNot(HaveOccurred())
-			err = yaml.Unmarshal(bytes, pod)
-			Expect(err).ToNot(HaveOccurred())
-			ctx := context.Background()
-
-			// services for pod
-			bytes, err = os.ReadFile(filepath.Join("testdata", "egress", given.servicesForPod))
-			Expect(err).ToNot(HaveOccurred())
-			YAMLs := util_yaml.SplitYAML(string(bytes))
-			services, err := Parse[*kube_core.Service](YAMLs)
-			Expect(err).ToNot(HaveOccurred())
-
-			// node
-			var nodeGetter kube_client.Reader
-			if given.node != "" {
-				bytes, err = os.ReadFile(filepath.Join("testdata", "egress", given.node))
-				Expect(err).ToNot(HaveOccurred())
-				nodeGetter = fakeNodeReader(bytes)
-			}
-
-			converter := PodConverter{
-				NodeGetter:        nodeGetter,
-				ResourceConverter: k8s.NewSimpleConverter(),
-				Zone:              "zone-1",
-				InboundConverter: InboundConverter{
-					NodeGetter: nodeGetter,
-				},
-			}
-
-			egress := &mesh_k8s.ZoneEgress{}
-			if given.existingDataplane != "" {
-				bytes, err = os.ReadFile(filepath.Join("testdata", "egress", given.existingDataplane))
-				Expect(err).ToNot(HaveOccurred())
-				err = yaml.Unmarshal(bytes, egress)
-				Expect(err).ToNot(HaveOccurred())
-			}
-			egress.Name = pod.Name
-
-			// when
-			err = converter.PodToEgress(ctx, egress, pod, services)
-
-			// then
-			Expect(err).ToNot(HaveOccurred())
-
-			actual, err := yaml.Marshal(egress)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(actual).To(MatchGoldenYAML(filepath.Join("testdata", "egress", given.dataplane)))
-		},
-		Entry("01. Egress with load balancer service and hostname", testCase{ // AWS use case
-			pod:            "01.pod.yaml",
-			servicesForPod: "01.services-for-pod.yaml",
-			dataplane:      "01.dataplane.yaml",
-		}),
-		Entry("02. Egress with load balancer and ip", testCase{ // GCP use case
-			pod:            "02.pod.yaml",
-			servicesForPod: "02.services-for-pod.yaml",
-			dataplane:      "02.dataplane.yaml",
-		}),
-		Entry("03. Egress with load balancer without public ip", testCase{
-			pod:            "03.pod.yaml",
-			servicesForPod: "03.services-for-pod.yaml",
-			dataplane:      "03.dataplane.yaml",
-		}),
-		Entry("04. Egress with node port external IP", testCase{ // Real deployment use case
-			pod:            "04.pod.yaml",
-			servicesForPod: "04.services-for-pod.yaml",
-			dataplane:      "04.dataplane.yaml",
-			node:           "04.node.yaml",
-		}),
-		Entry("05. Egress with node port internal IP", testCase{ // KIND / Minikube use case
-			pod:            "05.pod.yaml",
-			servicesForPod: "05.services-for-pod.yaml",
-			dataplane:      "05.dataplane.yaml",
-			node:           "05.node.yaml",
-		}),
-		Entry("Existing ZoneEgress should be updated when pod labels changes", testCase{ // KIND / Minikube use case
-			pod:               "egress-exists-labels.pod.yaml",
-			servicesForPod:    "egress-exists-labels.services-for-pod.yaml",
-			dataplane:         "egress-exists-labels.dataplane.yaml",
-			node:              "egress-exists-labels.node.yaml",
-			existingDataplane: "egress-exists-labels.existing-dataplane.yaml",
+		Entry("51. Pod with a reachable backend ref without labels", testCase{
+			pod:         "51.pod.yaml",
+			expectedErr: "refs[0].labels is required",
 		}),
 	)
 })
 
-var _ = Describe("InboundTagsForService(..)", func() {
+var _ = Describe("InboundConverter.InboundInterfacesFor(..)", func() {
 	type testCase struct {
-		isGateway      bool
-		zone           string
 		podLabels      map[string]string
 		svcAnnotations map[string]string
 		appProtocol    *string
-		nodeLabels     map[string]string
-		expected       map[string]string
+		expected       string
 	}
 
-	DescribeTable("should combine Pod's labels with Service's FQDN and port",
+	DescribeTable("should create a tag-free inbound and preserve the service protocol",
 		func(given testCase) {
 			// given
 			pod := &kube_core.Pod{
-				ObjectMeta: kube_meta.ObjectMeta{
-					Namespace: "demo",
-					Labels:    given.podLabels,
-				},
+				Namespace: "demo",
+				Labels:    given.podLabels,
 				Spec: kube_core.PodSpec{
 					NodeName: "test-node",
 				},
 			}
+
 			// and
 			svc := &kube_core.Service{
-				ObjectMeta: kube_meta.ObjectMeta{
-					Namespace: "demo",
-					Name:      "example",
-					Labels: map[string]string{
-						"more": "labels",
-					},
-					Annotations: given.svcAnnotations,
+				Namespace: "demo",
+				Name:      "example",
+				Labels: map[string]string{
+					"more": "labels",
 				},
+				Annotations: given.svcAnnotations,
 				Spec: kube_core.ServiceSpec{
 					Ports: []kube_core.ServicePort{
 						{
@@ -631,79 +440,37 @@ var _ = Describe("InboundTagsForService(..)", func() {
 					},
 				},
 			}
-			nodeLabels := given.nodeLabels
+
+			// when
+			inbounds := (&InboundConverter{}).InboundInterfacesFor(pod, []*kube_core.Service{svc})
 
 			// expect
-			Expect(InboundTagsForService(given.zone, pod, svc, &svc.Spec.Ports[0], nodeLabels)).To(Equal(given.expected))
+			Expect(inbounds).To(HaveLen(1))
+			Expect(inbounds[0].Port).To(Equal(uint32(8080)))
+			Expect(inbounds[0].State).To(Equal(mesh_proto.Dataplane_Networking_Inbound_Ready))
+			Expect(inbounds[0].Health).To(Equal(&mesh_proto.Dataplane_Networking_Inbound_Health{Ready: true}))
+			Expect(inbounds[0].Protocol).To(Equal(given.expected))
 		},
 		Entry("Pod without labels", testCase{
-			isGateway: false,
 			podLabels: nil,
-			expected: map[string]string{
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "tcp", // we want Kuma's default behavior to be explicit to a user
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected:  "tcp",
 		}),
 		Entry("Pod with labels", testCase{
-			isGateway: false,
 			podLabels: map[string]string{
 				"app":     "example",
 				"version": "0.1",
 			},
-			expected: map[string]string{
-				"app":                      "example",
-				"version":                  "0.1",
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "tcp", // we want Kuma's default behavior to be explicit to a user
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected: "tcp",
 		}),
-		Entry("Pod with node's topology labels", testCase{
-			isGateway: false,
+		Entry("Pod with `display-name` label", testCase{
 			podLabels: map[string]string{
-				"app":     "example",
-				"version": "0.1",
+				"kuma.io/display-name": "something",
+				"app":                  "example",
+				"version":              "0.1",
 			},
-			nodeLabels: map[string]string{
-				kube_core.LabelTopologyRegion: "east",
-				kube_core.LabelTopologyZone:   "east-2a",
-			},
-			expected: map[string]string{
-				"app":                         "example",
-				"version":                     "0.1",
-				"kuma.io/service":             "example_demo_svc_80",
-				"kuma.io/protocol":            "tcp", // we want Kuma's default behavior to be explicit to a user
-				"k8s.kuma.io/service-name":    "example",
-				"k8s.kuma.io/service-port":    "80",
-				"k8s.kuma.io/namespace":       "demo",
-				kube_core.LabelTopologyRegion: "east",
-				kube_core.LabelTopologyZone:   "east-2a",
-			},
-		}),
-		Entry("Pod with `service` label", testCase{
-			isGateway: false,
-			podLabels: map[string]string{
-				"kuma.io/service": "something",
-				"app":             "example",
-				"version":         "0.1",
-			},
-			expected: map[string]string{
-				"app":                      "example",
-				"version":                  "0.1",
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "tcp", // we want Kuma's default behavior to be explicit to a user
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected: "tcp",
 		}),
 		Entry("Service with a `<port>.service.kuma.io/protocol` annotation and an unknown value", testCase{
-			isGateway: false,
 			podLabels: map[string]string{
 				"app":     "example",
 				"version": "0.1",
@@ -711,18 +478,9 @@ var _ = Describe("InboundTagsForService(..)", func() {
 			svcAnnotations: map[string]string{
 				"80.service.kuma.io/protocol": "not-yet-supported-protocol",
 			},
-			expected: map[string]string{
-				"app":                      "example",
-				"version":                  "0.1",
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "not-yet-supported-protocol", // we want Kuma's behavior to be straightforward to a user (just copy annotation value "as is")
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected: "not-yet-supported-protocol",
 		}),
 		Entry("Service with a `<port>.service.kuma.io/protocol` annotation and a known value", testCase{
-			isGateway: false,
 			podLabels: map[string]string{
 				"app":     "example",
 				"version": "0.1",
@@ -730,191 +488,92 @@ var _ = Describe("InboundTagsForService(..)", func() {
 			svcAnnotations: map[string]string{
 				"80.service.kuma.io/protocol": "http",
 			},
-			expected: map[string]string{
-				"app":                      "example",
-				"version":                  "0.1",
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "http",
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected: "http",
 		}),
 		Entry("Service with appProtocol and a known value", testCase{
-			isGateway: false,
 			podLabels: map[string]string{
 				"app":     "example",
 				"version": "0.1",
 			},
 			appProtocol: pointer.To("http"),
-			expected: map[string]string{
-				"app":                      "example",
-				"version":                  "0.1",
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "http",
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
-		}),
-		Entry("Inject a zone tag if Zone is set", testCase{
-			isGateway: false,
-			zone:      "zone-1",
-			podLabels: map[string]string{
-				"app":     "example",
-				"version": "0.1",
-			},
-			expected: map[string]string{
-				"app":                      "example",
-				"version":                  "0.1",
-				mesh_proto.ServiceTag:      "example_demo_svc_80",
-				mesh_proto.ZoneTag:         "zone-1",
-				mesh_proto.ProtocolTag:     "tcp",
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected:    "http",
 		}),
 		Entry("Pod with empty labels", testCase{
-			isGateway: true,
 			podLabels: map[string]string{
 				"app":     "example",
 				"version": "",
 			},
-			expected: map[string]string{
-				"app":                      "example",
-				"kuma.io/service":          "example_demo_svc_80",
-				"kuma.io/protocol":         "tcp",
-				"k8s.kuma.io/service-name": "example",
-				"k8s.kuma.io/service-port": "80",
-				"k8s.kuma.io/namespace":    "demo",
-			},
+			expected: "tcp",
 		}),
 	)
-})
 
-var _ = Describe("MetricsAggregateFor(..)", func() {
-	type testCase struct {
-		annotations map[string]string
-		expected    []*mesh_proto.PrometheusAggregateMetricsConfig
-	}
+	It("should prefer a matching inbound over an ignored duplicate on the same port", func() {
+		pod := &kube_core.Pod{
+			Namespace: "demo",
+			Labels: map[string]string{
+				"app":                        "example",
+				"rollouts-pod-template-hash": "active-hash",
+			},
+			Spec: kube_core.PodSpec{
+				Containers: []kube_core.Container{{
+					Name: "app",
+					Ports: []kube_core.ContainerPort{{
+						Name:          "grpc",
+						ContainerPort: 9000,
+					}},
+				}},
+			},
+			Status: kube_core.PodStatus{
+				ContainerStatuses: []kube_core.ContainerStatus{{
+					Name:  "app",
+					Ready: true,
+				}},
+			},
+		}
 
-	DescribeTable("should create proper metrics configuration",
-		func(given testCase) {
-			// given
-			pod := &kube_core.Pod{
-				ObjectMeta: kube_meta.ObjectMeta{
-					Namespace:   "demo",
-					Annotations: given.annotations,
-				},
-			}
-
-			// expect
-			configuration, err := MetricsAggregateFor(pod)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(configuration).To(HaveLen(len(given.expected)))
-			Expect(configuration).To(ContainElements(given.expected))
-		},
-		Entry("one service with double tag", testCase{
-			annotations: map[string]string{
-				"prometheus.metrics.kuma.io/aggregate-my-app-path":    "/stats",
-				"prometheus.metrics.kuma.io/aggregate-my-app-port":    "123",
-				"prometheus.metrics.kuma.io/aggregate-my-app-address": "localhost",
-				"prometheus.metrics.kuma.io/aggregate-my-app-enabled": "false",
-			},
-			expected: []*mesh_proto.PrometheusAggregateMetricsConfig{
-				{
-					Name:    "my-app",
-					Path:    "/stats",
-					Port:    123,
-					Enabled: util_proto.Bool(false),
-					Address: "localhost",
-				},
-			},
-		}),
-		Entry("few services", testCase{
-			annotations: map[string]string{
-				"prometheus.metrics.kuma.io/aggregate-my-app-path":       "/stats",
-				"prometheus.metrics.kuma.io/aggregate-my-app-port":       "123",
-				"prometheus.metrics.kuma.io/aggregate-my-app-2-path":     "/stats/2",
-				"prometheus.metrics.kuma.io/aggregate-my-app-2-port":     "1234",
-				"prometheus.metrics.kuma.io/aggregate-my-app-2-enabled":  "true",
-				"prometheus.metrics.kuma.io/aggregate-sidecar-path":      "/metrics",
-				"prometheus.metrics.kuma.io/aggregate-sidecar-port":      "12345",
-				"prometheus.metrics.kuma.io/aggregate-sidecar-enabled":   "false",
-				"prometheus.metrics.kuma.io/aggregate-disabled-enabled":  "false",
-				"prometheus.metrics.kuma.io/aggregate-default-path-port": "11111",
-			},
-			expected: []*mesh_proto.PrometheusAggregateMetricsConfig{
-				{
-					Name:    "my-app",
-					Path:    "/stats",
-					Port:    123,
-					Enabled: util_proto.Bool(true),
-				},
-				{
-					Name:    "my-app-2",
-					Path:    "/stats/2",
-					Port:    1234,
-					Enabled: util_proto.Bool(true),
-				},
-				{
-					Name:    "sidecar",
-					Path:    "/metrics",
-					Port:    12345,
-					Enabled: util_proto.Bool(false),
-				},
-				{
-					Name:    "disabled",
-					Enabled: util_proto.Bool(false),
-					Path:    "/metrics",
-				},
-				{
-					Name:    "default-path",
-					Port:    11111,
-					Path:    "/metrics",
-					Enabled: util_proto.Bool(true),
+		services := []*kube_core.Service{
+			{
+				Namespace: "demo",
+				Name:      "example-preview",
+				Spec: kube_core.ServiceSpec{
+					Selector: map[string]string{
+						"app":                        "example",
+						"rollouts-pod-template-hash": "preview-hash",
+					},
+					Ports: []kube_core.ServicePort{{
+						Port: 9000,
+						TargetPort: kube_intstr.IntOrString{
+							Type:   kube_intstr.Int,
+							IntVal: 9000,
+						},
+					}},
 				},
 			},
-		}),
-	)
-})
-
-var _ = Describe("MetricsAggregateFor(..)", func() {
-	type testCase struct {
-		annotations map[string]string
-		expected    string
-	}
-
-	DescribeTable("should fail when",
-		func(given testCase) {
-			// given
-			pod := &kube_core.Pod{
-				ObjectMeta: kube_meta.ObjectMeta{
-					Namespace:   "demo",
-					Annotations: given.annotations,
+			{
+				Namespace: "demo",
+				Name:      "example",
+				Spec: kube_core.ServiceSpec{
+					Selector: map[string]string{
+						"app":                        "example",
+						"rollouts-pod-template-hash": "active-hash",
+					},
+					Ports: []kube_core.ServicePort{{
+						Port: 9000,
+						TargetPort: kube_intstr.IntOrString{
+							Type:   kube_intstr.Int,
+							IntVal: 9000,
+						},
+					}},
 				},
-			}
+			},
+		}
 
-			// expect
-			_, err := MetricsAggregateFor(pod)
-			Expect(err.Error()).To(Equal(given.expected))
-		},
-		Entry("one parameter for each service only defined", testCase{
-			annotations: map[string]string{
-				"prometheus.metrics.kuma.io/aggregate-my-app-path":   "/stats",
-				"prometheus.metrics.kuma.io/aggregate-my-app-2-port": "123",
-			},
-			expected: "port needs to be specified for metrics scraping",
-		}),
-		Entry("parsing integer", testCase{
-			annotations: map[string]string{
-				"prometheus.metrics.kuma.io/aggregate-my-app-2-path": "/stats",
-				"prometheus.metrics.kuma.io/aggregate-my-app-2-port": "123a",
-			},
-			expected: "failed to parse annotation \"prometheus.metrics.kuma.io/aggregate-my-app-2-port\": strconv.ParseUint: parsing \"123a\": invalid syntax",
-		}),
-	)
+		inbounds := (&InboundConverter{}).InboundInterfacesFor(pod, services)
+
+		Expect(inbounds).To(HaveLen(1))
+		Expect(inbounds[0].State).To(Equal(mesh_proto.Dataplane_Networking_Inbound_Ready))
+		Expect(inbounds[0].Health).To(Equal(&mesh_proto.Dataplane_Networking_Inbound_Health{Ready: true}))
+	})
 })
 
 var _ = Describe("ProtocolTagFor(..)", func() {
@@ -928,11 +587,9 @@ var _ = Describe("ProtocolTagFor(..)", func() {
 		func(given testCase) {
 			// given
 			svc := &kube_core.Service{
-				ObjectMeta: kube_meta.ObjectMeta{
-					Namespace:   "demo",
-					Name:        "example",
-					Annotations: given.annotations,
-				},
+				Namespace:   "demo",
+				Name:        "example",
+				Annotations: given.annotations,
 				Spec: kube_core.ServiceSpec{
 					Ports: []kube_core.ServicePort{
 						{

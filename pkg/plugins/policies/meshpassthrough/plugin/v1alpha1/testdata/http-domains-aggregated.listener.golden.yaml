@@ -1,5 +1,5 @@
 resources:
-- name: outbound:passthrough:ipv4
+- name: self_transparentproxy_passthrough_outbound_ipv4
   resource:
     '@type': type.googleapis.com/envoy.config.listener.v3.Listener
     address:
@@ -98,15 +98,6 @@ resources:
             name: meshpassthrough_http_*
             virtualHosts:
             - domains:
-              - anotherexample.com
-              - anotherexample.com:*
-              name: anotherexample.com
-              routes:
-              - match:
-                  prefix: /
-                route:
-                  cluster: meshpassthrough_http_anotherexample.com_*
-            - domains:
               - '*.example.com'
               name: '*.example.com'
               routes:
@@ -137,9 +128,9 @@ resources:
     - name: envoy.filters.listener.http_inspector
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector
-    name: outbound:passthrough:ipv4
+    name: self_transparentproxy_passthrough_outbound_ipv4
     trafficDirection: OUTBOUND
-- name: outbound:passthrough:ipv6
+- name: self_transparentproxy_passthrough_outbound_ipv6
   resource:
     '@type': type.googleapis.com/envoy.config.listener.v3.Listener
     address:
@@ -238,15 +229,6 @@ resources:
             name: meshpassthrough_http_*
             virtualHosts:
             - domains:
-              - anotherexample.com
-              - anotherexample.com:*
-              name: anotherexample.com
-              routes:
-              - match:
-                  prefix: /
-                route:
-                  cluster: meshpassthrough_http_anotherexample.com_*
-            - domains:
               - '*.example.com'
               name: '*.example.com'
               routes:
@@ -277,5 +259,5 @@ resources:
     - name: envoy.filters.listener.http_inspector
       typedConfig:
         '@type': type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector
-    name: outbound:passthrough:ipv6
+    name: self_transparentproxy_passthrough_outbound_ipv6
     trafficDirection: OUTBOUND

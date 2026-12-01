@@ -1,4 +1,3 @@
-//nolint:staticcheck // SA1019 Test file: tests backward compatibility with deprecated core_rules.Rule
 package v1alpha1_test
 
 import (
@@ -42,6 +41,13 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
+func mergedPolicyConf(rules core_rules.Rules) *core_rules.ProxyConf {
+	if len(rules) == 0 {
+		return nil
+	}
+	return &core_rules.ProxyConf{Conf: rules[0].Conf, Origin: rules[0].Origin}
+}
+
 func otelBackendResource(name, address string) *motb_api.MeshOpenTelemetryBackendResource {
 	motb := motb_api.NewMeshOpenTelemetryBackendResource()
 	motb.SetMeta(&test_model.ResourceMeta{
@@ -66,14 +72,13 @@ func otelBackendRef(name string) *common_api.BackendResourceRef {
 
 var _ = Describe("MeshTrace", func() {
 	type testCase struct {
-		resources       []core_xds.Resource
-		singleItemRules core_rules.SingleItemRules
-		outbounds       xds_types.Outbounds
-		goldenFile      string
-		features        xds_types.Features
-		proxyLabels     map[string]string
-		zone            string
-		otelBackends    []*motb_api.MeshOpenTelemetryBackendResource
+		resources    []core_xds.Resource
+		proxyConf    *core_rules.ProxyConf
+		outbounds    xds_types.Outbounds
+		goldenFile   string
+		proxyLabels  map[string]string
+		zone         string
+		otelBackends []*motb_api.MeshOpenTelemetryBackendResource
 	}
 	backendMeshServiceIdentifier := kri.Identifier{
 		ResourceType: "MeshService",
@@ -81,67 +86,32 @@ var _ = Describe("MeshTrace", func() {
 		Zone:         "zone-1",
 		Namespace:    "backend-ns",
 		Name:         "backend",
-		SectionName:  "",
+		// the MeshService is reached on its port 80, the outbound listener below
+		// only happens to be bound to a different local port
+		SectionName: "80",
 	}
-	inboundAndOutbound := func() []core_xds.Resource {
-		return []core_xds.Resource{
-			{
-				Name:   "inbound",
-				Origin: metadata.OriginInbound,
-				Resource: NewInboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", 17777, core_xds.SocketAddressProtocolTCP, true).
-					Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-						Configure(HttpConnectionManager("127.0.0.1:17777", false, nil, true)),
-					)).MustBuild(),
-			}, {
-				Name:   "outbound",
-				Origin: metadata.OriginOutbound,
-				Resource: NewOutboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", 27777, core_xds.SocketAddressProtocolTCP).
-					Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-						Configure(HttpConnectionManager("127.0.0.1:27777", false, nil, true)),
-					)).MustBuild(),
-			},
-		}
-	}
+	// Listeners are named the way the real proxy generators name them once the
+	// destination is a real resource: contextual names for inbounds, the
+	// destination KRI for outbounds.
+	inboundName := naming.MustContextualInboundName(core_mesh.NewDataplaneResource(), uint32(17777))
+	outboundName := backendMeshServiceIdentifier.String()
 	inboundAndOutboundRealMeshService := func() []core_xds.Resource {
 		return []core_xds.Resource{
 			{
 				Name:   "inbound",
 				Origin: metadata.OriginInbound,
-				Resource: NewInboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", 17777, core_xds.SocketAddressProtocolTCP, true).
+				Resource: NewListenerBuilder(envoy_common.APIV3, inboundName).
+					Configure(InboundListener("127.0.0.1", 17777, core_xds.SocketAddressProtocolTCP)).
 					Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-						Configure(HttpConnectionManager("127.0.0.1:17777", false, nil, true)),
+						Configure(HttpConnectionManager(inboundName, false, nil, true)),
 					)).MustBuild(),
 			}, {
 				Name:   "outbound",
 				Origin: metadata.OriginOutbound,
-				Resource: NewOutboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", 27777, core_xds.SocketAddressProtocolTCP).
-					Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-						Configure(HttpConnectionManager("127.0.0.1:27777", false, nil, true)),
-					)).MustBuild(),
-				ResourceOrigin: backendMeshServiceIdentifier,
-			},
-		}
-	}
-	// Unified naming listeners use contextual names matching what real proxy generators produce.
-	inboundUnifiedName := naming.MustContextualInboundName(core_mesh.NewDataplaneResource(), uint32(17777))
-	outboundUnifiedName := backendMeshServiceIdentifier.String()
-	inboundAndOutboundUnifiedNaming := func() []core_xds.Resource {
-		return []core_xds.Resource{
-			{
-				Name:   "inbound",
-				Origin: metadata.OriginInbound,
-				Resource: NewListenerBuilder(envoy_common.APIV3, inboundUnifiedName).
-					Configure(InboundListener("127.0.0.1", 17777, core_xds.SocketAddressProtocolTCP, true)).
-					Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-						Configure(HttpConnectionManager(inboundUnifiedName, false, nil, true)),
-					)).MustBuild(),
-			}, {
-				Name:   "outbound",
-				Origin: metadata.OriginOutbound,
-				Resource: NewListenerBuilder(envoy_common.APIV3, outboundUnifiedName).
+				Resource: NewListenerBuilder(envoy_common.APIV3, outboundName).
 					Configure(OutboundListener("127.0.0.1", 27777, core_xds.SocketAddressProtocolTCP)).
 					Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-						Configure(HttpConnectionManager(outboundUnifiedName, false, nil, true)),
+						Configure(HttpConnectionManager(outboundName, false, nil, true)),
 					)).MustBuild(),
 				ResourceOrigin: backendMeshServiceIdentifier,
 			},
@@ -179,11 +149,8 @@ var _ = Describe("MeshTrace", func() {
 			}
 			proxyBuilder := xds_builders.Proxy().
 				WithDataplane(dpBuilder).
-				WithMetadata(&core_xds.DataplaneMetadata{
-					Features: given.features,
-				}).
 				WithOutbounds(given.outbounds).
-				WithPolicies(xds_builders.MatchedPolicies().WithSingleItemPolicy(api.MeshTraceType, given.singleItemRules))
+				WithPolicies(xds_builders.MatchedPolicies().WithProxyConfPolicy(api.MeshTraceType, given.proxyConf))
 			if given.zone != "" {
 				proxyBuilder = proxyBuilder.WithZone(given.zone)
 			}
@@ -200,7 +167,7 @@ var _ = Describe("MeshTrace", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resource).To(matchers.MatchGoldenYAML(fmt.Sprintf("testdata/%s.cluster.golden.yaml", given.goldenFile)))
 		},
-		Entry("inbound/outbound for zipkin and real MeshService", testCase{
+		Entry("inbound/outbound for zipkin", testCase{
 			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
@@ -209,40 +176,35 @@ var _ = Describe("MeshTrace", func() {
 					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Tags: &[]api.Tag{
-								{Name: "app", Literal: pointer.To("backend")},
-								{Name: "app_code", Header: &api.HeaderTag{Name: "app_code"}},
-								{Name: "client_id", Header: &api.HeaderTag{Name: "client_id", Default: pointer.To("none")}},
-							},
-							Sampling: &api.Sampling{
-								Overall: pointer.To(intstr.FromInt(10)),
-								Client:  pointer.To(intstr.FromInt(20)),
-								Random:  pointer.To(intstr.FromInt(50)),
-							},
-							Backends: &[]api.Backend{{
-								Zipkin: &api.ZipkinBackend{
-									Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-									SharedSpanContext: true,
-									ApiVersion:        "httpProto",
-									TraceId128Bit:     true,
-								},
-							}},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Tags: &[]api.Tag{
+							{Name: "app", Literal: pointer.To("backend")},
+							{Name: "app_code", Header: &api.HeaderTag{Name: "app_code"}},
+							{Name: "client_id", Header: &api.HeaderTag{Name: "client_id", Default: pointer.To("none")}},
 						},
+						Sampling: &api.Sampling{
+							Overall: pointer.To(intstr.FromInt(10)),
+							Client:  pointer.To(intstr.FromInt(20)),
+							Random:  pointer.To(intstr.FromInt(50)),
+						},
+						Backends: &[]api.Backend{{
+							Zipkin: &api.ZipkinBackend{
+								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+								SharedSpanContext: true,
+								ApiVersion:        "httpProto",
+								TraceId128Bit:     true,
+							},
+						}},
 					},
 				},
-			},
-			goldenFile: "inbound-outbound-zipkin-real-meshservice",
+			}),
+			goldenFile: "inbound-outbound-zipkin",
 		}),
-		Entry("inbound/outbound for zipkin, real MeshService and unified naming", testCase{
-			resources: inboundAndOutboundUnifiedNaming(),
-			features: xds_types.Features{
-				xds_types.FeatureUnifiedResourceNaming: true,
-			},
+		Entry("inbound/outbound for opentelemetry", testCase{
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
 					Address:  "127.0.0.1",
@@ -250,233 +212,135 @@ var _ = Describe("MeshTrace", func() {
 					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Origin: []core_model.ResourceMeta{
-							&test_model.ResourceMeta{
-								Mesh: "default",
-								Name: "mt-1",
-							},
-						},
-						Conf: api.Conf{
-							Tags: &[]api.Tag{
-								{Name: "app", Literal: pointer.To("backend")},
-								{Name: "app_code", Header: &api.HeaderTag{Name: "app_code"}},
-								{Name: "client_id", Header: &api.HeaderTag{Name: "client_id", Default: pointer.To("none")}},
-							},
-							Sampling: &api.Sampling{
-								Overall: pointer.To(intstr.FromInt(10)),
-								Client:  pointer.To(intstr.FromInt(20)),
-								Random:  pointer.To(intstr.FromInt(50)),
-							},
-							Backends: &[]api.Backend{{
-								Zipkin: &api.ZipkinBackend{
-									Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-									SharedSpanContext: true,
-									ApiVersion:        "httpProto",
-									TraceId128Bit:     true,
-								},
-							}},
-						},
-					},
-				},
-			},
-			goldenFile: "inbound-outbound-zipkin-real-meshservice-unified-naming",
-		}),
-		Entry("inbound/outbound for zipkin", testCase{
-			resources: inboundAndOutbound(),
-			outbounds: xds_types.Outbounds{
+			proxyConf: mergedPolicyConf(core_rules.Rules{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
-				},
-			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Tags: &[]api.Tag{
-								{Name: "app", Literal: pointer.To("backend")},
-								{Name: "app_code", Header: &api.HeaderTag{Name: "app_code"}},
-								{Name: "client_id", Header: &api.HeaderTag{Name: "client_id", Default: pointer.To("none")}},
-							},
-							Sampling: &api.Sampling{
-								Overall: pointer.To(intstr.FromInt(10)),
-								Client:  pointer.To(intstr.FromInt(20)),
-								Random:  pointer.To(intstr.FromInt(50)),
-							},
-							Backends: &[]api.Backend{{
-								Zipkin: &api.ZipkinBackend{
-									Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-									SharedSpanContext: true,
-									ApiVersion:        "httpProto",
-									TraceId128Bit:     true,
-								},
-							}},
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Tags: &[]api.Tag{
+							{Name: "app", Literal: pointer.To("backend")},
+							{Name: "app_code", Header: &api.HeaderTag{Name: "app_code"}},
+							{Name: "client_id", Header: &api.HeaderTag{Name: "client_id", Default: pointer.To("none")}},
 						},
+						Sampling: &api.Sampling{
+							Overall: pointer.To(intstr.FromInt(10)),
+							Client:  pointer.To(intstr.FromInt(20)),
+							Random:  pointer.To(intstr.FromInt(50)),
+						},
+						Backends: &[]api.Backend{{
+							OpenTelemetry: &api.OpenTelemetryBackend{
+								BackendRef: otelBackendRef("otel-collector"),
+							},
+						}},
 					},
 				},
-			},
-			goldenFile: "inbound-outbound-zipkin",
-		}),
-		Entry("inbound/outbound for opentelemetry", testCase{
-			resources: inboundAndOutbound(),
-			outbounds: xds_types.Outbounds{
-				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
-				},
-			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Tags: &[]api.Tag{
-								{Name: "app", Literal: pointer.To("backend")},
-								{Name: "app_code", Header: &api.HeaderTag{Name: "app_code"}},
-								{Name: "client_id", Header: &api.HeaderTag{Name: "client_id", Default: pointer.To("none")}},
-							},
-							Sampling: &api.Sampling{
-								Overall: pointer.To(intstr.FromInt(10)),
-								Client:  pointer.To(intstr.FromInt(20)),
-								Random:  pointer.To(intstr.FromInt(50)),
-							},
-							Backends: &[]api.Backend{{
-								OpenTelemetry: &api.OpenTelemetryBackend{
-									BackendRef: otelBackendRef("otel-collector"),
-								},
-							}},
-						},
-					},
-				},
-			},
+			}),
 			otelBackends: []*motb_api.MeshOpenTelemetryBackendResource{
 				otelBackendResource("otel-collector", "jaeger-collector.mesh-observability"),
 			},
 			goldenFile: "inbound-outbound-otel",
 		}),
 		Entry("inbound/outbound for opentelemetry with ipv6 endpoint", testCase{
-			resources: inboundAndOutbound(),
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{{
-								OpenTelemetry: &api.OpenTelemetryBackend{
-									BackendRef: otelBackendRef("otel-collector-ipv6"),
-								},
-							}},
-						},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{{
+							OpenTelemetry: &api.OpenTelemetryBackend{
+								BackendRef: otelBackendRef("otel-collector-ipv6"),
+							},
+						}},
 					},
 				},
-			},
+			}),
 			otelBackends: []*motb_api.MeshOpenTelemetryBackendResource{
 				otelBackendResource("otel-collector-ipv6", "2001:db8::1"),
 			},
 			goldenFile: "inbound-outbound-otel-ipv6",
 		}),
 		Entry("inbound/outbound for datadog", testCase{
-			resources: inboundAndOutbound(),
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Sampling: &api.Sampling{
-								Random: pointer.To(intstr.FromInt(50)),
-							},
-							Backends: &[]api.Backend{{
-								Datadog: &api.DatadogBackend{
-									Url:          "http://ingest.datadog.eu:8126",
-									SplitService: true,
-								},
-							}},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Sampling: &api.Sampling{
+							Random: pointer.To(intstr.FromInt(50)),
 						},
+						Backends: &[]api.Backend{{
+							Datadog: &api.DatadogBackend{
+								Url:          "http://ingest.datadog.eu:8126",
+								SplitService: true,
+							},
+						}},
 					},
 				},
-			},
+			}),
 			goldenFile: "inbound-outbound-datadog",
 		}),
 		Entry("sampling is empty", testCase{
-			resources: inboundAndOutbound(),
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{{
-								Zipkin: &api.ZipkinBackend{
-									Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-									SharedSpanContext: true,
-									TraceId128Bit:     true,
-								},
-							}},
-						},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{{
+							Zipkin: &api.ZipkinBackend{
+								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+								SharedSpanContext: true,
+								TraceId128Bit:     true,
+							},
+						}},
 					},
 				},
-			},
+			}),
 			goldenFile: "empty-sampling",
 		}),
 		Entry("inbound/outbound for zipkin with workload identity", testCase{
-			resources: inboundAndOutbound(),
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{{
-								Zipkin: &api.ZipkinBackend{
-									Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-									SharedSpanContext: true,
-									ApiVersion:        "httpProto",
-									TraceId128Bit:     true,
-								},
-							}},
-						},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{{
+							Zipkin: &api.ZipkinBackend{
+								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+								SharedSpanContext: true,
+								ApiVersion:        "httpProto",
+								TraceId128Bit:     true,
+							},
+						}},
 					},
 				},
-			},
+			}),
 			goldenFile: "inbound-outbound-zipkin-workload-identity",
 			proxyLabels: map[string]string{
 				"kuma.io/workload":      "backend",
@@ -486,35 +350,32 @@ var _ = Describe("MeshTrace", func() {
 			zone: "zone-1",
 		}),
 		Entry("inbound/outbound for zipkin, user-defined kuma.mesh tag not overridden", testCase{
-			resources: inboundAndOutbound(),
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Tags: &[]api.Tag{
-								{Name: "kuma.mesh", Literal: pointer.To("user-mesh")},
-							},
-							Backends: &[]api.Backend{{
-								Zipkin: &api.ZipkinBackend{
-									Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-									SharedSpanContext: true,
-									ApiVersion:        "httpProto",
-									TraceId128Bit:     true,
-								},
-							}},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Tags: &[]api.Tag{
+							{Name: "kuma.mesh", Literal: pointer.To("user-mesh")},
 						},
+						Backends: &[]api.Backend{{
+							Zipkin: &api.ZipkinBackend{
+								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+								SharedSpanContext: true,
+								ApiVersion:        "httpProto",
+								TraceId128Bit:     true,
+							},
+						}},
 					},
 				},
-			},
+			}),
 			goldenFile: "inbound-outbound-zipkin-user-tag-no-override",
 			proxyLabels: map[string]string{
 				"kuma.io/workload":      "backend",
@@ -524,32 +385,29 @@ var _ = Describe("MeshTrace", func() {
 			zone: "zone-1",
 		}),
 		Entry("backends list is empty", testCase{
-			resources: inboundAndOutbound(),
+			resources: inboundAndOutboundRealMeshService(),
 			outbounds: xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{},
-						},
+			proxyConf: mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{},
 					},
 				},
-			},
+			}),
 			goldenFile: "empty-backend-list",
 		}),
 	)
 
 	It("should skip opentelemetry provider for legacy inline endpoint config without backendRef", func() {
 		resources := core_xds.NewResourceSet()
-		for _, resource := range inboundAndOutbound() {
+		for _, resource := range inboundAndOutboundRealMeshService() {
 			r := resource
 			resources.Add(&r)
 		}
@@ -574,24 +432,21 @@ var _ = Describe("MeshTrace", func() {
 			).
 			WithOutbounds(xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			}).
-			WithPolicies(xds_builders.MatchedPolicies().WithSingleItemPolicy(api.MeshTraceType, core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{{
-								OpenTelemetry: &api.OpenTelemetryBackend{},
-							}},
-						},
+			WithPolicies(xds_builders.MatchedPolicies().WithProxyConfPolicy(api.MeshTraceType, mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{{
+							OpenTelemetry: &api.OpenTelemetryBackend{},
+						}},
 					},
 				},
-			})).
+			}))).
 			Build()
 
 		meshTracePlugin := plugin.NewPlugin().(core_plugins.PolicyPlugin)
@@ -608,7 +463,7 @@ var _ = Describe("MeshTrace", func() {
 
 	It("should skip opentelemetry provider for dangling backendRef", func() {
 		resources := core_xds.NewResourceSet()
-		for _, resource := range inboundAndOutbound() {
+		for _, resource := range inboundAndOutboundRealMeshService() {
 			r := resource
 			resources.Add(&r)
 		}
@@ -633,31 +488,28 @@ var _ = Describe("MeshTrace", func() {
 			).
 			WithOutbounds(xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			}).
-			WithPolicies(xds_builders.MatchedPolicies().WithSingleItemPolicy(api.MeshTraceType, core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{{
-								OpenTelemetry: &api.OpenTelemetryBackend{
-									BackendRef: &common_api.BackendResourceRef{
-										Kind: common_api.BackendResourceMeshOpenTelemetryBackend,
-										Labels: map[string]string{
-											"kuma.io/test": "non-existing",
-										},
+			WithPolicies(xds_builders.MatchedPolicies().WithProxyConfPolicy(api.MeshTraceType, mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{{
+							OpenTelemetry: &api.OpenTelemetryBackend{
+								BackendRef: &common_api.BackendResourceRef{
+									Kind: common_api.BackendResourceMeshOpenTelemetryBackend,
+									Labels: map[string]string{
+										"kuma.io/test": "non-existing",
 									},
 								},
-							}},
-						},
+							},
+						}},
 					},
 				},
-			})).
+			}))).
 			Build()
 
 		meshTracePlugin := plugin.NewPlugin().(core_plugins.PolicyPlugin)
@@ -672,14 +524,14 @@ var _ = Describe("MeshTrace", func() {
 		Expect(strings.TrimSpace(string(clusterResources))).To(Equal("{}"))
 	})
 
-	It("should route opentelemetry via kuma-dp when feature is enabled", func() {
+	DescribeTable("should route opentelemetry via kuma-dp", func(protocol motb_api.Protocol, endpoint *motb_api.Endpoint, expected core_xds.OtelPipeBackend) {
 		const (
 			workDir     = "/tmp"
 			backendName = "otel-backend"
 		)
 
 		resources := core_xds.NewResourceSet()
-		for _, resource := range inboundAndOutbound() {
+		for _, resource := range inboundAndOutboundRealMeshService() {
 			r := resource
 			resources.Add(&r)
 		}
@@ -690,15 +542,18 @@ var _ = Describe("MeshTrace", func() {
 			Name:   backendName,
 			Labels: map[string]string{mesh_proto.DisplayName: backendName},
 		})
-		motb.Spec.Endpoint = &motb_api.Endpoint{
-			Address: pointer.To("collector.mesh"),
-			Port:    pointer.To(int32(4317)),
-		}
-		motb.Spec.Protocol = pointer.To(motb_api.ProtocolGRPC)
+		motb.Spec.Endpoint = endpoint
+		motb.Spec.Protocol = &protocol
 
 		meshResources := xds_context.NewResources()
 		meshResources.MeshLocalResources[motb_api.MeshOpenTelemetryBackendType] = &motb_api.MeshOpenTelemetryBackendResourceList{
 			Items: []*motb_api.MeshOpenTelemetryBackendResource{motb},
+		}
+		meshResources.MeshLocalResources[v1alpha1.MeshServiceType] = &v1alpha1.MeshServiceResourceList{
+			Items: []*v1alpha1.MeshServiceResource{samples.MeshServiceBackendBuilder().
+				WithZone("zone-1").
+				WithNamespace("backend-ns").
+				Build()},
 		}
 
 		context := *xds_samples.SampleContextWith(meshResources).Build()
@@ -713,37 +568,31 @@ var _ = Describe("MeshTrace", func() {
 			).
 			WithMetadata(&core_xds.DataplaneMetadata{
 				WorkDir: workDir,
-				Features: xds_types.Features{
-					xds_types.FeatureOtelViaKumaDp: true,
-				},
 			}).
 			WithOutbounds(xds_types.Outbounds{
 				{
-					LegacyOutbound: builders.Outbound().
-						WithService("other-service").
-						WithAddress("127.0.0.1").
-						WithPort(27777).Build(),
+					Address:  "127.0.0.1",
+					Port:     27777,
+					Resource: backendMeshServiceIdentifier,
 				},
 			}).
-			WithPolicies(xds_builders.MatchedPolicies().WithSingleItemPolicy(api.MeshTraceType, core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{
-					{
-						Subset: []subsetutils.Tag{},
-						Conf: api.Conf{
-							Backends: &[]api.Backend{{
-								OpenTelemetry: &api.OpenTelemetryBackend{
-									BackendRef: &common_api.BackendResourceRef{
-										Kind: common_api.BackendResourceMeshOpenTelemetryBackend,
-										Labels: map[string]string{
-											"kuma.io/display-name": backendName,
-										},
+			WithPolicies(xds_builders.MatchedPolicies().WithProxyConfPolicy(api.MeshTraceType, mergedPolicyConf(core_rules.Rules{
+				{
+					Subset: []subsetutils.Tag{},
+					Conf: api.Conf{
+						Backends: &[]api.Backend{{
+							OpenTelemetry: &api.OpenTelemetryBackend{
+								BackendRef: &common_api.BackendResourceRef{
+									Kind: common_api.BackendResourceMeshOpenTelemetryBackend,
+									Labels: map[string]string{
+										"kuma.io/display-name": backendName,
 									},
 								},
-							}},
-						},
+							},
+						}},
 					},
 				},
-			})).
+			}))).
 			Build()
 
 		proxy.OtelPipeBackends = &core_xds.OtelPipeBackends{}
@@ -753,9 +602,16 @@ var _ = Describe("MeshTrace", func() {
 
 		expectedSocket := core_xds.OpenTelemetrySocketName(workDir, backendName)
 
+		// Envoy speaks gRPC to kuma-dp over the Unix socket whatever the collector protocol is.
+		listenerResources, err := util_yaml.GetResourcesToYaml(resources, envoy_resource.ListenerType)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(listenerResources)).To(ContainSubstring("grpcService"))
+		Expect(string(listenerResources)).ToNot(ContainSubstring("httpService"))
+
 		clusterResources, err := util_yaml.GetResourcesToYaml(resources, envoy_resource.ClusterType)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(string(clusterResources)).To(ContainSubstring(expectedSocket))
+		Expect(string(clusterResources)).To(ContainSubstring("http2ProtocolOptions"))
 		Expect(string(clusterResources)).ToNot(ContainSubstring("collector.mesh"))
 
 		// Plugin adds to OtelPipeBackends accumulator instead of writing dynconf directly.
@@ -764,11 +620,23 @@ var _ = Describe("MeshTrace", func() {
 		backends := proxy.OtelPipeBackends.All()
 		Expect(backends).To(HaveLen(1))
 		Expect(backends[0].SocketPath).To(Equal(expectedSocket))
-		Expect(backends[0].Endpoint).To(Equal("collector.mesh:4317"))
-		Expect(backends[0].UseHTTP).To(BeFalse())
+		Expect(backends[0].Endpoint).To(Equal(expected.Endpoint))
+		Expect(backends[0].UseHTTP).To(Equal(expected.UseHTTP))
+		Expect(backends[0].UseHTTPS).To(Equal(expected.UseHTTPS))
+		Expect(backends[0].Path).To(Equal(expected.Path))
 		Expect(backends[0].Traces).ToNot(BeNil())
 		Expect(backends[0].Traces.Enabled).To(BeTrue())
-	})
+	},
+		Entry("grpc backend", motb_api.ProtocolGRPC, &motb_api.Endpoint{
+			Address: new("collector.mesh"),
+			Port:    new(int32(4317)),
+		}, core_xds.OtelPipeBackend{Endpoint: "collector.mesh:4317"}),
+		Entry("https backend with a path", motb_api.ProtocolHTTP, &motb_api.Endpoint{
+			Address: new("collector.mesh"),
+			Port:    new(int32(443)),
+			Path:    new("/otlp"),
+		}, core_xds.OtelPipeBackend{Endpoint: "collector.mesh:443", UseHTTP: true, UseHTTPS: true, Path: "/otlp"}),
+	)
 })
 
 func zoneEgressOnlyDataplane() *builders.DataplaneBuilder {
@@ -831,7 +699,7 @@ func zoneEgressListenerResource() core_xds.Resource {
 		Name:   name,
 		Origin: metadata.OriginEgress,
 		Resource: NewListenerBuilder(envoy_common.APIV3, name).
-			Configure(InboundListener("192.168.0.10", 10002, core_xds.SocketAddressProtocolTCP, true)).
+			Configure(InboundListener("192.168.0.10", 10002, core_xds.SocketAddressProtocolTCP)).
 			Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, "mes-http").
 				Configure(MatchTransportProtocol("tls")).
 				Configure(MatchServerNames("sni.extsvc.default.zone-1.aws-aurora.8443")).
@@ -851,7 +719,7 @@ func zoneIngressListenerResource() core_xds.Resource {
 		Name:   name,
 		Origin: metadata.OriginIngress,
 		Resource: NewListenerBuilder(envoy_common.APIV3, name).
-			Configure(InboundListener("192.168.0.11", 10001, core_xds.SocketAddressProtocolTCP, true)).
+			Configure(InboundListener("192.168.0.11", 10001, core_xds.SocketAddressProtocolTCP)).
 			Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
 				Configure(MatchTransportProtocol("tls")).
 				Configure(MatchServerNames("backend{mesh=default}")).
@@ -864,7 +732,7 @@ func mixedInboundAndZoneEgressResources() []core_xds.Resource {
 	inbound := core_xds.Resource{
 		Name:   "inbound:192.168.0.1:17777",
 		Origin: metadata.OriginInbound,
-		Resource: NewInboundListenerBuilder(envoy_common.APIV3, "192.168.0.1", 17777, core_xds.SocketAddressProtocolTCP, true).
+		Resource: NewInboundListenerBuilder(envoy_common.APIV3, "192.168.0.1", 17777, core_xds.SocketAddressProtocolTCP).
 			Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
 				Configure(HttpConnectionManager("192.168.0.1:17777", false, nil, true)),
 			)).MustBuild(),
@@ -874,7 +742,7 @@ func mixedInboundAndZoneEgressResources() []core_xds.Resource {
 		Name:   egressName,
 		Origin: metadata.OriginEgress,
 		Resource: NewListenerBuilder(envoy_common.APIV3, egressName).
-			Configure(InboundListener("192.168.0.1", 10002, core_xds.SocketAddressProtocolTCP, true)).
+			Configure(InboundListener("192.168.0.1", 10002, core_xds.SocketAddressProtocolTCP)).
 			Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, "mes-http").
 				Configure(MatchTransportProtocol("tls")).
 				Configure(MatchServerNames("sni.extsvc.default.zone-1.aws-aurora.8443")).
@@ -886,12 +754,11 @@ func mixedInboundAndZoneEgressResources() []core_xds.Resource {
 
 var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 	type testCase struct {
-		dp                  *builders.DataplaneBuilder
-		resources           []core_xds.Resource
-		singleItemRules     core_rules.SingleItemRules
-		inboundTagsDisabled bool
-		goldenFile          string
-		otelBackends        []*motb_api.MeshOpenTelemetryBackendResource
+		dp           *builders.DataplaneBuilder
+		resources    []core_xds.Resource
+		proxyConf    *core_rules.ProxyConf
+		goldenFile   string
+		otelBackends []*motb_api.MeshOpenTelemetryBackendResource
 	}
 	DescribeTable("should generate proper Envoy config",
 		func(given testCase) {
@@ -909,18 +776,13 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 			}
 			ctxBuilder := xds_samples.SampleContextWith(meshResources).
 				WithMeshBuilder(samples.MeshDefaultBuilder())
-			if given.inboundTagsDisabled {
-				ctxBuilder = ctxBuilder.With(func(c *xds_context.Context) {
-					c.ControlPlane.InboundTagsDisabled = true
-				})
-			}
 			xdsCtx := *ctxBuilder.Build()
 
 			proxy := xds_builders.Proxy().
 				WithDataplane(given.dp).
 				WithMetadata(&core_xds.DataplaneMetadata{}).
 				WithPolicies(xds_builders.MatchedPolicies().
-					WithSingleItemPolicy(api.MeshTraceType, given.singleItemRules)).
+					WithProxyConfPolicy(api.MeshTraceType, given.proxyConf)).
 				WithZone("zone-1").
 				Build()
 
@@ -938,55 +800,49 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 		Entry("zone-egress-only zipkin", testCase{
 			dp:        zoneEgressOnlyDataplane(),
 			resources: []core_xds.Resource{zoneEgressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Zipkin: &api.ZipkinBackend{
-								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-								SharedSpanContext: true,
-								TraceId128Bit:     true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Zipkin: &api.ZipkinBackend{
+							Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+							SharedSpanContext: true,
+							TraceId128Bit:     true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-egress-only-zipkin",
 		}),
 		Entry("zone-egress-only datadog", testCase{
 			dp:        zoneEgressOnlyDataplane(),
 			resources: []core_xds.Resource{zoneEgressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Datadog: &api.DatadogBackend{
-								Url:          "http://ingest.datadog.eu:8126",
-								SplitService: true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Datadog: &api.DatadogBackend{
+							Url:          "http://ingest.datadog.eu:8126",
+							SplitService: true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-egress-only-datadog",
 		}),
 		Entry("zone-egress-only opentelemetry", testCase{
 			dp:        zoneEgressOnlyDataplane(),
 			resources: []core_xds.Resource{zoneEgressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							OpenTelemetry: &api.OpenTelemetryBackend{
-								BackendRef: otelBackendRef("otel-collector"),
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						OpenTelemetry: &api.OpenTelemetryBackend{
+							BackendRef: otelBackendRef("otel-collector"),
+						},
+					}},
+				},
+			}}),
 			otelBackends: []*motb_api.MeshOpenTelemetryBackendResource{
 				otelBackendResource("otel-collector", "jaeger-collector.mesh-observability"),
 			},
@@ -995,55 +851,49 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 		Entry("zone-ingress-only zipkin", testCase{
 			dp:        zoneIngressOnlyDataplane("zone-ingress-1"),
 			resources: []core_xds.Resource{zoneIngressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Zipkin: &api.ZipkinBackend{
-								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-								SharedSpanContext: true,
-								TraceId128Bit:     true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Zipkin: &api.ZipkinBackend{
+							Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+							SharedSpanContext: true,
+							TraceId128Bit:     true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-ingress-only-zipkin",
 		}),
 		Entry("zone-ingress-only datadog", testCase{
 			dp:        zoneIngressOnlyDataplane("zone-ingress-1"),
 			resources: []core_xds.Resource{zoneIngressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Datadog: &api.DatadogBackend{
-								Url:          "http://ingest.datadog.eu:8126",
-								SplitService: true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Datadog: &api.DatadogBackend{
+							Url:          "http://ingest.datadog.eu:8126",
+							SplitService: true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-ingress-only-datadog",
 		}),
 		Entry("zone-ingress-only opentelemetry", testCase{
 			dp:        zoneIngressOnlyDataplane("zone-ingress-1"),
 			resources: []core_xds.Resource{zoneIngressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							OpenTelemetry: &api.OpenTelemetryBackend{
-								BackendRef: otelBackendRef("otel-collector"),
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						OpenTelemetry: &api.OpenTelemetryBackend{
+							BackendRef: otelBackendRef("otel-collector"),
+						},
+					}},
+				},
+			}}),
 			otelBackends: []*motb_api.MeshOpenTelemetryBackendResource{
 				otelBackendResource("otel-collector", "jaeger-collector.mesh-observability"),
 			},
@@ -1052,55 +902,49 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 		Entry("mixed inbound and zone egress zipkin", testCase{
 			dp:        mixedInboundAndZoneEgressDataplane(),
 			resources: mixedInboundAndZoneEgressResources(),
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Zipkin: &api.ZipkinBackend{
-								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-								SharedSpanContext: true,
-								TraceId128Bit:     true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Zipkin: &api.ZipkinBackend{
+							Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+							SharedSpanContext: true,
+							TraceId128Bit:     true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "mixed-inbound-and-zone-egress-zipkin",
 		}),
 		Entry("mixed inbound and zone egress datadog", testCase{
 			dp:        mixedInboundAndZoneEgressDataplane(),
 			resources: mixedInboundAndZoneEgressResources(),
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Datadog: &api.DatadogBackend{
-								Url:          "http://ingest.datadog.eu:8126",
-								SplitService: true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Datadog: &api.DatadogBackend{
+							Url:          "http://ingest.datadog.eu:8126",
+							SplitService: true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "mixed-inbound-and-zone-egress-datadog",
 		}),
 		Entry("mixed inbound and zone egress opentelemetry", testCase{
 			dp:        mixedInboundAndZoneEgressDataplane(),
 			resources: mixedInboundAndZoneEgressResources(),
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							OpenTelemetry: &api.OpenTelemetryBackend{
-								BackendRef: otelBackendRef("otel-collector"),
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						OpenTelemetry: &api.OpenTelemetryBackend{
+							BackendRef: otelBackendRef("otel-collector"),
+						},
+					}},
+				},
+			}}),
 			otelBackends: []*motb_api.MeshOpenTelemetryBackendResource{
 				otelBackendResource("otel-collector", "jaeger-collector.mesh-observability"),
 			},
@@ -1112,44 +956,38 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 		Entry("zone-egress-only with missing xDS listener", testCase{
 			dp:        zoneEgressOnlyDataplane(),
 			resources: nil,
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Zipkin: &api.ZipkinBackend{
-								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-								SharedSpanContext: true,
-								TraceId128Bit:     true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Zipkin: &api.ZipkinBackend{
+							Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+							SharedSpanContext: true,
+							TraceId128Bit:     true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-egress-only-missing-listener",
 		}),
-		// IdentifyingName(true) walks the workload label first. For a
-		// zone-proxy-only DPP without a workload label, it returns "unknown"
-		// and the fallback to Dataplane.Name fires the same way as the default
-		// path. Reuses the zone-egress-only-zipkin golden to pin that equivalence.
-		Entry("zone-egress-only zipkin with inboundTagsDisabled", testCase{
-			dp:                  zoneEgressOnlyDataplane(),
-			resources:           []core_xds.Resource{zoneEgressListenerResource()},
-			inboundTagsDisabled: true,
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Zipkin: &api.ZipkinBackend{
-								Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
-								SharedSpanContext: true,
-								TraceId128Bit:     true,
-							},
-						}},
-					},
-				}},
-			},
+		// IdentifyingName walks the workload label first. For a zone-proxy-only
+		// DPP without a workload label, it returns "unknown" and the fallback to
+		// Dataplane.Name fires. Reuses the zone-egress-only-zipkin golden.
+		Entry("zone-egress-only zipkin without workload label", testCase{
+			dp:        zoneEgressOnlyDataplane(),
+			resources: []core_xds.Resource{zoneEgressListenerResource()},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Zipkin: &api.ZipkinBackend{
+							Url:               "http://jaeger-collector.mesh-observability:9411/api/v2/spans",
+							SharedSpanContext: true,
+							TraceId128Bit:     true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-egress-only-zipkin",
 		}),
 		// When the kuma.io/workload label is set (K8s pod-to-Dataplane mapping
@@ -1162,19 +1000,17 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 				k8s_metadata.KumaWorkload: "kuma-default-egress",
 			}),
 			resources: []core_xds.Resource{zoneEgressListenerResource()},
-			singleItemRules: core_rules.SingleItemRules{
-				Rules: []*core_rules.Rule{{
-					Subset: []subsetutils.Tag{},
-					Conf: api.Conf{
-						Backends: &[]api.Backend{{
-							Datadog: &api.DatadogBackend{
-								Url:          "http://datadog-collector.mesh-observability:8126",
-								SplitService: true,
-							},
-						}},
-					},
-				}},
-			},
+			proxyConf: mergedPolicyConf(core_rules.Rules{{
+				Subset: []subsetutils.Tag{},
+				Conf: api.Conf{
+					Backends: &[]api.Backend{{
+						Datadog: &api.DatadogBackend{
+							Url:          "http://datadog-collector.mesh-observability:8126",
+							SplitService: true,
+						},
+					}},
+				},
+			}}),
 			goldenFile: "zone-egress-only-datadog-workload-label",
 		}),
 	)
@@ -1183,15 +1019,15 @@ var _ = Describe("MeshTrace on zone proxy Dataplane", func() {
 var _ = Describe("MeshTrace on mixed Dataplane with sectionName targetRef", func() {
 	// A MeshTrace policy that targets only the zone egress section name must apply tracing
 	// to that listener and leave the regular inbound untouched. Exercises the matcher path
-	// (not a hand-built SingleItemRules), so it catches the per-section filtering in Apply.
+	// (not a hand-built proxy config), so it catches the per-section filtering in Apply.
 	It("only configures the targeted zone listener", func() {
 		dpp := mixedInboundAndZoneEgressDataplane().Build()
 
 		mt := &api.MeshTraceResource{
 			Meta: &test_model.ResourceMeta{Mesh: "default", Name: "mt-section"},
 			Spec: &api.MeshTrace{
-				TargetRef: &common_api.TargetRef{
-					Kind:        common_api.Dataplane,
+				TargetRef: &common_api.TopLevelTargetRef{
+					Kind:        common_api.TopLevelTargetRefKindDataplane,
 					SectionName: pointer.To("ze-port"),
 				},
 				Default: api.Conf{
@@ -1214,7 +1050,7 @@ var _ = Describe("MeshTrace on mixed Dataplane with sectionName targetRef", func
 		matched, err := core_matchers.MatchedPolicies(api.MeshTraceType, dpp, meshResources)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(matched.DataplanePolicies).To(HaveLen(1), "matcher must include the MeshTrace policy")
-		Expect(matched.SingleItemRules.Rules).To(HaveLen(1), "matcher must produce a single-item rule")
+		Expect(matched.ProxyConf).ToNot(BeNil(), "matcher must produce a proxy-wide config")
 
 		rs := core_xds.NewResourceSet()
 		for _, res := range mixedInboundAndZoneEgressResources() {

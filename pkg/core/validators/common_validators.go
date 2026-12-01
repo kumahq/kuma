@@ -9,6 +9,7 @@ import (
 
 	"github.com/asaskevich/govalidator"
 	"github.com/shopspring/decimal"
+	apimachineryvalidation "k8s.io/apimachinery/pkg/api/validation"
 	k8s "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -63,14 +64,6 @@ func ValidateDurationGreaterThanZeroOrNil(path PathBuilder, duration *k8s.Durati
 		err.AddViolationAt(path, WhenDefinedHasToBeGreaterThanZero)
 	}
 
-	return err
-}
-
-func ValidateValueGreaterThanZero(path PathBuilder, value int32) ValidationError {
-	var err ValidationError
-	if value <= 0 {
-		err.AddViolationAt(path, MustBeDefinedAndGreaterThanZero)
-	}
 	return err
 }
 
@@ -274,6 +267,18 @@ func ValidateNil[T any](path PathBuilder, t *T, msg string) ValidationError {
 	return err
 }
 
+// ValidateEnumDefined reports a violation when value is not a member of the
+// enum described by nameMap, the generated <Enum>_name map. Protobuf encodes
+// enum fields as int32, so jsonpb accepts out-of-range ordinals that the
+// generated Go type cannot express; this is their only membership gate.
+func ValidateEnumDefined[T ~int32](path PathBuilder, value T, nameMap map[int32]string) ValidationError {
+	var err ValidationError
+	if _, defined := nameMap[int32(value)]; !defined {
+		err.AddViolationAt(path, fmt.Sprintf("has an unknown value %d", int32(value)))
+	}
+	return err
+}
+
 func ValidatePort(path PathBuilder, value uint32) ValidationError {
 	var err ValidationError
 	if value == 0 || value > math.MaxUint16 {
@@ -287,6 +292,22 @@ func ValidateLength(path PathBuilder, maxLength int, v string) ValidationError {
 	var err ValidationError
 	if len(v) > maxLength {
 		err.AddViolationAt(path, fmt.Sprintf("must not be longer than %d characters", maxLength))
+	}
+
+	return err
+}
+
+// ValidateRFC1035Name checks that the name is a valid RFC 1035 label. Names of
+// resources that are rendered into DNS hostnames by HostnameGenerator have to
+// conform to it. An empty name is skipped, it's rejected by mesh.ValidateMeta
+// which every resource goes through before Validate() is called.
+func ValidateRFC1035Name(path PathBuilder, name string) ValidationError {
+	var err ValidationError
+	if name == "" {
+		return err
+	}
+	if violations := apimachineryvalidation.NameIsDNS1035Label(name, false); len(violations) > 0 {
+		err.AddViolationAt(path, strings.Join(violations, ", "))
 	}
 
 	return err
@@ -308,42 +329,13 @@ func ValidateBackendResourceRef(ref *common_api.BackendResourceRef) ValidationEr
 	return verr
 }
 
-// ValidateOtelBackendRefOrEndpoint validates that exactly one of endpoint or
-// backendRef is set. If backendRef is set, delegates to ValidateBackendResourceRef.
-// If endpoint is set, rejects URL characters and runs optional extra validators.
-// Extra validators allow policies to enforce stricter endpoint rules for
-// backward compatibility (e.g. MeshMetric requires host:port).
-func ValidateOtelBackendRefOrEndpoint(
-	endpoint string,
-	backendRef *common_api.BackendResourceRef,
-	extraEndpointValidators ...func(string) ValidationError,
-) ValidationError {
-	var verr ValidationError
-
-	switch {
-	case endpoint != "" && backendRef != nil:
-		verr.AddViolation("", MustHaveOnlyOne("openTelemetry", "endpoint", "backendRef"))
-		return verr
-	case endpoint == "" && backendRef == nil:
-		verr.AddViolation("", MustHaveExactlyOneOf("openTelemetry", "endpoint", "backendRef"))
-		return verr
-	case backendRef != nil:
-		verr.AddErrorAt(RootedAt("backendRef"), ValidateBackendResourceRef(backendRef))
-	case strings.ContainsAny(endpoint, "/?#"):
-		verr.AddViolationAt(RootedAt("endpoint"), "must be in host:port format, not a URL")
-	default:
-		for _, v := range extraEndpointValidators {
-			verr.Add(v(endpoint))
-		}
-	}
-
-	return verr
-}
-
 func ValidateBackendRef(b common_api.BackendRef) ValidationError {
 	verr := OK()
-	if b.Kind == common_api.MeshMultiZoneService && b.Port == nil {
+	if b.Kind == common_api.BackendRefKindMeshMultiZoneService && b.Port == nil {
 		verr.AddViolationAt(RootedAt("port"), MustBeDefined+" with kind MeshMultiZoneService")
+	}
+	if b.Weight != nil && *b.Weight > math.MaxUint32 {
+		verr.AddViolationAt(RootedAt("weight"), fmt.Sprintf(HasToBeInRangeFormat, 0, uint64(math.MaxUint32)))
 	}
 	return verr
 }

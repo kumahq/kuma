@@ -5,6 +5,7 @@ import (
 	"net"
 
 	"github.com/pkg/errors"
+	"google.golang.org/protobuf/proto"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
@@ -20,7 +21,6 @@ import (
 	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
-	"github.com/kumahq/kuma/v3/pkg/xds/envoy"
 )
 
 type DataplaneProxyBuilder struct {
@@ -38,9 +38,17 @@ func (p *DataplaneProxyBuilder) WithPolicyMatchingCache(cache core_plugins.Polic
 }
 
 func (p *DataplaneProxyBuilder) Build(ctx context.Context, key core_model.ResourceKey, meta *core_xds.DataplaneMetadata, meshContext xds_context.MeshContext) (*core_xds.Proxy, error) {
-	dp, found := meshContext.DataplanesByName[key.Name]
+	cached, found := meshContext.DataplanesByName[key.Name]
 	if !found {
 		return nil, core_store.ErrorResourceNotFound(core_mesh.DataplaneType, key.Name, key.Mesh)
+	}
+	// resolveVIPOutbounds writes the VIP outbounds onto the Dataplane, and the
+	// one in the mesh context is a shared instance from the resource cache.
+	// Mutating it leaks those outbounds into every other reader, notably the API
+	// server and the KDS payload sent to global.
+	dp := &core_mesh.DataplaneResource{
+		Meta: cached.Meta,
+		Spec: proto.Clone(cached.Spec).(*mesh_proto.Dataplane),
 	}
 
 	tpEnabled := tproxy_dp.GetDataplaneConfig(dp, meta).Enabled()
@@ -51,15 +59,6 @@ func (p *DataplaneProxyBuilder) Build(ctx context.Context, key core_model.Resour
 		return nil, errors.Wrap(err, "could not match policies")
 	}
 
-	meshName := meshContext.Resource.GetMeta().GetName()
-
-	allMeshNames := []string{}
-	for _, mesh := range meshContext.Resources.Meshes().Items {
-		allMeshNames = append(allMeshNames, mesh.GetMeta().GetName())
-	}
-
-	secretsTracker := envoy.NewSecretsTracker(meshName, allMeshNames)
-
 	proxy := &core_xds.Proxy{
 		Id:                core_xds.FromResourceKey(key),
 		APIVersion:        p.APIVersion,
@@ -68,10 +67,8 @@ func (p *DataplaneProxyBuilder) Build(ctx context.Context, key core_model.Resour
 		Outbounds:         outbounds,
 		Routing:           *routing,
 		Policies:          *matchedPolicies,
-		SecretsTracker:    secretsTracker,
 		Metadata:          meta,
 		Zone:              p.Zone,
-		RuntimeExtensions: map[string]any{},
 	}
 	for k, pl := range core_plugins.Plugins().ProxyPlugins() {
 		err := pl.Apply(ctx, meshContext, proxy)
@@ -99,50 +96,40 @@ func (p *DataplaneProxyBuilder) resolveVIPOutbounds(
 	tpEnabled bool,
 	bindOutbounds bool,
 ) []*xds_types.Outbound {
-	if !tpEnabled && !bindOutbounds {
-		return asOutbounds(dataplane, meshContext.ResolveResourceIdentifier)
+	outbounds := ResolveOutbounds(meshContext.BaseMeshContext, dataplane, tpEnabled, bindOutbounds)
+	if tpEnabled || bindOutbounds {
+		// VIP outbounds never carry a legacy outbound, so the dataplane's legacy
+		// outbound list is always cleared here.
+		dataplane.Spec.Networking.Outbound = nil
 	}
-	reachableServices := map[string]bool{}
+	return outbounds
+}
+
+func ResolveOutbounds(
+	baseMeshContext *xds_context.BaseMeshContext,
+	dataplane *core_mesh.DataplaneResource,
+	tpEnabled bool,
+	bindOutbounds bool,
+) xds_types.Outbounds {
+	if !tpEnabled && !bindOutbounds {
+		return asOutbounds(dataplane, baseMeshContext.DestinationIndex)
+	}
 	var reachableBackends map[kri.Identifier]core_resources.Port
 	var onlySelectedBackends bool
-	if dataplane.Spec.GetNetworking().GetTransparentProxying() != nil {
-		for _, reachableService := range dataplane.Spec.GetNetworking().GetTransparentProxying().GetReachableServices() {
-			reachableServices[reachableService] = true
-		}
-		reachableBackends, onlySelectedBackends = meshContext.BaseMeshContext.DestinationIndex.GetReachableBackends(dataplane)
+	// On Kubernetes the transparent proxy config arrives via kuma-dp metadata, so the section is often nil
+	if tpEnabled || dataplane.Spec.GetNetworking().GetTransparentProxying() != nil {
+		reachableBackends, onlySelectedBackends = baseMeshContext.DestinationIndex.GetReachableBackends(dataplane)
 	}
 
-	// Update the outbound of the dataplane with the generatedVips
-	generatedVips := map[string]bool{}
-	for _, ob := range meshContext.VIPOutbounds {
-		generatedVips[ob.GetAddress()] = true
-	}
-	var newOutbounds []*xds_types.Outbound
-	var legacyOutbounds []*mesh_proto.Dataplane_Networking_Outbound
-	for _, outbound := range meshContext.VIPOutbounds {
-		if outbound.LegacyOutbound != nil {
-			service := outbound.LegacyOutbound.GetService()
-			if len(reachableServices) != 0 && !reachableServices[service] {
+	var newOutbounds xds_types.Outbounds
+	for _, outbound := range baseMeshContext.VIPOutbounds {
+		if onlySelectedBackends {
+			// check if there is an entry with specific port or without port
+			_, selected := reachableBackends[outbound.Resource]
+			_, selectedBySectionName := reachableBackends[kri.NoSectionName(outbound.Resource)]
+			if !selected && !selectedBySectionName {
+				// ignore VIP outbound if reachableBackends is defined and not specified
 				continue
-			}
-		} else {
-			// we need to verify if the user has already reachableServices defined, and to don't send additional clusters and ruin the performance
-			// of the dataplane
-			if len(reachableServices) != 0 && !onlySelectedBackends {
-				continue
-			}
-
-			if onlySelectedBackends {
-				// check if there is an entry with specific port or without port
-				_, selected := reachableBackends[outbound.Resource]
-				_, selectedBySectionName := reachableBackends[kri.NoSectionName(outbound.Resource)]
-				if !selected && !selectedBySectionName {
-					// ignore VIP outbound if reachableServices is defined and not specified
-					// Reachable services takes precedence over reachable services graph.
-					continue
-				}
-				// we don't support MeshTrafficPermission for MeshExternalService at the moment
-				// TODO: https://github.com/kumahq/kuma/issues/11077
 			}
 		}
 		if dataplane.UsesInboundInterface(net.ParseIP(outbound.GetAddress()), outbound.GetPort()) {
@@ -150,13 +137,8 @@ func (p *DataplaneProxyBuilder) resolveVIPOutbounds(
 			// This may happen for example with Headless service on Kubernetes (outbound is a PodIP not ClusterIP, so it's the same as inbound).
 			continue
 		}
-		if outbound.LegacyOutbound != nil {
-			legacyOutbounds = append(legacyOutbounds, outbound.LegacyOutbound)
-		}
 		newOutbounds = append(newOutbounds, outbound)
 	}
-	// we still set legacy outbounds for the dataplane to not break old policies that rely on this field
-	dataplane.Spec.Networking.Outbound = legacyOutbounds
 	return newOutbounds
 }
 
@@ -170,7 +152,10 @@ func (p *DataplaneProxyBuilder) matchPolicies(meshContext xds_context.MeshContex
 		opts = append(opts, core_plugins.IncludeShadow())
 	}
 	if p.policyMatchingCache != nil {
-		opts = append(opts, core_plugins.WithCache(p.policyMatchingCache, meshContext.PolicyMatchingHash))
+		opts = append(opts,
+			core_plugins.WithCache(p.policyMatchingCache, meshContext.PolicyMatchingHash),
+			core_plugins.WithDataplaneHash(dataplane.Hash()),
+		)
 	}
 	for _, p := range core_plugins.Plugins().PolicyPlugins() {
 		res, err := p.Plugin.MatchedPolicies(dataplane, resources, opts...)
@@ -185,33 +170,52 @@ func (p *DataplaneProxyBuilder) matchPolicies(meshContext xds_context.MeshContex
 	return matchedPolicies, nil
 }
 
-func asOutbounds(dataplane *core_mesh.DataplaneResource, resolver resolve.LabelResourceIdentifierResolver) xds_types.Outbounds {
+func asOutbounds(dataplane *core_mesh.DataplaneResource, index *xds_context.DestinationIndex) xds_types.Outbounds {
 	var outbounds xds_types.Outbounds
 	for _, o := range dataplane.Spec.Networking.Outbound {
-		if o.BackendRef != nil {
-			// convert proto BackendRef to common_api.BackendRef
-			backendRef := common_api.BackendRef{
-				TargetRef: common_api.TargetRef{
-					Kind:   common_api.TargetRefKind(o.BackendRef.Kind),
-					Name:   pointer.To(o.BackendRef.Name),
-					Labels: pointer.To(o.BackendRef.Labels),
-				},
-				Port: pointer.To(o.BackendRef.Port),
-			}
-			ref, ok := resolve.BackendRef(kri.From(dataplane), backendRef, resolver)
-			if !ok {
-				continue
-			}
-			if ref.ReferencesRealResource() {
-				outbounds = append(outbounds, &xds_types.Outbound{
-					Address:  o.Address,
-					Port:     o.Port,
-					Resource: ref.Resource(),
-				})
-			}
-		} else {
-			outbounds = append(outbounds, &xds_types.Outbound{LegacyOutbound: o})
+		if o.BackendRef == nil {
+			continue
+		}
+		port := o.BackendRef.Port
+		labels, sectionName := xds_context.NormalizeBackendRefTarget(
+			o.BackendRef.Kind,
+			o.BackendRef.Name,
+			&port,
+			o.BackendRef.Labels,
+			dataplane.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag],
+		)
+		// convert proto BackendRef to common_api.BackendRef
+		backendRef := common_api.BackendRef{
+			Kind:   common_api.BackendRefKind(o.BackendRef.Kind),
+			Labels: pointer.To(labels),
+			Port:   pointer.To(o.BackendRef.Port),
+		}
+		if sectionName != "" {
+			backendRef.SectionName = pointer.To(sectionName)
+		}
+		ref, ok := resolve.BackendRef(kri.From(dataplane), backendRef, index.ResolveResourceIdentifier)
+		if !ok {
+			continue
+		}
+		if ref.ReferencesRealResource() {
+			outbounds = append(outbounds, &xds_types.Outbound{
+				Address:  o.Address,
+				Port:     o.Port,
+				Resource: portNameSection(index, ref.Resource()),
+			})
 		}
 	}
 	return outbounds
+}
+
+func portNameSection(index *xds_context.DestinationIndex, id kri.Identifier) kri.Identifier {
+	destination := index.GetDestinationByKRI(id)
+	if destination == nil {
+		return id
+	}
+	port, ok := destination.FindPortByName(id.SectionName)
+	if !ok {
+		return id
+	}
+	return kri.WithSectionName(id, port.GetName())
 }

@@ -35,7 +35,7 @@ to: []
 				Message: "value 'MeshServiceSubset' is not supported",
 			}, {
 				Field:   "spec.to[1].default.localityAwareness.crossZone",
-				Message: "must not be set: MeshService traffic is local",
+				Message: "crossZone is only supported when targetRef.kind is MeshMultiZoneService",
 			}},
 			`
 type: MeshLoadBalancingStrategy
@@ -51,8 +51,41 @@ to:
         version: v1
   - targetRef:
       kind: MeshService
-      name: real-mesh-service
+      labels:
+        kuma.io/display-name: real-mesh-service
       sectionName: http
+    default:
+      localityAwareness:
+        crossZone: {}
+`),
+		ErrorCases(
+			"crossZone on unsupported target kinds",
+			[]validators.Violation{
+				{
+					Field:   "spec.to[0].default.localityAwareness.crossZone",
+					Message: "crossZone is only supported when targetRef.kind is MeshMultiZoneService",
+				},
+				{
+					Field:   "spec.to[1].default.localityAwareness.crossZone",
+					Message: "crossZone is only supported when targetRef.kind is MeshMultiZoneService",
+				},
+			},
+			`
+type: MeshLoadBalancingStrategy
+mesh: mesh-1
+name: route-1
+targetRef:
+  kind: Mesh
+to:
+  - targetRef:
+      kind: Mesh
+    default:
+      localityAwareness:
+        crossZone: {}
+  - targetRef:
+      kind: MeshExternalService
+      labels:
+        kuma.io/display-name: httpbin
     default:
       localityAwareness:
         crossZone: {}
@@ -72,7 +105,8 @@ targetRef:
 to:
   - targetRef:
       kind: MeshService
-      name: svc-2
+      labels:
+        kuma.io/display-name: svc-2
     default:
       loadBalancer:
         type: LeastRequest
@@ -93,8 +127,9 @@ targetRef:
   kind: Mesh
 to:
   - targetRef:
-      kind: MeshService
-      name: svc-1
+      kind: MeshMultiZoneService
+      labels:
+        kuma.io/display-name: svc-1
     default:
       localityAwareness:
         crossZone:
@@ -125,7 +160,8 @@ targetRef:
 to:
   - targetRef:
       kind: MeshService
-      name: svc-1
+      labels:
+        kuma.io/display-name: svc-1
     default:
       localityAwareness:
         localZone:
@@ -150,7 +186,8 @@ targetRef:
 to:
   - targetRef:
       kind: MeshService
-      name: svc-1
+      labels:
+        kuma.io/display-name: svc-1
     default:
       localityAwareness:
         localZone:
@@ -173,8 +210,9 @@ targetRef:
   kind: Mesh
 to:
   - targetRef:
-      kind: MeshService
-      name: svc-1
+      kind: MeshMultiZoneService
+      labels:
+        kuma.io/display-name: svc-1
     default:
       localityAwareness:
         crossZone:
@@ -195,8 +233,9 @@ targetRef:
   kind: Mesh
 to:
   - targetRef:
-      kind: MeshService
-      name: svc-1
+      kind: MeshMultiZoneService
+      labels:
+        kuma.io/display-name: svc-1
     default:
       localityAwareness:
         crossZone:
@@ -243,8 +282,9 @@ targetRef:
   kind: Mesh
 to:
   - targetRef:
-      kind: MeshService
-      name: svc-1
+      kind: MeshMultiZoneService
+      labels:
+        kuma.io/display-name: svc-1
     default:
       localityAwareness:
         crossZone:
@@ -285,10 +325,6 @@ to:
 					Message: "must be defined",
 				},
 				{
-					Field:   "spec.to[0].default.hashPolicies[2].connection",
-					Message: "must be defined",
-				},
-				{
 					Field:   "spec.to[0].default.hashPolicies[3].queryParameter",
 					Message: "must be defined",
 				},
@@ -306,14 +342,40 @@ targetRef:
 to: 
   - targetRef:
       kind: MeshService
-      name: svc-2
+      labels:
+        kuma.io/display-name: svc-2
     default:
       hashPolicies:
         - type: Header
         - type: Cookie
-        - type: SourceIP
+        - type: Connection
+          connection:
+            sourceIP: true
         - type: QueryParameter
         - type: FilterState
+`),
+		ErrorCases(
+			"removed SourceIP hashPolicies type",
+			[]validators.Violation{
+				{
+					Field:   "spec.to[0].default.hashPolicies[0].type",
+					Message: "unrecognized type",
+				},
+			},
+			`
+type: MeshLoadBalancingStrategy
+mesh: mesh-1
+name: route-1
+targetRef:
+  kind: Mesh
+to:
+  - targetRef:
+      kind: MeshService
+      labels:
+        kuma.io/display-name: svc-2
+    default:
+      hashPolicies:
+        - type: SourceIP
 `),
 		ErrorCases(
 			"MeshHTTPRoute with loadBalancer",
@@ -332,7 +394,8 @@ targetRef:
 to: 
   - targetRef:
       kind: MeshHTTPRoute
-      name: route-1
+      labels:
+        kuma.io/display-name: route-1
     default:
       loadBalancer:
         type: RoundRobin
@@ -358,7 +421,8 @@ targetRef:
 to: 
   - targetRef:
       kind: MeshHTTPRoute
-      name: route-1
+      labels:
+        kuma.io/display-name: route-1
     default:
       localityAwareness:
         disabled: true
@@ -372,6 +436,29 @@ to:
 	DescribeValidCases(
 		api.NewMeshLoadBalancingStrategyResource,
 		Entry(
+			"MeshExternalService on a zone proxy",
+			`
+type: MeshLoadBalancingStrategy
+mesh: mesh-1
+name: mes-lb
+targetRef:
+  kind: Dataplane
+  labels:
+    kuma.io/listener-zoneegress: enabled
+to:
+  - targetRef:
+      kind: MeshExternalService
+      labels:
+        kuma.io/display-name: httpbin
+    default:
+      loadBalancer:
+        type: RingHash
+        ringHash:
+          minRingSize: 100
+          maxRingSize: 1000
+          hashFunction: MurmurHash2
+`),
+		Entry(
 			"MeshHTTPRoute with only hashPolicies",
 			`
 type: MeshLoadBalancingStrategy
@@ -382,7 +469,8 @@ targetRef:
 to: 
   - targetRef:
       kind: MeshHTTPRoute
-      name: route-1
+      labels:
+        kuma.io/display-name: route-1
     default:
       hashPolicies:
         - type: Header
@@ -405,7 +493,8 @@ targetRef:
 to: 
   - targetRef:
       kind: MeshService
-      name: svc-2
+      labels:
+        kuma.io/display-name: svc-2
     default:
       localityAwareness:
         disabled: true
@@ -429,7 +518,8 @@ targetRef:
 to:
   - targetRef:
       kind: MeshService
-      name: svc-2
+      labels:
+        kuma.io/display-name: svc-2
     default:
       localityAwareness:
         disabled: true
@@ -448,8 +538,9 @@ targetRef:
   kind: Mesh
 to: 
   - targetRef:
-      kind: MeshService
-      name: svc-2
+      kind: MeshMultiZoneService
+      labels:
+        kuma.io/display-name: svc-2
     default:
       localityAwareness:
         localZone:

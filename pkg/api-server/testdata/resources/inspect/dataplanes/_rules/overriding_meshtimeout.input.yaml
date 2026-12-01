@@ -10,10 +10,23 @@ networking:
   inbound:
     - port: 8080
       tags:
-        kuma.io/service: foo
+        kuma.io/display-name: foo
 ---
 type: MeshTimeout
 name: default
+mesh: default
+spec:
+  targetRef:
+    kind: Mesh
+  rules:
+    - default:
+        idleTimeout: 20s
+        connectionTimeout: 2s
+        http:
+          requestTimeout: 5s
+---
+type: MeshTimeout
+name: default-to
 mesh: default
 spec:
   targetRef:
@@ -26,12 +39,6 @@ spec:
       connectionTimeout: 2s
       http:
         requestTimeout: 10s
-  rules:
-    - default:
-        idleTimeout: 20s
-        connectionTimeout: 2s
-        http:
-          requestTimeout: 5s
 ---
 type: MeshTimeout
 name: override
@@ -39,20 +46,28 @@ mesh: default
 spec:
   targetRef:
     kind: Dataplane
-    name: dp-1
+  rules:
+    - default:
+        connectionTimeout: 20s
+---
+type: MeshTimeout
+name: override-to
+mesh: default
+spec:
+  targetRef:
+    kind: Dataplane
   to:
     - targetRef:
         kind: MeshService
-        name: foo
+        labels:
+          kuma.io/display-name: foo
       default:
         http:
           requestTimeout: 15s
     - targetRef:
         kind: MeshService
-        name: bar
+        labels:
+          kuma.io/display-name: bar
       default:
         http:
           requestTimeout: 20s
-  rules:
-    - default:
-        connectionTimeout: 20s

@@ -103,14 +103,9 @@ func zoneProxySNI(meshName, zoneName, resourceName string) string {
 func ZoneProxy() {
 	const meshName = "mrl-zone-proxy"
 	const demoClient = "demo-client"
-	const egressWorkload = "zone-proxy-egress"
 	const externalServiceApp = "mrl-zone-proxy-ext"
 	const targetedMES = "mrl-target"
 	const untargetedMES = "mrl-other"
-
-	dppEnvs := map[string]string{
-		"KUMA_DATAPLANE_RUNTIME_UNIFIED_RESOURCE_NAMING_ENABLED": "true",
-	}
 
 	var zoneName, externalServiceDockerName string
 
@@ -149,15 +144,12 @@ func ZoneProxy() {
 
 		Expect(NewClusterSetup().
 			Install(Yaml(builders.Mesh().
-				WithName(meshName).
-				WithoutInitialPolicies())).
+				WithName(meshName))).
 			Install(YamlUniversal(zoneProxyMeshIdentity(meshName))).
 			Install(YamlUniversal(zoneProxyMeshTrafficPermission(meshName, zoneName))).
 			Install(zoneproxy.Install(
 				zoneproxy.WithMesh(meshName),
-				zoneproxy.WithEgressPort(11102),
-				zoneproxy.WithWorkload(egressWorkload),
-				zoneproxy.WithDpEnvs(dppEnvs),
+				zoneproxy.WithEgress(),
 			)).
 			Install(TestServerExternalServiceUniversal(
 				externalServiceApp,
@@ -170,7 +162,6 @@ func ZoneProxy() {
 				meshName,
 				WithTransparentProxy(true),
 				WithWorkload(demoClient),
-				WithDpEnvs(dppEnvs),
 			)).
 			Install(YamlUniversal(zoneProxyMeshExternalService(meshName, targetedMES, externalServiceDockerName))).
 			Install(YamlUniversal(zoneProxyMeshExternalService(meshName, untargetedMES, externalServiceDockerName))).

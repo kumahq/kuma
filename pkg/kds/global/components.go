@@ -1,6 +1,7 @@
 package global
 
 import (
+	"slices"
 	"time"
 
 	"github.com/pkg/errors"
@@ -9,10 +10,11 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/runtime"
 	"github.com/kumahq/kuma/v3/pkg/core/runtime/component"
+	kds_auth "github.com/kumahq/kuma/v3/pkg/kds/auth"
 	"github.com/kumahq/kuma/v3/pkg/kds/mux"
+	kds_server "github.com/kumahq/kuma/v3/pkg/kds/server"
 	"github.com/kumahq/kuma/v3/pkg/kds/service"
-	kds_server "github.com/kumahq/kuma/v3/pkg/kds/v2/server"
-	kds_sync_store "github.com/kumahq/kuma/v3/pkg/kds/v2/store"
+	kds_sync_store "github.com/kumahq/kuma/v3/pkg/kds/store"
 )
 
 var (
@@ -34,6 +36,7 @@ func Setup(rt runtime.Runtime) error {
 		rt.KDSContext().GlobalProvidedFilter,
 		rt.KDSContext().GlobalResourceMapper,
 		rt.Config().Multizone.Global.KDS.NackBackoff.Duration,
+		rt.Config().Multizone.Global.KDS.EventBasedWatchdog.AsRuntimeConfig(),
 	)
 	if err != nil {
 		return err
@@ -45,7 +48,7 @@ func Setup(rt runtime.Runtime) error {
 	}
 
 	var streamInterceptors []service.StreamInterceptor
-	for _, filter := range rt.KDSContext().GlobalServerFiltersV2 {
+	for _, filter := range rt.KDSContext().GlobalServerFilters {
 		streamInterceptors = append(streamInterceptors, filter)
 	}
 
@@ -66,11 +69,24 @@ func Setup(rt runtime.Runtime) error {
 			return err
 		}
 	}
+	authStreamInterceptors, authUnaryInterceptors, err := kds_auth.ServerInterceptors(
+		rt.Config().Multizone.Global.KDS.Auth.Type,
+		rt.KDSContext().ZoneAuthenticators,
+	)
+	if err != nil {
+		return err
+	}
+	if len(authStreamInterceptors) == 0 {
+		kdsGlobalLog.Info("authentication of Zone CPs is disabled")
+	}
+	grpcStreamInterceptors := append(slices.Clone(rt.KDSContext().ServerStreamInterceptors), authStreamInterceptors...)
+	grpcUnaryInterceptors := append(slices.Clone(rt.KDSContext().ServerUnaryInterceptor), authUnaryInterceptors...)
 	kdsSyncServer := mux.NewKDSSyncServiceServer(rt, deltaServer, resourceSyncer, kdsMetrics)
 	return rt.Add(component.NewResilientComponent(kdsGlobalLog.WithName("kds-mux-client"), mux.NewServer(
-		rt.KDSContext().ServerStreamInterceptors,
-		rt.KDSContext().ServerUnaryInterceptor,
+		grpcStreamInterceptors,
+		grpcUnaryInterceptors,
 		*rt.Config().Multizone.Global.KDS,
+		rt.CertWatchers(),
 		rt.Metrics(),
 		service.NewGlobalKDSServiceServer(
 			rt.AppContext(),

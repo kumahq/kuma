@@ -3,6 +3,7 @@ package builtin
 import (
 	store_config "github.com/kumahq/kuma/v3/pkg/config/core/resources/store"
 	dp_server "github.com/kumahq/kuma/v3/pkg/config/dp-server"
+	"github.com/kumahq/kuma/v3/pkg/config/multizone"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/system"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
@@ -58,7 +59,8 @@ func NewDataplaneTokenValidator(resManager manager.ReadOnlyResourceManager, stor
 	}), nil
 }
 
-func NewZoneTokenValidator(resManager manager.ReadOnlyResourceManager, isFederatedZone bool, storeType store_config.StoreType, cfg dp_server.ZoneTokenValidatorConfig) (zone.Validator, error) {
+// NewZoneTokenValidator validates Zone Tokens on Global CP, where the signing keys are stored.
+func NewZoneTokenValidator(resManager manager.ReadOnlyResourceManager, storeType store_config.StoreType, cfg multizone.KDSZoneTokenValidatorConfig) (zone.Validator, error) {
 	publicKeys, err := tokens.PublicKeyFromConfig(cfg.PublicKeys)
 	if err != nil {
 		return nil, err
@@ -69,13 +71,8 @@ func NewZoneTokenValidator(resManager manager.ReadOnlyResourceManager, isFederat
 	}
 	accessors := []tokens.SigningKeyAccessor{staticSigningKeyAccessor}
 	if cfg.UseSecrets {
-		if isFederatedZone {
-			accessors = append(accessors, tokens.NewSigningKeyFromPublicKeyAccessor(resManager, system.ZoneTokenSigningPublicKeyPrefix))
-		} else {
-			accessors = append(accessors, tokens.NewSigningKeyAccessor(resManager, system.ZoneTokenSigningKeyPrefix))
-		}
+		accessors = append(accessors, tokens.NewSigningKeyAccessor(resManager, system.ZoneTokenSigningKeyPrefix))
 	}
-
 	return zone.NewValidator(
 		tokens.NewValidator(
 			log.WithName("zone-token"),

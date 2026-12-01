@@ -22,7 +22,6 @@ import (
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/config"
-	config_kumacp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
 	"github.com/kumahq/kuma/v3/pkg/config/core/resources/store"
 	"github.com/kumahq/kuma/v3/pkg/config/multizone"
 	"github.com/kumahq/kuma/v3/pkg/core"
@@ -30,10 +29,10 @@ import (
 	core_runtime "github.com/kumahq/kuma/v3/pkg/core/runtime"
 	"github.com/kumahq/kuma/v3/pkg/core/runtime/component"
 	"github.com/kumahq/kuma/v3/pkg/kds"
+	kds_client "github.com/kumahq/kuma/v3/pkg/kds/client"
+	kds_server "github.com/kumahq/kuma/v3/pkg/kds/server"
 	"github.com/kumahq/kuma/v3/pkg/kds/service"
-	kds_client_v2 "github.com/kumahq/kuma/v3/pkg/kds/v2/client"
-	kds_server_v2 "github.com/kumahq/kuma/v3/pkg/kds/v2/server"
-	kds_sync_store "github.com/kumahq/kuma/v3/pkg/kds/v2/store"
+	kds_sync_store "github.com/kumahq/kuma/v3/pkg/kds/store"
 	"github.com/kumahq/kuma/v3/pkg/metrics"
 	resources_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
@@ -46,7 +45,6 @@ type client struct {
 	globalURL           string
 	clientID            string
 	config              multizone.KdsClientConfig
-	experimantalConfig  config_kumacp.ExperimentalConfig
 	metrics             metrics.Metrics
 	ctx                 context.Context
 	envoyAdminProcessor service.EnvoyAdminProcessor
@@ -61,7 +59,6 @@ func NewClient(
 	globalURL string,
 	clientID string,
 	config multizone.KdsClientConfig,
-	experimantalConfig config_kumacp.ExperimentalConfig,
 	metrics metrics.Metrics,
 	envoyAdminProcessor service.EnvoyAdminProcessor,
 	resourceSyncer kds_sync_store.ResourceSyncer,
@@ -73,7 +70,6 @@ func NewClient(
 		globalURL:           globalURL,
 		clientID:            clientID,
 		config:              config,
-		experimantalConfig:  experimantalConfig,
 		metrics:             metrics,
 		envoyAdminProcessor: envoyAdminProcessor,
 		resourceSyncer:      resourceSyncer,
@@ -111,6 +107,9 @@ func (c *client) Start(stop <-chan struct{}) (errs error) {
 	default:
 		return errors.Errorf("unsupported scheme %q. Use one of %s", u.Scheme, []string{"grpc", "grpcs"})
 	}
+	if creds := c.rt.KDSContext().ZoneCredentials; creds != nil {
+		dialOpts = append(dialOpts, grpc.WithPerRPCCredentials(creds))
+	}
 	conn, err := grpc.NewClient(u.Host, dialOpts...)
 	if err != nil {
 		return err
@@ -124,6 +123,7 @@ func (c *client) Start(stop <-chan struct{}) (errs error) {
 	withKDSCtx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(c.ctx,
 		"client-id", c.clientID,
 		KDSVersionHeaderKey, KDSVersionV3,
+		ZoneVersionHeaderKey, ZoneVersionV3,
 		kds.FeaturesMetadataKey, kds.FeatureZonePingHealth,
 		kds.FeaturesMetadataKey, kds.FeatureHashSuffix,
 	))
@@ -134,9 +134,9 @@ func (c *client) Start(stop <-chan struct{}) (errs error) {
 
 	go c.startHealthCheck(withKDSCtx, log, conn, errorCh)
 
-	go c.startXDSConfigs(withKDSCtx, log, conn, errorCh)
-	go c.startStats(withKDSCtx, log, conn, errorCh)
-	go c.startClusters(withKDSCtx, log, conn, errorCh)
+	go c.startXDSConfigs(withKDSCtx, log, conn)
+	go c.startStats(withKDSCtx, log, conn)
+	go c.startClusters(withKDSCtx, log, conn)
 	go c.startGlobalToZoneSync(withKDSCtx, log, conn, errorCh)
 	go c.startZoneToGlobalSync(withKDSCtx, log, conn, errorCh)
 
@@ -166,14 +166,14 @@ func (c *client) startGlobalToZoneSync(ctx context.Context, log logr.Logger, con
 		trySend(ctx, errorCh, err)
 		return
 	}
-	kdsStream := kds_client_v2.NewDeltaKDSStream(stream, c.clientID, c.rt.GetInstanceId(), cfgJson, len(c.typesSentByGlobal))
+	kdsStream := kds_client.NewDeltaKDSStream(stream, c.clientID, c.rt.GetInstanceId(), cfgJson, len(c.typesSentByGlobal))
 	defer func() {
 		if err := kdsStream.CloseSend(); err != nil {
 			log.Error(err, "CloseSend returned an error")
 		}
 	}()
 
-	syncClient := kds_client_v2.NewKDSSyncClient(
+	syncClient := kds_client.NewKDSSyncClient(
 		log,
 		c.typesSentByGlobal,
 		kdsStream,
@@ -184,7 +184,7 @@ func (c *client) startGlobalToZoneSync(ctx context.Context, log logr.Logger, con
 			resources_k8s.NewSimpleKubeFactory(),
 			c.rt.Config().Store.Kubernetes.SystemNamespace,
 		),
-		kds_client_v2.SyncClientConfig{
+		kds_client.SyncClientConfig{
 			ResponseBackoff: c.rt.Config().Multizone.Zone.KDS.ResponseBackoff.Duration,
 			LogPayloads:     c.rt.Config().Multizone.Zone.KDS.LogPayloads,
 		},
@@ -212,7 +212,7 @@ func (c *client) startZoneToGlobalSync(ctx context.Context, log logr.Logger, con
 	}()
 
 	log.Info("ZoneToGlobalSync new session created")
-	errorStream := NewErrorRecorderStream(kds_server_v2.NewServerStream(stream))
+	errorStream := NewErrorRecorderStream(kds_server.NewServerStream(stream))
 	err = c.deltaServer.DeltaStreamHandler(errorStream, "")
 	if err == nil {
 		err = errorStream.Err()
@@ -242,60 +242,51 @@ func (c *client) startXDSConfigs(
 	ctx context.Context,
 	log logr.Logger,
 	conn *grpc.ClientConn,
-	errorCh chan error,
 ) {
 	client := mesh_proto.NewGlobalKDSServiceClient(conn)
 	log = log.WithValues("rpc", "XDS Configs")
 	log.Info("initializing rpc stream for executing config dump on data plane proxies")
-	stream, err := client.StreamXDSConfigs(ctx)
-	if err != nil {
-		trySend(ctx, errorCh, err)
-		return
-	}
-
-	processingErrorsCh := make(chan error)
-	go c.envoyAdminProcessor.StartProcessingXDSConfigs(stream, processingErrorsCh)
-	c.handleProcessingErrors(ctx, stream, log, processingErrorsCh, errorCh)
+	c.runDiagnosticRPC[mesh_proto.GlobalKDSService_StreamXDSConfigsClient](ctx, log, func(ctx context.Context) (mesh_proto.GlobalKDSService_StreamXDSConfigsClient, error) {
+		return client.StreamXDSConfigs(ctx)
+	}, func(stream mesh_proto.GlobalKDSService_StreamXDSConfigsClient) chan error {
+		processingErrorsCh := make(chan error)
+		go c.envoyAdminProcessor.StartProcessingXDSConfigs(stream, processingErrorsCh)
+		return processingErrorsCh
+	})
 }
 
 func (c *client) startStats(
 	ctx context.Context,
 	log logr.Logger,
 	conn *grpc.ClientConn,
-	errorCh chan error,
 ) {
 	client := mesh_proto.NewGlobalKDSServiceClient(conn)
 	log = log.WithValues("rpc", "stats")
 	log.Info("initializing rpc stream for executing stats on data plane proxies")
-	stream, err := client.StreamStats(ctx)
-	if err != nil {
-		trySend(ctx, errorCh, err)
-		return
-	}
-
-	processingErrorsCh := make(chan error)
-	go c.envoyAdminProcessor.StartProcessingStats(stream, processingErrorsCh)
-	c.handleProcessingErrors(ctx, stream, log, processingErrorsCh, errorCh)
+	c.runDiagnosticRPC[mesh_proto.GlobalKDSService_StreamStatsClient](ctx, log, func(ctx context.Context) (mesh_proto.GlobalKDSService_StreamStatsClient, error) {
+		return client.StreamStats(ctx)
+	}, func(stream mesh_proto.GlobalKDSService_StreamStatsClient) chan error {
+		processingErrorsCh := make(chan error)
+		go c.envoyAdminProcessor.StartProcessingStats(stream, processingErrorsCh)
+		return processingErrorsCh
+	})
 }
 
 func (c *client) startClusters(
 	ctx context.Context,
 	log logr.Logger,
 	conn *grpc.ClientConn,
-	errorCh chan error,
 ) {
 	client := mesh_proto.NewGlobalKDSServiceClient(conn)
 	log = log.WithValues("rpc", "clusters")
 	log.Info("initializing rpc stream for executing clusters on data plane proxies")
-	stream, err := client.StreamClusters(ctx)
-	if err != nil {
-		trySend(ctx, errorCh, err)
-		return
-	}
-
-	processingErrorsCh := make(chan error)
-	go c.envoyAdminProcessor.StartProcessingClusters(stream, processingErrorsCh)
-	c.handleProcessingErrors(ctx, stream, log, processingErrorsCh, errorCh)
+	c.runDiagnosticRPC[mesh_proto.GlobalKDSService_StreamClustersClient](ctx, log, func(ctx context.Context) (mesh_proto.GlobalKDSService_StreamClustersClient, error) {
+		return client.StreamClusters(ctx)
+	}, func(stream mesh_proto.GlobalKDSService_StreamClustersClient) chan error {
+		processingErrorsCh := make(chan error)
+		go c.envoyAdminProcessor.StartProcessingClusters(stream, processingErrorsCh)
+		return processingErrorsCh
+	})
 }
 
 func (c *client) startHealthCheck(
@@ -339,31 +330,79 @@ func (c *client) startHealthCheck(
 	}
 }
 
-func (c *client) handleProcessingErrors(
-	ctx context.Context,
-	stream grpc.ClientStream,
-	log logr.Logger,
-	processingErrorsCh chan error,
-	errorCh chan error,
-) {
-	err := <-processingErrorsCh
-	if status.Code(err) == codes.Unimplemented {
+const (
+	diagnosticRPCInitialBackoff = 1 * time.Second
+	diagnosticRPCMaxBackoff     = 1 * time.Minute
+)
+
+type diagnosticStreamOutcome int
+
+const (
+	reopenDiagnosticStream diagnosticStreamOutcome = iota
+	diagnosticStreamGiveUp
+	diagnosticStreamShutDown
+)
+
+// classifyDiagnosticStreamError decides how runDiagnosticRPC reacts to an
+// error that ended a diagnostic stream attempt. err may be nil, which means
+// the attempt ended without an error and the stream is simply reopened.
+func classifyDiagnosticStreamError(log logr.Logger, err error) diagnosticStreamOutcome {
+	switch {
+	case err == nil:
+		return reopenDiagnosticStream
+	case status.Code(err) == codes.Unimplemented:
 		log.Error(err, "rpc stream failed, because global CP does not implement this rpc. Upgrade remote CP.")
-		// backwards compatibility. Do not rethrow error, so KDS multiplex can still operate.
-		return
-	}
-	if errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
+		// Do not reopen the stream, so the KDS multiplex can still operate; retrying is pointless because the global CP keeps answering Unimplemented. EXC:FILE011:documents-a-non-obvious-invariant
+		return diagnosticStreamGiveUp
+	case status.Code(err) == codes.ResourceExhausted:
+		log.Error(err, "rpc stream failed, because a message exceeded the maximum KDS message size. Align maxMsgSize between the zone CP and the global CP, or trim the proxy config with reachableBackends.")
+		// Retrying resends the same oversized message in a loop, and restarting the KDS multiplex would take resource sync down with it. EXC:FILE011:documents-a-non-obvious-invariant
+		return diagnosticStreamGiveUp
+	case errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled:
 		log.Info("rpc stream shutting down")
-		// Let's not propagate this error further as we've already cancelled the context
-		err = nil
-	} else {
-		log.Error(err, "rpc stream failed prematurely, will restart in background")
+		return diagnosticStreamShutDown
+	default:
+		log.Error(err, "rpc stream failed prematurely, restarting only this rpc")
+		return reopenDiagnosticStream
 	}
-	if err := stream.CloseSend(); err != nil {
-		log.Error(err, "CloseSend returned an error")
-	}
-	if err != nil {
-		trySend(ctx, errorCh, err)
+}
+
+// runDiagnosticRPC keeps one diagnostic rpc (clusters, stats, XDS configs)
+// alive across failures: it reopens only this rpc with exponential backoff
+// instead of tearing down the whole KDS multiplex, so resource sync and the
+// health check keep running.
+func (c *client) runDiagnosticRPC[
+	S grpc.ClientStream,
+](
+	ctx context.Context,
+	log logr.Logger,
+	open func(ctx context.Context) (S, error),
+	startProcessing func(stream S) chan error,
+) {
+	backoff := diagnosticRPCInitialBackoff
+	for ctx.Err() == nil {
+		attemptStart := time.Now()
+		stream, err := open(ctx)
+		if err == nil {
+			processingErrorsCh := startProcessing(stream)
+			err = <-processingErrorsCh
+			if closeErr := stream.CloseSend(); closeErr != nil {
+				log.Error(closeErr, "CloseSend returned an error")
+			}
+		}
+		if classifyDiagnosticStreamError(log, err) != reopenDiagnosticStream {
+			return
+		}
+		// A stream that outlived the initial backoff was working, not failing fast: reset the backoff so any reset cadence recovers from the cap, not only one above it. EXC:FILE011:documents-a-non-obvious-invariant
+		if attempt := time.Since(attemptStart); attempt > diagnosticRPCInitialBackoff {
+			backoff = diagnosticRPCInitialBackoff
+		}
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return
+		}
+		backoff = min(backoff*2, diagnosticRPCMaxBackoff)
 	}
 }
 

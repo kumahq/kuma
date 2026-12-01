@@ -3,14 +3,17 @@ package v1alpha1
 
 import (
 	"fmt"
-	"slices"
-	"sort"
+	"maps"
 	"strings"
 
+	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	util_maps "github.com/kumahq/kuma/v3/pkg/util/maps"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 )
 
+// TargetRefKind is the full set of kinds a targetRef can name. It carries no
+// enum of its own: each field narrows the set it accepts, and a stored policy
+// may still name a kind that was since removed, which IsKnownKind handles.
 type TargetRefKind string
 
 var (
@@ -22,123 +25,121 @@ var (
 	MeshHTTPRoute        TargetRefKind = "MeshHTTPRoute"
 )
 
-// meshSubset and meshServiceSubset are legacy kinds that predate real
-// resources (MeshService, MeshExternalService, MeshMultiZoneService). They
-// stay unexported: the wire values are still valid and must keep their
-// current validation/matching behavior, but no new Go code should reference
-// them directly.
-const (
-	meshSubset        TargetRefKind = "MeshSubset"
-	meshServiceSubset TargetRefKind = "MeshServiceSubset"
-)
-
-// LegacyMeshSubsetKind returns the legacy MeshSubset wire value without
-// re-exporting the kind constant.
-func LegacyMeshSubsetKind() TargetRefKind {
-	return meshSubset
-}
-
-// LegacyMeshServiceSubsetKind returns the legacy MeshServiceSubset wire value
-// without re-exporting the kind constant.
-func LegacyMeshServiceSubsetKind() TargetRefKind {
-	return meshServiceSubset
-}
-
 var order = map[TargetRefKind]int{
 	Mesh:                 1,
 	Dataplane:            2,
-	meshSubset:           3,
 	MeshService:          5,
 	MeshExternalService:  6,
 	MeshMultiZoneService: 7,
-	meshServiceSubset:    8,
 	MeshHTTPRoute:        9,
 }
-
-// +kubebuilder:validation:Enum=Sidecar;Gateway
-type TargetRefProxyType string
-
-var (
-	Sidecar TargetRefProxyType = "Sidecar"
-	Gateway TargetRefProxyType = "Gateway"
-)
 
 func (k TargetRefKind) Compare(o TargetRefKind) int {
 	return order[k] - order[o]
 }
 
-func (k TargetRefKind) IsRealResource() bool {
-	switch k {
-	case meshSubset, meshServiceSubset:
-		return false
-	default:
-		return true
-	}
+// IsKnownKind reports whether the kind is one this version still understands.
+// Policies stored before a kind was removed (e.g. the legacy MeshSubset and
+// MeshServiceSubset) stay readable, so code that turns a stored kind into a
+// resource type must skip unknown kinds instead.
+func (k TargetRefKind) IsKnownKind() bool {
+	_, ok := order[k]
+	return ok
 }
-
-// These are the kinds that can be used in Kuma policies before support for
-// actual resources (e.g., MeshExternalService, MeshMultiZoneService, and MeshService) was introduced.
-func (k TargetRefKind) IsOldKind() bool {
-	switch k {
-	case Mesh, meshSubset, meshServiceSubset, MeshService, MeshHTTPRoute:
-		return true
-	default:
-		return false
-	}
-}
-
-func AllTargetRefKinds() []TargetRefKind {
-	keys := util_maps.AllKeys(order)
-	sort.Sort(TargetRefKindSlice(keys))
-	return keys
-}
-
-type TargetRefKindSlice []TargetRefKind
-
-func (x TargetRefKindSlice) Len() int           { return len(x) }
-func (x TargetRefKindSlice) Less(i, j int) bool { return string(x[i]) < string(x[j]) }
-func (x TargetRefKindSlice) Swap(i, j int)      { x[i], x[j] = x[j], x[i] }
 
 // TargetRef defines structure that allows attaching policy to various objects
 type TargetRef struct {
-	// This is needed to not sync policies with empty topLevelTarget ref to old zones that does not support it
-	// This can be removed in 2.11.x
-	UsesSyntacticSugar bool `json:"-"`
-
 	// Kind of the referenced resource
-	// +kubebuilder:validation:Enum=Mesh;MeshSubset;MeshService;MeshExternalService;MeshMultiZoneService;MeshServiceSubset;MeshHTTPRoute;Dataplane
+	// +kubebuilder:validation:Enum=Mesh;MeshService;MeshExternalService;MeshMultiZoneService;MeshHTTPRoute;Dataplane
 	Kind TargetRefKind `json:"kind"`
-	// Name of the referenced resource. Can only be used with kinds: `MeshService`
-	// and `MeshServiceSubset`
-	Name *string `json:"name,omitempty"`
-	// Tags used to select a subset of proxies by tags. Can only be used with kinds
-	// `MeshSubset` and `MeshServiceSubset`
-	Tags *map[string]string `json:"tags,omitempty"`
-	// Mesh is reserved for future use to identify cross mesh resources.
-	Mesh *string `json:"mesh,omitempty"`
-	// ProxyTypes specifies the data plane types that are subject to the policy. When not specified,
-	// all data plane types are targeted by the policy.
-	ProxyTypes *[]TargetRefProxyType `json:"proxyTypes,omitempty"`
-	// Namespace specifies the namespace of target resource. If empty only resources in policy namespace
-	// will be targeted.
-	Namespace *string `json:"namespace,omitempty"`
-	// Labels are used to select group of MeshServices that match labels. Either Labels or
-	// Name and Namespace can be used.
+	// Labels are used to select referenced real resources and to carry legacy
+	// service identity when a common TargetRef must still target old
+	// service-tag based paths.
 	Labels *map[string]string `json:"labels,omitempty"`
 	// SectionName is used to target specific section of resource.
 	// For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
 	SectionName *string `json:"sectionName,omitempty"`
 }
 
+// TopLevelTargetRefKind is the set of TargetRefKind values valid for the
+// top-level spec.targetRef field.
+// +kubebuilder:validation:Enum=Mesh;Dataplane
+type TopLevelTargetRefKind string
+
+const (
+	TopLevelTargetRefKindMesh      TopLevelTargetRefKind = "Mesh"
+	TopLevelTargetRefKindDataplane TopLevelTargetRefKind = "Dataplane"
+)
+
+// TopLevelTargetRef defines the structure of the top-level targetRef field,
+// used to attach a policy's default configuration to a Mesh or Dataplane.
+type TopLevelTargetRef struct {
+	// Kind of the referenced resource
+	Kind TopLevelTargetRefKind `json:"kind"`
+	// Labels are used to select referenced real resources and to carry legacy
+	// service identity when a common TargetRef must still target old
+	// service-tag based paths.
+	Labels *map[string]string `json:"labels,omitempty"`
+	// SectionName is used to target specific section of resource.
+	// For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
+	SectionName *string `json:"sectionName,omitempty"`
+}
+
+// ToTargetRef converts a TopLevelTargetRef to the shared TargetRef
+// representation used by the policy matching engine. Safe to call on a nil
+// receiver: an unset top-level targetRef defaults to Mesh, mirroring the
+// default previously applied by generated GetTargetRef() helpers.
+func (t *TopLevelTargetRef) ToTargetRef() TargetRef {
+	if t == nil {
+		return TargetRef{Kind: Mesh}
+	}
+	return TargetRef{
+		Kind:        TargetRefKind(t.Kind),
+		Labels:      t.Labels,
+		SectionName: t.SectionName,
+	}
+}
+
+// OutboundTargetRefKind is the set of TargetRefKind values valid for the
+// spec.to[].targetRef field.
+// +kubebuilder:validation:Enum=Mesh;MeshService;MeshExternalService;MeshMultiZoneService;MeshHTTPRoute
+type OutboundTargetRefKind string
+
+const (
+	OutboundTargetRefKindMesh                 OutboundTargetRefKind = "Mesh"
+	OutboundTargetRefKindMeshService          OutboundTargetRefKind = "MeshService"
+	OutboundTargetRefKindMeshExternalService  OutboundTargetRefKind = "MeshExternalService"
+	OutboundTargetRefKindMeshMultiZoneService OutboundTargetRefKind = "MeshMultiZoneService"
+	OutboundTargetRefKindMeshHTTPRoute        OutboundTargetRefKind = "MeshHTTPRoute"
+)
+
+// OutboundTargetRef defines the structure of the spec.to[].targetRef field,
+// used to match a group of destinations a policy configuration applies to.
+type OutboundTargetRef struct {
+	// Kind of the referenced resource
+	Kind OutboundTargetRefKind `json:"kind"`
+	// Labels are used to select referenced real resources and to carry legacy
+	// service identity when a common TargetRef must still target old
+	// service-tag based paths.
+	Labels *map[string]string `json:"labels,omitempty"`
+	// SectionName is used to target specific section of resource.
+	// For example, you can target port from MeshService.ports[] by its name. Only traffic to this port will be affected.
+	SectionName *string `json:"sectionName,omitempty"`
+}
+
+// ToTargetRef converts an OutboundTargetRef to the shared TargetRef
+// representation used by the policy matching engine.
+func (t OutboundTargetRef) ToTargetRef() TargetRef {
+	return TargetRef{
+		Kind:        TargetRefKind(t.Kind),
+		Labels:      t.Labels,
+		SectionName: t.SectionName,
+	}
+}
+
 func (t TargetRef) CompareDataplaneKind(other TargetRef) int {
 	if t.Kind != Dataplane || other.Kind != Dataplane {
 		return 0
-	}
-	if selectsNameAndNamespace(t) && selectsLabels(other) {
-		return 1
-	}
-	if selectsLabels(t) && selectsNameAndNamespace(other) {
-		return -1
 	}
 	if pointer.Deref(t.SectionName) != "" && pointer.Deref(other.SectionName) == "" {
 		return 1
@@ -149,21 +150,20 @@ func (t TargetRef) CompareDataplaneKind(other TargetRef) int {
 	return 0
 }
 
-func selectsNameAndNamespace(tr TargetRef) bool {
-	return pointer.Deref(tr.Name) != ""
-}
-
-func selectsLabels(tr TargetRef) bool {
-	return tr.Labels != nil
-}
-
+// IncludesGateways reports whether a policy attached with this targetRef could
+// apply to a Gateway-type dataplane (a delegated gateway is an ordinary
+// Dataplane from the CP's perspective, not a distinct kind). Kind: Mesh has no
+// way to exclude gateways, so it always includes them; Kind: Dataplane never
+// distinguishes gateways from any other dataplane, same as before proxyTypes
+// existed (it was never a valid field on Kind: Dataplane); MeshHTTPRoute is
+// always gateway-routing.
 func IncludesGateways(ref TargetRef) bool {
-	isMeshKind := ref.Kind == Mesh || ref.Kind == meshSubset
-	isGatewayInProxyTypes := len(pointer.Deref(ref.ProxyTypes)) == 0 || slices.Contains(pointer.Deref(ref.ProxyTypes), Gateway)
-	isGatewayCompatible := isMeshKind && isGatewayInProxyTypes
-	isMeshHTTPRoute := ref.Kind == MeshHTTPRoute
-
-	return isGatewayCompatible || isMeshHTTPRoute
+	switch ref.Kind {
+	case Mesh, MeshHTTPRoute:
+		return true
+	default:
+		return false
+	}
 }
 
 // +kubebuilder:validation:Enum=MeshOpenTelemetryBackend
@@ -185,29 +185,57 @@ type BackendResourceRef struct {
 }
 
 // BackendRef defines where to forward traffic.
+// BackendRefKind is the set of TargetRefKind values valid for a backendRef,
+// which routes traffic to a destination rather than selecting a proxy.
+// +kubebuilder:validation:Enum=MeshService;MeshExternalService;MeshMultiZoneService
+type BackendRefKind string
+
+const (
+	BackendRefKindMeshService          BackendRefKind = "MeshService"
+	BackendRefKindMeshExternalService  BackendRefKind = "MeshExternalService"
+	BackendRefKindMeshMultiZoneService BackendRefKind = "MeshMultiZoneService"
+)
+
+// BackendRef defines the destination traffic is routed to.
 type BackendRef struct {
-	// +kuma:nolint // https://github.com/kumahq/kuma/issues/14107
-	TargetRef `json:","`
+	// Kind of the referenced resource
+	Kind BackendRefKind `json:"kind"`
+	// Labels are used to select the referenced real resource.
+	Labels *map[string]string `json:"labels,omitempty"`
+	// SectionName is used to target a specific section of the resource.
+	// For example, you can target a port from MeshService.ports[] by its name.
+	SectionName *string `json:"sectionName,omitempty"`
 	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:default=1
-	// +kuma:nolint // https://github.com/kumahq/kuma/issues/14107
+	// +kubebuilder:validation:Maximum=4294967295
 	Weight *uint `json:"weight,omitempty"`
 	// Port is only supported when this ref refers to a real MeshService object
 	Port *uint32 `json:"port,omitempty"`
 }
 
-func (b BackendRef) ReferencesRealObject() bool {
-	switch b.Kind {
-	case MeshService:
-		return pointer.Deref(b.SectionName) != "" || b.Port != nil
-	case meshServiceSubset:
-		return false
-	// empty targetRef should not be treated as real object
-	case "":
-		return false
-	default:
-		return true
+// BackendRefFrom builds a BackendRef from a TargetRef. The kind is narrowed
+// without checking: callers are expected to have validated it, or to be
+// converting a reference that is a routing destination by construction.
+func BackendRefFrom(t TargetRef) BackendRef {
+	return BackendRef{
+		Kind:        BackendRefKind(t.Kind),
+		Labels:      t.Labels,
+		SectionName: t.SectionName,
 	}
+}
+
+// ToTargetRef converts a BackendRef to the shared TargetRef representation used
+// by the policy matching engine.
+func (b BackendRef) ToTargetRef() TargetRef {
+	return TargetRef{
+		Kind:        TargetRefKind(b.Kind),
+		Labels:      b.Labels,
+		SectionName: b.SectionName,
+	}
+}
+
+func (b BackendRef) ReferencesRealObject() bool {
+	// every kind a backendRef accepts is a real object; an unset one is not
+	return b.Kind != ""
 }
 
 // MatchesHash is used to hash route matches to determine the origin resource
@@ -216,23 +244,67 @@ type MatchesHash string
 
 type BackendRefHash string
 
+func (b BackendRef) RealResourceSelector(defaultNamespace string) (map[string]string, string, bool) {
+	if !b.ReferencesRealObject() {
+		return nil, "", false
+	}
+
+	labels, sectionName, ok := realResourceSelector(b.ToTargetRef(), defaultNamespace)
+	if !ok {
+		return nil, "", false
+	}
+
+	if port := pointer.Deref(b.Port); port > 0 && sectionName == "" {
+		sectionName = fmt.Sprintf("%d", port)
+	}
+
+	return labels, sectionName, true
+}
+
 // Hash returns a hash of the BackendRef
 func (in BackendRef) Hash() BackendRefHash {
-	keys := util_maps.SortedKeys(pointer.Deref(in.Tags))
-	orderedTags := make([]string, 0, len(keys))
-	for _, k := range keys {
-		orderedTags = append(orderedTags, fmt.Sprintf("%s=%s", k, pointer.Deref(in.Tags)[k]))
+	labels := pointer.Deref(in.Labels)
+	sectionName := pointer.Deref(in.SectionName)
+	if in.ReferencesRealObject() {
+		if selectorLabels, selectorSectionName, ok := in.RealResourceSelector(""); ok {
+			labels = selectorLabels
+			sectionName = selectorSectionName
+		}
 	}
 
-	keys = util_maps.SortedKeys(pointer.Deref(in.Labels))
-	orderedLabels := make([]string, 0, len(pointer.Deref(in.Labels)))
+	keys := util_maps.SortedKeys(labels)
+	orderedLabels := make([]string, 0, len(labels))
 	for _, k := range keys {
-		orderedLabels = append(orderedLabels, fmt.Sprintf("%s=%s", k, pointer.Deref(in.Labels)[k]))
+		orderedLabels = append(orderedLabels, fmt.Sprintf("%s=%s", k, labels[k]))
 	}
 
-	name := in.Name
-	if in.Port != nil {
-		name = pointer.To(fmt.Sprintf("%s_svc_%d", pointer.Deref(in.Name), *in.Port))
+	return BackendRefHash(fmt.Sprintf(
+		"%s/%s/%d/%s",
+		in.Kind,
+		strings.Join(orderedLabels, "/"),
+		pointer.DerefOr(in.Port, 0),
+		sectionName,
+	))
+}
+
+func realResourceSelector(ref TargetRef, defaultNamespace string) (map[string]string, string, bool) {
+	if len(pointer.Deref(ref.Labels)) > 0 {
+		labels := cloneStringMap(pointer.Deref(ref.Labels))
+		switch ref.Kind {
+		case MeshService, MeshExternalService, MeshMultiZoneService:
+			if defaultNamespace != "" &&
+				labels[mesh_proto.DisplayName] != "" &&
+				labels[mesh_proto.KubeNamespaceTag] == "" {
+				labels[mesh_proto.KubeNamespaceTag] = defaultNamespace
+			}
+		}
+		return labels, pointer.Deref(ref.SectionName), true
 	}
-	return BackendRefHash(fmt.Sprintf("%s/%s/%s/%s/%s", in.Kind, pointer.Deref(name), strings.Join(orderedTags, "/"), strings.Join(orderedLabels, "/"), pointer.Deref(in.Mesh)))
+	return nil, "", false
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	maps.Copy(out, in)
+	return out
 }

@@ -12,9 +12,7 @@ import (
 	k8s "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
-	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	rules_inbound "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/inbound"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshratelimit/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
@@ -56,41 +54,36 @@ var _ = Describe("MeshRateLimit configurer", func() {
 		Expect(routes[0].GetTypedPerFilterConfig()).To(BeNil())
 	})
 
-	It("should add the HTTP local rate limit filter for gateway route-specific rate limits", func() {
-		filterChain := httpFilterChainWithSingleRouteNamed("route-1")
-		hcm := httpConnectionManagerFromFilterChain(filterChain)
-		routeConfig := hcm.GetRouteConfig()
-
-		configurer := &Configurer{
-			Element: subsetutils.MeshElement(),
-			Rules: core_rules.Rules{{
-				Subset: subsetutils.Subset{{
-					Key:   core_rules.RuleMatchesHashTag,
-					Value: "route-1",
-				}},
-				Conf: api.Conf{
-					Local: &api.Local{
-						HTTP: &api.LocalHTTP{
-							RequestRate: &api.Rate{Num: 1, Interval: k8s.Duration{Duration: 10 * time.Second}},
-							OnRateLimit: &api.OnRateLimit{
-								Status: pointer.To(uint32(428)),
-							},
+	It("should skip filter chains whose HTTP connection manager filter carries a non-HCM config", func() {
+		filterChain := filterChainWithNonHCMConfig()
+		rules := []*rules_inbound.Rule{{
+			Match: &common_api.Match{
+				SpiffeID: &common_api.SpiffeIDMatch{
+					Type:  common_api.ExactMatchType,
+					Value: "spiffe://default/client",
+				},
+			},
+			Conf: api.Conf{
+				Local: &api.Local{
+					HTTP: &api.LocalHTTP{
+						RequestRate: &api.Rate{Num: 1, Interval: k8s.Duration{Duration: 10 * time.Second}},
+						OnRateLimit: &api.OnRateLimit{
+							Status: pointer.To(uint32(429)),
 						},
 					},
 				},
-			}},
-		}
+			},
+		}}
 
-		Expect(configurer.ConfigureGatewayRoute(routeConfig, filterChain)).To(Succeed())
+		// UpdateHTTPConnectionManager returns UnexpectedFilterConfigTypeError,
+		// which ConfigureMatchedRoutesOnFilterChain swallows so mixed listeners
+		// don't fail on non-HTTP chains.
+		Expect(ConfigureMatchedRoutesOnFilterChain(filterChain, api.Conf{}, rules)).To(Succeed())
 
-		hcm = httpConnectionManagerFromFilterChain(filterChain)
-		Expect(hcm.GetHttpFilters()).To(HaveLen(2))
-		Expect(hcm.GetHttpFilters()[0].GetName()).To(Equal(httpLocalRateLimitFilterName))
-		Expect(hcm.GetHttpFilters()[1].GetName()).To(Equal("envoy.filters.http.router"))
-
-		routes := routeConfig.GetVirtualHosts()[0].GetRoutes()
-		Expect(routes).To(HaveLen(1))
-		Expect(routes[0].GetTypedPerFilterConfig()).To(HaveKey(httpLocalRateLimitFilterName))
+		hcmFilter := findFilterByName(filterChain, "envoy.filters.network.http_connection_manager")
+		Expect(hcmFilter).ToNot(BeNil())
+		router := &envoy_router.Router{}
+		Expect(util_proto.UnmarshalAnyTo(hcmFilter.GetTypedConfig(), router)).To(Succeed())
 	})
 })
 
@@ -139,6 +132,29 @@ func httpFilterChainWithSingleRouteNamed(name string) *envoy_listener.FilterChai
 			},
 		}},
 	}
+}
+
+func filterChainWithNonHCMConfig() *envoy_listener.FilterChain {
+	nonHCMConfig, err := util_proto.MarshalAnyDeterministic(&envoy_router.Router{})
+	Expect(err).ToNot(HaveOccurred())
+
+	return &envoy_listener.FilterChain{
+		Filters: []*envoy_listener.Filter{{
+			Name: "envoy.filters.network.http_connection_manager",
+			ConfigType: &envoy_listener.Filter_TypedConfig{
+				TypedConfig: nonHCMConfig,
+			},
+		}},
+	}
+}
+
+func findFilterByName(filterChain *envoy_listener.FilterChain, name string) *envoy_listener.Filter {
+	for _, filter := range filterChain.GetFilters() {
+		if filter.GetName() == name {
+			return filter
+		}
+	}
+	return nil
 }
 
 func httpConnectionManagerFromFilterChain(filterChain *envoy_listener.FilterChain) *envoy_hcm.HttpConnectionManager {

@@ -22,7 +22,7 @@ func GrpcRetry() {
 				WithProtocol("grpc"),
 				WithArgs([]string{"grpc", "server", "--port", "8080"}),
 				WithTransparentProxy(true),
-				WithLabels(map[string]string{"kuma.io/service": "test-server"}),
+				WithLabels(map[string]string{"kuma.io/display-name": "test-server"}),
 			)).
 			Install(TestServerUniversal(
 				"test-client", meshName,
@@ -30,15 +30,10 @@ func GrpcRetry() {
 				WithArgs([]string{"grpc", "client", "--address", "test-server.svc.mesh.local:80", "--unary", "true"}),
 				WithProtocol("grpc"),
 				WithTransparentProxy(true),
-				WithLabels(map[string]string{"kuma.io/service": "test-client"}),
+				WithLabels(map[string]string{"kuma.io/display-name": "test-client"}),
 			)).
 			Setup(universal.Cluster)
 		Expect(err).ToNot(HaveOccurred())
-
-		// Delete the default meshretry policy
-		Eventually(func() error {
-			return universal.Cluster.GetKumactlOptions().RunKumactl("delete", "meshretry", "--mesh", meshName, "mesh-retry-all-"+meshName)
-		}).Should(Succeed())
 	})
 
 	AfterEachFailure(func() {
@@ -59,7 +54,7 @@ spec:
   targetRef:
     kind: Dataplane
     labels:
-      kuma.io/service: test-server
+      kuma.io/display-name: test-server
   rules:
     - default:
         http:
@@ -75,11 +70,12 @@ spec:
   targetRef:
     kind: Dataplane
     labels:
-      kuma.io/service: test-client
+      kuma.io/display-name: test-client
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         grpc:
           numRetries: 5
@@ -88,13 +84,13 @@ spec:
 
 		lastFailureStats := stats.StatItem{Name: "", Value: float64(0)}
 		grpcFailureStats := func(g Gomega) *stats.Stats {
-			s, err := admin.GetStats("cluster.meshretry-grpc_test-server__kuma-3_msvc_80.grpc.failure")
+			s, err := admin.GetStats("cluster.kri_msvc_meshretry-grpc_kuma-3__test-server_80.grpc.failure")
 			g.Expect(err).ToNot(HaveOccurred())
 			fmt.Printf("current failure stats %v\n", s)
 			return s
 		}
 		grpcSuccessStats := func(g Gomega) *stats.Stats {
-			s, err := admin.GetStats("cluster.meshretry-grpc_test-server__kuma-3_msvc_80.grpc.success")
+			s, err := admin.GetStats("cluster.kri_msvc_meshretry-grpc_kuma-3__test-server_80.grpc.success")
 			g.Expect(err).ToNot(HaveOccurred())
 			return s
 		}

@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: redis
-          image: "redis@sha256:2838d5524559494f6f1cd66e97e76b200d64a633a8614200620755ed395daf32"
+          image: "redis@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed"
           ports:
             - name: tcp
               containerPort: 6379

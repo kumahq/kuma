@@ -1,0 +1,193 @@
+package generator_test
+
+import (
+	"context"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
+	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
+	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
+	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
+	. "github.com/kumahq/kuma/v3/pkg/test/matchers"
+	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
+	test_xds "github.com/kumahq/kuma/v3/pkg/test/xds"
+	xds_builders "github.com/kumahq/kuma/v3/pkg/test/xds/builders"
+	"github.com/kumahq/kuma/v3/pkg/tls"
+	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
+	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
+	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
+	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
+	"github.com/kumahq/kuma/v3/pkg/xds/generator"
+)
+
+var _ = Describe("DefaultProxyProfile", func() {
+	type testCase struct {
+		mesh             string
+		dataplane        string
+		expected         string
+		features         xds_types.Features
+		transparentProxy *tproxy_dp.DataplaneConfig
+	}
+
+	DescribeTable("Generate Envoy xDS resources",
+		func(given testCase) {
+			// setup
+			gen := generator.NewDefaultProxyProfile()
+
+			// given
+			outboundTargets := core_xds.EndpointMap{
+				"db": []core_xds.Endpoint{
+					{
+						Target: "192.168.0.3",
+						Port:   5432,
+						Tags:   map[string]string{"kuma.io/display-name": "db", "role": "master"},
+						Weight: 1,
+					},
+				},
+				"elastic": []core_xds.Endpoint{
+					{
+						Target: "192.168.0.4",
+						Port:   9200,
+						Tags:   map[string]string{"kuma.io/display-name": "elastic"},
+						Weight: 1,
+					},
+				},
+			}
+			resources := xds_context.NewResources()
+			ctx := xds_context.Context{
+				ControlPlane: &xds_context.ControlPlaneContext{
+					CLACache: &test_xds.DummyCLACache{OutboundTargets: outboundTargets},
+				},
+				Mesh: xds_context.MeshContext{
+					Resource: &core_mesh.MeshResource{
+						Meta: &test_model.ResourceMeta{
+							Name: "demo",
+						},
+						Spec: &mesh_proto.Mesh{},
+					},
+					Resources:       resources,
+					BaseMeshContext: &xds_context.BaseMeshContext{},
+				},
+			}
+
+			Expect(util_proto.FromYAML([]byte(given.mesh), ctx.Mesh.Resource.Spec)).To(Succeed())
+
+			dataplane := &mesh_proto.Dataplane{}
+			Expect(util_proto.FromYAML([]byte(given.dataplane), dataplane)).To(Succeed())
+
+			proxy := &core_xds.Proxy{
+				Id: *core_xds.BuildProxyId("demo", "backend-01"),
+				Dataplane: &core_mesh.DataplaneResource{
+					Meta: &test_model.ResourceMeta{
+						Name:    "backend-01",
+						Mesh:    "demo",
+						Version: "1",
+					},
+					Spec: dataplane,
+				},
+				APIVersion: envoy_common.APIV3,
+				Routing: core_xds.Routing{
+					OutboundTargets: outboundTargets,
+				},
+				Metadata: &core_xds.DataplaneMetadata{
+					AdminPort:     9902,
+					ReadinessPort: 9903,
+					Version: &mesh_proto.Version{
+						KumaDp: &mesh_proto.KumaDpVersion{
+							Version: "1.2.0",
+						},
+					},
+					WorkDir:          "/tmp",
+					Features:         given.features,
+					IPv6Enabled:      true,
+					TransparentProxy: given.transparentProxy,
+				},
+				EnvoyAdminMTLSCerts: core_xds.ServerSideMTLSCerts{
+					CaPEM: []byte("caPEM"),
+					ServerPair: tls.KeyPair{
+						CertPEM: []byte("certPEM"),
+						KeyPEM:  []byte("keyPEM"),
+					},
+				},
+				InternalAddresses: []core_xds.InternalAddress{
+					{AddressPrefix: "10.8.0.0", PrefixLen: 16},
+				},
+			}
+
+			// when
+			rs, err := gen.Generate(context.Background(), core_xds.NewResourceSet(), ctx, proxy)
+
+			// then
+			Expect(err).ToNot(HaveOccurred())
+
+			// when
+			resp, err := rs.List().ToDeltaDiscoveryResponse()
+			// then
+			Expect(err).ToNot(HaveOccurred())
+			// when
+			actual, err := util_proto.ToYAML(resp)
+			// then
+			Expect(err).ToNot(HaveOccurred())
+
+			// and output matches golden files
+
+			Expect(actual).To(MatchGoldenYAML(filepath.Join("testdata", "default-proxy-profile", given.expected)))
+		},
+		Entry("should generate the default proxy config; transparent_proxying=false; readiness with TCP port 9903", testCase{
+			mesh: `
+            mtls:
+              enabledBackend: builtin
+              backends:
+              - type: builtin
+                name: builtin
+`,
+			dataplane: `
+            networking:
+              address: 192.168.0.1
+              inbound:
+                - port: 80
+                  servicePort: 8080
+                  tags:
+                    kuma.io/display-name: backend
+              outbound:
+              - port: 54321
+                tags:
+                  kuma.io/display-name: db
+              - port: 59200
+                tags:
+                  kuma.io/display-name: elastic
+`,
+			expected: "1-envoy-config.golden.yaml",
+		}),
+		Entry("should generate the default proxy config; transparent_proxying=true; readiness with TCP port 9903", testCase{
+			mesh: `
+            mtls:
+              enabledBackend: builtin
+              backends:
+              - type: builtin
+                name: builtin
+`,
+			dataplane: `
+            networking:
+              address: 192.168.0.1
+              inbound:
+                - port: 80
+                  servicePort: 8080
+                  tags:
+                    kuma.io/display-name: backend
+              outbound:
+              - port: 54321
+                tags:
+                  kuma.io/display-name: db
+              - port: 59200
+                tags:
+                  kuma.io/display-name: elastic
+`,
+			transparentProxy: xds_builders.TransparentProxy("ipv4"),
+			expected:         "2-envoy-config.golden.yaml",
+		}),
+	)
+})

@@ -6,49 +6,14 @@
       "name": "mesh1",
       "creationTime": "0001-01-01T00:00:00Z",
       "modificationTime": "0001-01-01T00:00:00Z",
-      "kri": "kri_m____mesh1_",
-      "mtls": {
-        "enabledBackend": "builtin-1",
-        "backends": [
-          {
-            "name": "builtin-1",
-            "type": "builtin"
-          }
-        ]
-      },
-      "metrics": {
-        "enabledBackend": "prometheus-1",
-        "backends": [
-          {
-            "name": "prometheus-1",
-            "type": "prometheus",
-            "conf": {
-              "path": "/non-standard-path",
-              "port": 1234
-            }
-          },
-          {
-            "name": "prometheus-2",
-            "type": "prometheus",
-            "conf": {
-              "path": "/non-standard-path",
-              "port": 1235
-            }
-          }
-        ]
-      },
-      "routing": {
-        "localityAwareLoadBalancing": true,
-        "zoneEgress": true
-      }
+      "kri": "kri_m____mesh1_"
     },
     {
       "type": "Mesh",
       "name": "mesh2",
       "creationTime": "0001-01-01T00:00:00Z",
       "modificationTime": "0001-01-01T00:00:00Z",
-      "kri": "kri_m____mesh2_",
-      "metrics": {}
+      "kri": "kri_m____mesh2_"
     }
   ],
   "next": null

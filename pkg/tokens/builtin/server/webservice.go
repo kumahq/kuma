@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -59,7 +60,7 @@ func (d *tokenWebService) createWs() *restful.WebService {
 func (d *tokenWebService) handleIdentityRequest(request *restful.Request, response *restful.Response) {
 	idReq := types.DataplaneTokenRequest{}
 	if err := request.ReadEntity(&idReq); err != nil {
-		log.Error(err, "Could not read a request")
+		log.Info("Could not read a request", "reason", err.Error())
 		response.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -73,10 +74,8 @@ func (d *tokenWebService) handleIdentityRequest(request *restful.Request, respon
 	validForErr, validFor := validateValidFor(idReq.ValidFor)
 	verr.Add(validForErr)
 
-	if idReq.Type != "" {
-		if err := mesh_proto.ProxyType(idReq.Type).IsValid(); err != nil {
-			verr.AddViolation("type", err.Error())
-		}
+	if idReq.Type != "" && mesh_proto.ProxyType(idReq.Type) != mesh_proto.DataplaneProxyType {
+		verr.AddViolation("type", fmt.Sprintf("%s is not a valid proxy type", idReq.Type))
 	}
 
 	if verr.HasViolations() {
@@ -84,24 +83,20 @@ func (d *tokenWebService) handleIdentityRequest(request *restful.Request, respon
 		return
 	}
 
-	if err := d.dpAccess.ValidateGenerateDataplaneToken(
-		request.Request.Context(),
-		idReq.Name,
-		idReq.Mesh,
-		idReq.Tags,
-		user.FromCtx(request.Request.Context()),
-	); err != nil {
-		errors.HandleError(request.Request.Context(), response, err, "Could not issue a token")
-		return
-	}
-
-	token, err := d.issuer.Generate(request.Request.Context(), issuer.DataplaneIdentity{
+	id := issuer.DataplaneIdentity{
 		Mesh:     idReq.Mesh,
 		Name:     idReq.Name,
 		Type:     mesh_proto.ProxyType(idReq.Type),
 		Tags:     mesh_proto.MultiValueTagSetFrom(idReq.Tags),
 		Workload: idReq.Workload,
-	}, validFor)
+	}
+
+	if err := d.dpAccess.ValidateGenerateDataplaneToken(request.Request.Context(), id, user.FromCtx(request.Request.Context())); err != nil {
+		errors.HandleError(request.Request.Context(), response, err, "Could not issue a token")
+		return
+	}
+
+	token, err := d.issuer.Generate(request.Request.Context(), id, validFor)
 	if err != nil {
 		errors.HandleError(request.Request.Context(), response, err, "Could not issue a token")
 		return
@@ -132,24 +127,27 @@ func validateValidFor(validForRequest string) (validators.ValidationError, time.
 func (d *tokenWebService) handleZoneIdentityRequest(request *restful.Request, response *restful.Response) {
 	var idReq types.ZoneTokenRequest
 	if err := request.ReadEntity(&idReq); err != nil {
-		log.Error(err, "Could not read a request")
+		log.Info("Could not read a request", "reason", err.Error())
 		response.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
 	ctx := request.Request.Context()
 
-	if err := d.zoneAccess.ValidateGenerateZoneToken(request.Request.Context(), idReq.Zone, user.FromCtx(ctx)); err != nil {
+	id := zone.Identity{
+		Zone:  idReq.Zone,
+		Scope: idReq.Scope,
+	}
+
+	if err := d.zoneAccess.ValidateGenerateZoneToken(request.Request.Context(), id, user.FromCtx(ctx)); err != nil {
 		errors.HandleError(request.Request.Context(), response, err, "Could not issue a token")
 		return
 	}
 
 	var verr validators.ValidationError
 
-	if idReq.Scope == nil {
-		verr.AddViolation("scope", "cannot be empty")
-	}
-
+	// Scope is optional and not validated: distributions that issue Zone Tokens
+	// for their own components register their own scopes.
 	validForErr, validFor := validateValidFor(idReq.ValidFor)
 	verr.Add(validForErr)
 
@@ -158,10 +156,7 @@ func (d *tokenWebService) handleZoneIdentityRequest(request *restful.Request, re
 		return
 	}
 
-	token, err := d.zoneIssuer.Generate(ctx, zone.Identity{
-		Zone:  idReq.Zone,
-		Scope: idReq.Scope,
-	}, validFor)
+	token, err := d.zoneIssuer.Generate(ctx, id, validFor)
 	if err != nil {
 		errors.HandleError(request.Request.Context(), response, err, "Could not issue a token")
 		return

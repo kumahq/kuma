@@ -1,13 +1,15 @@
 package xds
 
 import (
+	envoy_listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
+
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/api/v1alpha1"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
 	envoy_listeners "github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
+	"github.com/kumahq/kuma/v3/pkg/xds/generator"
 )
 
 var log = core.Log.WithName("MeshMetric")
@@ -34,6 +36,10 @@ func (pc *PrometheusConfigurer) ConfigureCluster(proxy *core_xds.Proxy) (envoy_c
 }
 
 func (pc *PrometheusConfigurer) ConfigureListener(proxy *core_xds.Proxy) (envoy_common.NamedResource, error) {
+	if pc.Backend.Tls != nil && pc.Backend.Tls.Mode == api.ActiveMTLSBackend {
+		return pc.activeMTLSBackendListener(proxy)
+	}
+
 	var listener envoy_common.NamedResource
 	var err error
 
@@ -79,8 +85,33 @@ func (pc *PrometheusConfigurer) providedTlsListener(proxy *core_xds.Proxy) (envo
 		Build()
 }
 
+// activeMTLSBackendListener requires a client certificate that the mesh trusts, except for
+// scrapes from the dataplane address or from a loopback address. Without a workload identity
+// only these local scrapes work.
+func (pc *PrometheusConfigurer) activeMTLSBackendListener(proxy *core_xds.Proxy) (envoy_common.NamedResource, error) {
+	listener := pc.baseSecuredListenerBuilder(proxy, envoy_listeners.MatchSourceType(envoy_listener.FilterChainMatch_SAME_IP_OR_LOOPBACK))
+
+	downstreamTLS, err := generator.MeshIdentityDownstreamTLS(proxy)
+	if err != nil {
+		return nil, err
+	}
+	if downstreamTLS == nil {
+		log.V(1).Info("ActiveMTLSBackend listener accepts only scrapes from the dataplane address or from a loopback address because the dataplane has no workload identity", "dataplane", proxy.Id.String())
+		return listener.Build()
+	}
+
+	return listener.
+		Configure(envoy_listeners.FilterChain(
+			envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).Configure(
+				envoy_listeners.DownstreamTlsContext(downstreamTLS),
+				envoy_listeners.StaticEndpoints(pc.IPv6Enabled, pc.ListenerName, pc.staticEndpoint()),
+			),
+		)).
+		Build()
+}
+
 func (pc *PrometheusConfigurer) unsecuredListener(proxy *core_xds.Proxy) (envoy_common.NamedResource, error) {
-	return envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, pc.EndpointAddress, pc.Backend.Port, core_xds.SocketAddressProtocolTCP, proxy.Metadata.HasFeature(xds_types.FeatureReusePort)).
+	return envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, pc.EndpointAddress, pc.Backend.Port, core_xds.SocketAddressProtocolTCP).
 		WithOverwriteName(pc.ListenerName).
 		Configure(envoy_listeners.StatPrefix(pc.StatPrefix)).
 		Configure(envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
@@ -90,7 +121,7 @@ func (pc *PrometheusConfigurer) unsecuredListener(proxy *core_xds.Proxy) (envoy_
 }
 
 func (pc *PrometheusConfigurer) baseSecuredListenerBuilder(proxy *core_xds.Proxy, match envoy_listeners.FilterChainBuilderOpt) *envoy_listeners.ListenerBuilder {
-	return envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, pc.EndpointAddress, pc.Backend.Port, core_xds.SocketAddressProtocolTCP, proxy.Metadata.HasFeature(xds_types.FeatureReusePort)).
+	return envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, pc.EndpointAddress, pc.Backend.Port, core_xds.SocketAddressProtocolTCP).
 		WithOverwriteName(pc.ListenerName).
 		Configure(envoy_listeners.StatPrefix(pc.StatPrefix)).
 		// generate filter chain that does not require mTLS when DP scrapes itself (for example DP next to Prometheus Server)

@@ -7,9 +7,9 @@ import (
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/naming"
-	unified_naming "github.com/kumahq/kuma/v3/pkg/core/naming/unified-naming"
 	model "github.com/kumahq/kuma/v3/pkg/core/xds"
 	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
+	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
@@ -78,7 +78,7 @@ func CreateOutboundPassthroughListener(
 		WithOverwriteName(listenerName).
 		Configure(envoy_listeners.StatPrefix(statPrefix)).
 		Configure(envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
-			Configure(envoy_listeners.TcpProxyDeprecated(listenerName, envoy_common.NewCluster(envoy_common.WithService(listenerName)))))).
+			Configure(envoy_listeners.TcpProxyDeprecated(listenerName, plugins_xds.NewClusterBuilder().WithService(listenerName).Build())))).
 		Configure(envoy_listeners.OriginalDstForwarder()).
 		Build()
 	if err != nil {
@@ -121,7 +121,7 @@ func CreateInboundPassthroughListener(
 	useStrictInboundPorts bool,
 	statPrefix string,
 ) (envoy_common.NamedResource, error) {
-	inboundListenerBuilder := envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, allIP, inboundPort, model.SocketAddressProtocolTCP, proxy.Metadata.HasFeature(xds_types.FeatureReusePort)).
+	inboundListenerBuilder := envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, allIP, inboundPort, model.SocketAddressProtocolTCP).
 		WithOverwriteName(listenerName).
 		Configure(envoy_listeners.StatPrefix(statPrefix)).
 		Configure(envoy_listeners.OriginalDstForwarder())
@@ -136,17 +136,17 @@ func CreateInboundPassthroughListener(
 			// if service doesn't have any port we don't need to expose listener
 			if inbound.Port == mesh_proto.TCPPortReserved {
 				inboundListenerBuilder.Configure(envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
-					Configure(envoy_listeners.TcpProxyDeprecated(listenerName, envoy_common.NewCluster(envoy_common.WithService(naming.ContextualNoDestinationClusterName("inbound"))))).
+					Configure(envoy_listeners.TcpProxyDeprecated(listenerName, plugins_xds.NewClusterBuilder().WithService(naming.ContextualNoDestinationClusterName("inbound")).Build())).
 					Configure(envoy_listeners.MatchDestiantionPort(inbound.Port))))
 			} else {
 				inboundListenerBuilder.Configure(envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
-					Configure(envoy_listeners.TcpProxyDeprecated(listenerName, envoy_common.NewCluster(envoy_common.WithService(listenerName)))).
+					Configure(envoy_listeners.TcpProxyDeprecated(listenerName, plugins_xds.NewClusterBuilder().WithService(listenerName).Build())).
 					Configure(envoy_listeners.MatchDestiantionPort(inbound.Port))))
 			}
 		}
 	} else {
 		inboundListenerBuilder.Configure(envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
-			Configure(envoy_listeners.TcpProxyDeprecated(listenerName, envoy_common.NewCluster(envoy_common.WithService(listenerName))))))
+			Configure(envoy_listeners.TcpProxyDeprecated(listenerName, plugins_xds.NewClusterBuilder().WithService(listenerName).Build()))))
 	}
 
 	listener, err := inboundListenerBuilder.Build()
@@ -163,29 +163,16 @@ func (TransparentProxyGenerator) generate(
 	inboundName string,
 	allIP string,
 	inPassThroughIP string,
-	unifiedNaming bool,
 ) (*model.ResourceSet, error) {
 	resources := model.NewResourceSet()
 	tpCfg := proxy.GetTransparentProxy()
 
-	var outboundPassThroughCluster envoy_common.NamedResource
-	var err error
-
-	if ctx.Mesh.Resource.Spec.IsPassthrough() {
-		outboundPassThroughCluster, err = CreateOutboundPassThroughCluster(proxy.APIVersion, outboundName)
-		if err != nil {
-			return nil, err
-		}
+	outboundPassThroughCluster, err := CreateOutboundPassThroughCluster(proxy.APIVersion, outboundName)
+	if err != nil {
+		return nil, err
 	}
 
-	outboundStatPrefix := ""
-	inboundStatPrefix := ""
-	if unifiedNaming {
-		outboundStatPrefix = outboundName
-		inboundStatPrefix = inboundName
-	}
-
-	outboundListener, err := CreateOutboundPassthroughListener(proxy, ctx, outboundName, allIP, tpCfg.Redirect.Outbound.Port.Uint32(), outboundStatPrefix)
+	outboundListener, err := CreateOutboundPassthroughListener(proxy, ctx, outboundName, allIP, tpCfg.Redirect.Outbound.Port.Uint32(), outboundName)
 	if err != nil {
 		return nil, err
 	}
@@ -195,13 +182,14 @@ func (TransparentProxyGenerator) generate(
 		return nil, err
 	}
 
+	// mirrors the MeshTLS mode resolution for the cases MeshTLS actually runs in: a
+	// proxy with a workload identity defaults to strict. A proxy without one has no
+	// strict inbound to restrict to.
 	useStrictInboundPorts := proxy.Dataplane != nil &&
-		proxy.Metadata.HasFeature(xds_types.FeatureStrictInboundPorts) &&
 		proxy.Dataplane.Spec.Networking != nil &&
-		ctx.Mesh.Resource.MTLSEnabled() &&
-		ctx.Mesh.Resource.GetEnabledCertificateAuthorityBackend().Mode == mesh_proto.CertificateAuthorityBackend_STRICT
+		proxy.WorkloadIdentity != nil
 
-	inboundListener, err := CreateInboundPassthroughListener(proxy, inboundName, allIP, tpCfg.Redirect.Inbound.Port.Uint32(), useStrictInboundPorts, inboundStatPrefix)
+	inboundListener, err := CreateInboundPassthroughListener(proxy, inboundName, allIP, tpCfg.Redirect.Inbound.Port.Uint32(), useStrictInboundPorts, inboundName)
 	if err != nil {
 		return nil, err
 	}
@@ -212,13 +200,11 @@ func (TransparentProxyGenerator) generate(
 		Resource: outboundListener,
 	})
 
-	if ctx.Mesh.Resource.Spec.IsPassthrough() {
-		resources.Add(&model.Resource{
-			Name:     outboundPassThroughCluster.GetName(),
-			Origin:   metadata.OriginTransparent,
-			Resource: outboundPassThroughCluster,
-		})
-	}
+	resources.Add(&model.Resource{
+		Name:     outboundPassThroughCluster.GetName(),
+		Origin:   metadata.OriginTransparent,
+		Resource: outboundPassThroughCluster,
+	})
 	resources.Add(&model.Resource{
 		Name:     inboundListener.GetName(),
 		Origin:   metadata.OriginTransparent,
@@ -233,29 +219,23 @@ func (TransparentProxyGenerator) generate(
 }
 
 func (tpg TransparentProxyGenerator) generateIPv4(ctx xds_context.Context, proxy *model.Proxy) (*model.ResourceSet, error) {
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, ctx.Mesh.Resource)
-	nameOrDefault := naming.GetNameOrFallbackFunc(unifiedNaming)
 	return tpg.generate(
 		ctx,
 		proxy,
-		nameOrDefault(naming.ContextualTransparentProxyName("outbound", 4), metadata.TransparentOutboundNameIPv4),
-		nameOrDefault(naming.ContextualTransparentProxyName("inbound", 4), metadata.TransparentInboundNameIPv4),
+		naming.ContextualTransparentProxyName("outbound", 4),
+		naming.ContextualTransparentProxyName("inbound", 4),
 		metadata.TransparentAllIPv4,
 		metadata.TransparentInPassThroughIPv4,
-		unifiedNaming,
 	)
 }
 
 func (tpg TransparentProxyGenerator) generateIPv6(ctx xds_context.Context, proxy *model.Proxy) (*model.ResourceSet, error) {
-	unifiedNaming := unified_naming.Enabled(proxy.Metadata, ctx.Mesh.Resource)
-	nameOrDefault := naming.GetNameOrFallbackFunc(unifiedNaming)
 	return tpg.generate(
 		ctx,
 		proxy,
-		nameOrDefault(naming.ContextualTransparentProxyName("outbound", 6), metadata.TransparentOutboundNameIPv6),
-		nameOrDefault(naming.ContextualTransparentProxyName("inbound", 6), metadata.TransparentInboundNameIPv6),
+		naming.ContextualTransparentProxyName("outbound", 6),
+		naming.ContextualTransparentProxyName("inbound", 6),
 		metadata.TransparentAllIPv6,
 		metadata.TransparentInPassThroughIPv6,
-		unifiedNaming,
 	)
 }

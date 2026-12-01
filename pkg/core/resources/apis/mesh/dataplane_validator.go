@@ -3,7 +3,6 @@ package mesh
 import (
 	"fmt"
 	"net"
-	"net/url"
 	"strings"
 
 	"github.com/asaskevich/govalidator"
@@ -42,33 +41,8 @@ func (d *DataplaneResource) Validate() error {
 		}
 	}
 
-	switch {
-	case d.Spec.IsDelegatedGateway():
-		if len(d.Spec.GetNetworking().GetInbound()) > 0 {
-			err.AddViolationAt(net.Field("inbound"),
-				"inbound cannot be defined for delegated gateways")
-		}
-
-		if len(d.Spec.GetNetworking().GetListeners()) > 0 {
-			err.AddViolationAt(net.Field("listeners"),
-				"listeners cannot be defined for delegated gateways")
-		}
-
-		err.AddErrorAt(net.Field("gateway"), validateGateway(d.Spec.GetNetworking().GetGateway()))
-		err.Add(validateNetworking(d.Spec.GetNetworking()))
-		err.Add(validateProbes(d.Spec.GetProbes()))
-
-	case d.Spec.IsBuiltinGateway():
-		err.AddViolationAt(net.Field("gateway").Field("type"), "BUILTIN gateways are no longer supported, use DELEGATED instead")
-
-	default:
-		err.Add(validateNetworking(d.Spec.GetNetworking()))
-		err.Add(validateProbes(d.Spec.GetProbes()))
-		if d.Spec.GetMetrics() != nil {
-			err.Add(validateMetricsBackend(d.Spec.GetMetrics()))
-		}
-		err.AddErrorAt(net.Field("listeners"), validateListeners(d.Spec.GetNetworking()))
-	}
+	err.Add(validateNetworking(d.Spec.GetNetworking()))
+	err.AddErrorAt(net.Field("listeners"), validateListeners(d.Spec.GetNetworking()))
 
 	return err.OrNil()
 }
@@ -85,13 +59,6 @@ func validateNetworking(networking *mesh_proto.Dataplane_Networking) validators.
 		field := path.Field("inbound").Index(i)
 		result := validateInbound(inbound, networking.Address)
 		err.AddErrorAt(field, result)
-		// Require service tag only if inbound has any tags (old setup).
-		// With InboundTagsDisabled inbounds have no tags (new setup).
-		if len(inbound.Tags) > 0 {
-			if _, exist := inbound.Tags[mesh_proto.ServiceTag]; !exist {
-				err.AddViolationAt(field.Field("tags").Key(mesh_proto.ServiceTag), `tag has to exist`)
-			}
-		}
 	}
 	for i, outbound := range networking.GetOutbound() {
 		result := validateOutbound(outbound)
@@ -99,36 +66,6 @@ func validateNetworking(networking *mesh_proto.Dataplane_Networking) validators.
 	}
 	err.AddErrorAt(path.Field("transparentProxing"), validateTransparentProxying(networking.GetTransparentProxying()))
 	return err
-}
-
-func validateProbes(probes *mesh_proto.Dataplane_Probes) validators.ValidationError {
-	if probes == nil {
-		return validators.ValidationError{}
-	}
-	var err validators.ValidationError
-	path := validators.RootedAt("probes")
-	err.Add(ValidatePort(path.Field("port"), probes.GetPort()))
-	for i, endpoint := range probes.Endpoints {
-		indexPath := path.Field("endpoints").Index(i)
-		err.Add(ValidatePort(indexPath.Field("inboundPort"), endpoint.GetInboundPort()))
-		if _, URIErr := url.ParseRequestURI(endpoint.InboundPath); URIErr != nil {
-			err.AddViolationAt(indexPath.Field("inboundPath"), `should be a valid URL Path`)
-		}
-		if _, URIErr := url.ParseRequestURI(endpoint.Path); URIErr != nil {
-			err.AddViolationAt(indexPath.Field("path"), `should be a valid URL Path`)
-		}
-	}
-	return err
-}
-
-func validateMetricsBackend(metrics *mesh_proto.MetricsBackend) validators.ValidationError {
-	var verr validators.ValidationError
-	if metrics.GetType() != mesh_proto.MetricsPrometheusType {
-		verr.AddViolationAt(validators.RootedAt("metrics").Field("type"), fmt.Sprintf("unknown backend type. Available backends: %q", mesh_proto.MetricsPrometheusType))
-	} else {
-		verr.AddErrorAt(validators.RootedAt("metrics").Field("conf"), validatePrometheusConfig(metrics.GetConf()))
-	}
-	return verr
 }
 
 func validateAddress(path validators.PathBuilder, address string) validators.ValidationError {
@@ -173,21 +110,6 @@ func validateInbound(inbound *mesh_proto.Dataplane_Networking_Inbound, dpAddress
 		}
 	}
 
-	validateProtocol := func(path validators.PathBuilder, selector map[string]string) validators.ValidationError {
-		var result validators.ValidationError
-		if value, exist := selector[mesh_proto.ProtocolTag]; exist {
-			if core_meta.ParseProtocol(value) == core_meta.ProtocolUnknown {
-				result.AddViolationAt(
-					path.Key(mesh_proto.ProtocolTag), fmt.Sprintf("tag %q has an invalid value %q. %s", mesh_proto.ProtocolTag, value, AllowedValuesHint(core_meta.SupportedProtocols.Strings()...)),
-				)
-			}
-		}
-		return result
-	}
-	result.Add(ValidateTags(validators.RootedAt("tags"), inbound.Tags, ValidateTagsOpts{
-		ExtraTagsValidators: []TagsValidatorFunc{validateProtocol},
-	}))
-
 	if inbound.Protocol != "" && core_meta.ParseProtocol(inbound.Protocol) == core_meta.ProtocolUnknown {
 		result.AddViolationAt(
 			validators.RootedAt("protocol"),
@@ -196,6 +118,11 @@ func validateInbound(inbound *mesh_proto.Dataplane_Networking_Inbound, dpAddress
 	}
 
 	result.Add(validateServiceProbe(inbound.ServiceProbe))
+	result.Add(validators.ValidateEnumDefined(
+		validators.RootedAt("state"),
+		inbound.GetState(),
+		mesh_proto.Dataplane_Networking_Inbound_State_name,
+	))
 
 	return result
 }
@@ -230,30 +157,20 @@ func validateOutbound(outbound *mesh_proto.Dataplane_Networking_Outbound) valida
 		result.AddViolation("address", "address has to be valid IP address")
 	}
 
-	switch {
-	case outbound.BackendRef != nil:
-		if _, allowed := allowedKinds[outbound.BackendRef.Kind]; !allowed {
-			result.AddViolation("backendRef.kind", fmt.Sprintf("invalid value. Available values are: %s", strings.Join(maps.SortedKeys(allowedKinds), ",")))
-		}
-		if outbound.BackendRef.Name == "" && len(outbound.BackendRef.Labels) == 0 {
-			result.AddViolation("backendRef", "either 'name' or 'labels' should be specified")
-		}
-		// for MeshExternalService the port does not matter because it's taken from endpoints
-		if outbound.BackendRef.Kind != string(common_api.MeshExternalService) {
-			result.Add(ValidatePort(validators.RootedAt("backendRef").Field("port"), outbound.BackendRef.Port))
-		}
-	case len(outbound.Tags) == 0:
-		if outbound.GetService() == "" {
-			result.AddViolationAt(validators.RootedAt("tags"), `mandatory tag "kuma.io/service" is missing`)
-		}
-	default:
-		result.Add(ValidateTags(validators.RootedAt("tags"), outbound.Tags, ValidateTagsOpts{
-			RequireService: true,
-		}))
+	if outbound.BackendRef == nil {
+		result.AddViolation("backendRef", "must be defined")
+		return result
 	}
 
-	if outbound.BackendRef != nil && (len(outbound.Tags) != 0 || outbound.GetService() != "") {
-		result.AddViolationAt(validators.RootedAt("backendRef"), "both backendRef and tags/service cannot be defined")
+	if _, allowed := allowedKinds[outbound.BackendRef.Kind]; !allowed {
+		result.AddViolation("backendRef.kind", fmt.Sprintf("invalid value. Available values are: %s", strings.Join(maps.SortedKeys(allowedKinds), ",")))
+	}
+	if outbound.BackendRef.Name == "" && len(outbound.BackendRef.Labels) == 0 {
+		result.AddViolation("backendRef", "either 'name' or 'labels' should be specified")
+	}
+	// for MeshExternalService the port does not matter because it's taken from endpoints
+	if outbound.BackendRef.Kind != string(common_api.MeshExternalService) {
+		result.Add(ValidatePort(validators.RootedAt("backendRef").Field("port"), outbound.BackendRef.Port))
 	}
 
 	return result
@@ -269,17 +186,8 @@ func validateTransparentProxying(tp *mesh_proto.Dataplane_Networking_Transparent
 			default:
 				result.AddViolationAt(path.Index(i).Field("kind"), fmt.Sprintf("invalid value. Available values are: %s", strings.Join(maps.SortedKeys(allowedKinds), ",")))
 			}
-			if backendRef.Name != "" {
-				result.AddErrorAt(path.Index(i).Field("name"), validateIdentifier(backendRef.Name, identifierRegexp, identifierErrMsg))
-			}
-			if backendRef.Name == "" && backendRef.Namespace == "" && len(backendRef.Labels) == 0 {
-				result.AddViolationAt(path.Index(i).Field("name"), "name or labels are required")
-			}
-			if backendRef.Name == "" && backendRef.Namespace != "" {
-				result.AddViolationAt(path.Index(i).Field("name"), "name is required, when namespace is defined")
-			}
-			if (backendRef.Name != "" || backendRef.Namespace != "") && len(backendRef.Labels) > 0 {
-				result.AddViolationAt(path.Index(i).Field("labels"), "labels cannot be defined when name is specified")
+			if len(backendRef.Labels) == 0 && backendRef.Port != nil {
+				result.AddViolationAt(path.Index(i).Field("port"), "must not be set when labels are empty")
 			}
 		}
 	}
@@ -306,6 +214,16 @@ func validateListeners(networking *mesh_proto.Dataplane_Networking) validators.V
 		if l.GetType() == mesh_proto.Dataplane_Networking_Listener_Unspecified {
 			result.AddViolationAt(indexPath.Field("type"), "type must be ZoneIngress or ZoneEgress")
 		}
+		result.Add(validators.ValidateEnumDefined(
+			indexPath.Field("type"),
+			l.GetType(),
+			mesh_proto.Dataplane_Networking_Listener_Type_name,
+		))
+		result.Add(validators.ValidateEnumDefined(
+			indexPath.Field("state"),
+			l.GetState(),
+			mesh_proto.Dataplane_Networking_Listener_State_name,
+		))
 		result.Add(validateAddress(indexPath, l.GetAddress()))
 		result.Add(ValidatePort(indexPath.Field("port"), l.GetPort()))
 
@@ -341,27 +259,6 @@ func validateListeners(networking *mesh_proto.Dataplane_Networking) validators.V
 			}
 		}
 	}
-
-	return result
-}
-
-func validateGateway(gateway *mesh_proto.Dataplane_Networking_Gateway) validators.ValidationError {
-	var result validators.ValidationError
-
-	validateProtocol := func(path validators.PathBuilder, selector map[string]string) validators.ValidationError {
-		var result validators.ValidationError
-		if protocol, exist := selector[mesh_proto.ProtocolTag]; exist {
-			if core_meta.ParseProtocol(protocol) != core_meta.ProtocolTCP {
-				result.AddViolationAt(path.Key(mesh_proto.ProtocolTag), fmt.Sprintf(`other values than tcp are not allowed, provided value %q`, protocol))
-			}
-		}
-		return result
-	}
-	result.Add(ValidateTags(validators.RootedAt("tags"), gateway.Tags, ValidateTagsOpts{
-		RequireService:      true,
-		ExtraTagsValidators: []TagsValidatorFunc{validateProtocol},
-	}),
-	)
 
 	return result
 }

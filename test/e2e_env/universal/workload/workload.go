@@ -22,7 +22,6 @@ func Workload() {
 	BeforeAll(func() {
 		err := NewClusterSetup().
 			Install(MeshUniversal(mesh)).
-			Install(MeshTrafficPermissionAllowAllUniversal(mesh)).
 			Setup(universal.Cluster)
 		Expect(err).ToNot(HaveOccurred())
 	})
@@ -52,7 +51,7 @@ networking:
   inbound:
   - port: 80
     tags:
-      kuma.io/service: test-service
+      kuma.io/display-name: test-service
       kuma.io/protocol: http
 labels:
   kuma.io/workload: auto-workload
@@ -77,7 +76,7 @@ networking:
   inbound:
   - port: 80
     tags:
-      kuma.io/service: manual-service
+      kuma.io/display-name: manual-service
       kuma.io/protocol: http
 labels:
   kuma.io/workload: shared-workload
@@ -91,7 +90,7 @@ networking:
   inbound:
   - port: 80
     tags:
-      kuma.io/service: manual-service
+      kuma.io/display-name: manual-service
       kuma.io/protocol: http
 labels:
   kuma.io/workload: shared-workload
@@ -145,6 +144,7 @@ spec:
 			WithArgs([]string{"echo", "--instance", "test-v1"}),
 			WithServiceName("test-server"),
 			WithAppLabel("test-server"),
+			WithoutWorkloadLabel(),
 		)(universal.Cluster)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -183,9 +183,7 @@ spec:
 			WithArgs([]string{"echo", "--instance", "backend-v1"}),
 			WithServiceName("backend"),
 			WithAppLabel("backend"),
-			WithAppendDataplaneYaml(`
-labels:
-  kuma.io/workload: my-workload`),
+			WithWorkload("my-workload"),
 		)(universal.Cluster)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -210,7 +208,7 @@ spec:
         app: api
   spiffeID:
     trustDomain: "mesh.local"
-    path: "/ns/default/sa/{{ label \"kuma.io/service\" }}"
+    path: "/ns/default/sa/{{ label \"kuma.io/display-name\" }}"
   provider:
     type: Bundled
     bundled:
@@ -261,9 +259,7 @@ spec:
 			WithArgs([]string{"echo", "--instance", "v1"}),
 			WithServiceName(appName1),
 			WithAppLabel(appName1),
-			WithAppendDataplaneYaml(fmt.Sprintf(`
-labels:
-  kuma.io/workload: %s`, workloadName)),
+			WithWorkload(workloadName),
 		)(universal.Cluster)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -279,9 +275,7 @@ labels:
 			WithArgs([]string{"echo", "--instance", "v2"}),
 			WithServiceName(appName2),
 			WithAppLabel(appName2),
-			WithAppendDataplaneYaml(fmt.Sprintf(`
-labels:
-  kuma.io/workload: %s`, workloadName)),
+			WithWorkload(workloadName),
 		)(universal.Cluster)
 		Expect(err).ToNot(HaveOccurred())
 

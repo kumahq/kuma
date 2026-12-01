@@ -64,14 +64,10 @@ func gatherAllListeners(listeners Listeners) []*envoy_listener.Listener {
 	for _, listener := range listeners.Outbound {
 		add(listener)
 	}
-	add(listeners.Egress)
 	for _, listener := range listeners.ZoneIngress {
 		add(listener)
 	}
 	for _, listener := range listeners.ZoneEgress {
-		add(listener)
-	}
-	for _, listener := range listeners.Gateway {
 		add(listener)
 	}
 	add(listeners.Ipv4Passthrough)
@@ -104,9 +100,6 @@ func gatherAllClusters(clusters Clusters) map[string]*envoy_cluster.Cluster {
 		for _, cluster := range splitClusters {
 			add(cluster)
 		}
-	}
-	for _, cluster := range clusters.Gateway {
-		add(cluster)
 	}
 	for _, cluster := range clusters.Egress {
 		add(cluster)

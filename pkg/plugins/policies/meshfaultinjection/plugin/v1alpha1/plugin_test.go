@@ -18,6 +18,7 @@ import (
 	core_rules "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/common"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/inbound"
+	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshfaultinjection/api/v1alpha1"
 	plugin "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshfaultinjection/plugin/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/test"
@@ -30,11 +31,15 @@ import (
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	"github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
-	envoy_names "github.com/kumahq/kuma/v3/pkg/xds/envoy/names"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
 var _ = Describe("MeshFaultInjection", func() {
+	// inbounds are named the way InboundProxyGenerator names them: the
+	// contextual name of the Dataplane section, here the inbound port
+	inboundName17777 := naming.MustContextualInboundName(core_mesh.NewDataplaneResource(), uint32(17777))
+	inboundName17778 := naming.MustContextualInboundName(core_mesh.NewDataplaneResource(), uint32(17778))
+
 	type sidecarTestCase struct {
 		resources         []*core_xds.Resource
 		policies          core_rules.FromRules
@@ -75,14 +80,14 @@ var _ = Describe("MeshFaultInjection", func() {
 						WithAddress("127.0.0.1").
 						AddInbound(
 							builders.Inbound().
-								WithTags(map[string]string{mesh_proto.ProtocolTag: "http"}).
+								WithProtocol("http").
 								WithAddress("127.0.0.1").
 								WithPort(17777).
 								WithService("backend"),
 						).
 						AddInbound(
 							builders.Inbound().
-								WithTags(map[string]string{mesh_proto.ProtocolTag: "tcp"}).
+								WithProtocol("tcp").
 								WithAddress("127.0.0.1").
 								WithPort(17778).
 								WithService("frontend"),
@@ -104,33 +109,28 @@ var _ = Describe("MeshFaultInjection", func() {
 		Entry("basic listener: 2 inbounds one http and second tcp, rules api", sidecarTestCase{
 			resources: []*core_xds.Resource{
 				{
-					Name:   "inbound:127.0.0.1:17777",
+					Name:   inboundName17777,
 					Origin: metadata.OriginInbound,
-					Resource: listeners.NewInboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", 17777, core_xds.SocketAddressProtocolTCP, true).
+					Resource: listeners.NewListenerBuilder(envoy_common.APIV3, inboundName17777).
+						Configure(listeners.InboundListener("127.0.0.1", 17777, core_xds.SocketAddressProtocolTCP)).
 						Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-							Configure(listeners.HttpConnectionManager("127.0.0.1:17777", false, nil, true)).
+							Configure(listeners.HttpConnectionManager(inboundName17777, false, nil, true)).
 							Configure(
-								listeners.HttpInboundRoutes(
-									envoy_names.GetInboundRouteName("backend"),
-									"backend",
-									envoy_common.Routes{
-										{
-											Clusters: []envoy_common.Cluster{envoy_common.NewCluster(
-												envoy_common.WithService("backend"),
-												envoy_common.WithWeight(100),
-											)},
-										},
-									},
+								listeners.HttpInboundRoute(
+									inboundName17777,
+									inboundName17777,
+									plugins_xds.NewClusterBuilder().WithName(inboundName17777).Build(),
 								),
 							),
 						)).MustBuild(),
 				},
 				{
-					Name:   "inbound:127.0.0.1:17778",
+					Name:   inboundName17778,
 					Origin: metadata.OriginInbound,
-					Resource: listeners.NewInboundListenerBuilder(envoy_common.APIV3, "127.0.0.1", 17778, core_xds.SocketAddressProtocolTCP, true).
+					Resource: listeners.NewListenerBuilder(envoy_common.APIV3, inboundName17778).
+						Configure(listeners.InboundListener("127.0.0.1", 17778, core_xds.SocketAddressProtocolTCP)).
 						Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy_common.APIV3, envoy_common.AnonymousResource).
-							Configure(listeners.TcpProxyDeprecated("127.0.0.1:17778", envoy_common.NewCluster(envoy_common.WithName("frontend")))),
+							Configure(listeners.TcpProxyDeprecated(inboundName17778, plugins_xds.NewClusterBuilder().WithName(inboundName17778).Build())),
 						)).MustBuild(),
 				},
 			},
@@ -209,7 +209,7 @@ var _ = Describe("MeshFaultInjection", func() {
 			Name:   name,
 			Origin: metadata.OriginEgress,
 			Resource: listeners.NewListenerBuilder(envoy_common.APIV3, name).
-				Configure(listeners.InboundListener("10.20.30.40", 10002, core_xds.SocketAddressProtocolTCP, true)).
+				Configure(listeners.InboundListener("10.20.30.40", 10002, core_xds.SocketAddressProtocolTCP)).
 				Configure(listeners.FilterChain(listeners.NewFilterChainBuilder(envoy_common.APIV3, "mes-http").
 					Configure(listeners.MatchTransportProtocol("tls")).
 					Configure(listeners.MatchServerNames("sni.extsvc.default.zone-1.aws-aurora.8443")).

@@ -1,7 +1,6 @@
 package xds
 
 import (
-	"fmt"
 	"strconv"
 
 	envoy_accesslog "github.com/envoyproxy/go-control-plane/envoy/config/accesslog/v3"
@@ -14,7 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
-	motb_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshopentelemetrybackend/api/v1alpha1"
 	core_system_names "github.com/kumahq/kuma/v3/pkg/core/system_names"
 	"github.com/kumahq/kuma/v3/pkg/core/validators"
 	"github.com/kumahq/kuma/v3/pkg/core/xds"
@@ -98,9 +96,7 @@ func BaseAccessLogBuilder(
 // endpoints and accumulate pipe backends during access log configuration.
 type OtelPipeResolver struct {
 	Resources        xds_context.Resources
-	NodeHostIP       string
 	OtelEnvInventory *xds.OtelBootstrapInventory
-	Enabled          bool
 	WorkDir          string
 	backends         map[string]xds.OtelPipeBackend
 }
@@ -110,39 +106,30 @@ func (r *OtelPipeResolver) PipeBackends() map[string]xds.OtelPipeBackend {
 }
 
 type EndpointAccumulator struct {
-	endpoints             map[LoggingEndpoint]int
-	latest                int
-	UnifiedResourceNaming bool
-	OtelPipe              *OtelPipeResolver
+	endpoints map[LoggingEndpoint]int
+	latest    int
+	OtelPipe  *OtelPipeResolver
 }
 
 type endpointClusterName string
 
 func (acc *EndpointAccumulator) ClusterForEndpoint(endpoint LoggingEndpoint) endpointClusterName {
-	ind, found := acc.endpoints[endpoint]
-	if !found {
-		ind = acc.latest
+	if _, found := acc.endpoints[endpoint]; !found {
 		if acc.endpoints == nil {
 			acc.endpoints = map[LoggingEndpoint]int{}
 		}
-		acc.endpoints[endpoint] = ind
+		acc.endpoints[endpoint] = acc.latest
 		acc.latest += 1
 	}
 
-	getNameOrDefault := core_system_names.GetNameOrDefault(acc.UnifiedResourceNaming)
-	var name string
 	if endpoint.SocketPath != "" {
-		name = getNameOrDefault(
-			core_system_names.AsSystemName("meshaccesslog_otel_"+core_system_names.CleanName(endpoint.BackendName)),
-			fmt.Sprintf("meshaccesslog:opentelemetry:%d", ind),
-		)
-	} else {
-		name = getNameOrDefault(
-			core_system_names.AsSystemName("meshaccesslog_"+core_system_names.CleanName(endpoint.Address+"-"+strconv.Itoa(int(endpoint.Port)))),
-			fmt.Sprintf("meshaccesslog:opentelemetry:%d", ind),
+		return endpointClusterName(
+			core_system_names.AsSystemName("meshaccesslog_otel_" + core_system_names.CleanName(endpoint.BackendName)),
 		)
 	}
-	return endpointClusterName(name)
+	return endpointClusterName(
+		core_system_names.AsSystemName("meshaccesslog_" + core_system_names.CleanName(endpoint.Address+"-"+strconv.Itoa(int(endpoint.Port)))),
+	)
 }
 
 func resolveOtelLoggingEndpoint(otelBackend *api.OtelBackend, acc *EndpointAccumulator) *LoggingEndpoint {
@@ -162,23 +149,15 @@ func resolveOtelLoggingEndpoint(otelBackend *api.OtelBackend, acc *EndpointAccum
 		return nil
 	}
 
-	if otelBackend.BackendRef != nil && pipe.Enabled {
-		if pipe.backends == nil {
-			pipe.backends = map[string]xds.OtelPipeBackend{}
-		}
-		base := policies_xds.BuildResolvedPipeBackend(pipe.WorkDir, resolved)
-		pipe.backends[resolved.Name] = base
-		return &LoggingEndpoint{
-			SocketPath:  base.SocketPath,
-			BackendName: resolved.Name,
-			UseHTTP2:    true, // Envoy→kuma-dp leg is always gRPC
-		}
+	if pipe.backends == nil {
+		pipe.backends = map[string]xds.OtelPipeBackend{}
 	}
-
+	base := policies_xds.BuildResolvedPipeBackend(pipe.WorkDir, resolved)
+	pipe.backends[resolved.Name] = base
 	return &LoggingEndpoint{
-		Address:  policies_xds.ResolveAddressForDirectExport(resolved.Endpoint.Target, pipe.NodeHostIP),
-		Port:     resolved.Endpoint.Port,
-		UseHTTP2: resolved.Protocol != motb_api.ProtocolHTTP,
+		SocketPath:  base.SocketPath,
+		BackendName: resolved.Name,
+		UseHTTP2:    true, // Envoy->kuma-dp leg is always gRPC
 	}
 }
 

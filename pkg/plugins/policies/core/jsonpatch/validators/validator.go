@@ -105,22 +105,14 @@ func validateValueOpAddReplace(value json.RawMessage) validators.ValidationError
 	return validators.OK()
 }
 
-func validatePath(path *string, op string) validators.ValidationError {
+func validatePath(path string, op string) validators.ValidationError {
 	var err validators.ValidationError
 
-	if path == nil {
-		err.AddViolationAt(validators.Root(), validators.MustBeDefined)
-	} else if (*path == "" || *path == "/") && op == "remove" {
+	if path == "" {
+		err.AddViolationAt(validators.Root(), validators.MustNotBeEmpty)
+	} else if path == "/" && op == "remove" {
 		err.AddViolationAt(validators.Root(), "root path cannot be removed")
 	}
 
 	return err
-}
-
-// TopLevelTargetRefDeprecations used to warn about MeshService, MeshServiceSubset,
-// MeshSubset, MeshGateway, and MeshHTTPRoute as top-level targetRef kinds. Those kinds
-// are now rejected outright by top-level targetRef validation, so there is nothing left
-// to deprecate for them.
-func TopLevelTargetRefDeprecations(_ *common_api.TargetRef) []string {
-	return nil
 }

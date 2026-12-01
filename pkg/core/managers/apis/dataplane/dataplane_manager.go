@@ -12,7 +12,6 @@ import (
 	core_manager "github.com/kumahq/kuma/v3/pkg/core/resources/manager"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	core_store "github.com/kumahq/kuma/v3/pkg/core/resources/store"
-	"github.com/kumahq/kuma/v3/pkg/core/resources/validator"
 )
 
 func NewDataplaneManager(
@@ -26,9 +25,7 @@ func NewDataplaneManager(
 	return &dataplaneManager{
 		ResourceManager: core_manager.NewResourceManager(store),
 		store:           store,
-		zone:            zone,
-		mode:            mode,
-		isK8s:           isK8s,
+		cp:              resource_labels.ControlPlane{Mode: mode, Zone: zone, IsK8s: isK8s},
 		systemNamespace: systemNamespace,
 		validator:       validator,
 	}
@@ -37,17 +34,12 @@ func NewDataplaneManager(
 type dataplaneManager struct {
 	core_manager.ResourceManager
 	store           core_store.ResourceStore
-	zone            string
-	mode            string
-	isK8s           bool
+	cp              resource_labels.ControlPlane
 	systemNamespace string
 	validator       Validator
 }
 
 func (m *dataplaneManager) Create(ctx context.Context, resource core_model.Resource, fs ...core_store.CreateOptionsFunc) error {
-	if err := validator.Validate(resource); err != nil {
-		return err
-	}
 	dp, err := m.dataplane(resource)
 	if err != nil {
 		return err
@@ -60,24 +52,28 @@ func (m *dataplaneManager) Create(ctx context.Context, resource core_model.Resou
 		return core_manager.MeshNotFound(opts.Mesh)
 	}
 
-	m.setInboundsClusterTag(dp)
-	m.setGatewayClusterTag(dp)
 	m.setHealth(dp)
-	labels, err := resource_labels.Compute(
-		resource.Descriptor(),
-		resource.GetSpec(),
-		opts.Labels,
-		opts.Mesh,
-		opts.Name,
-		resource_labels.WithNamespace(resource_labels.UnsetNamespace),
-		resource_labels.WithMode(m.mode),
-		resource_labels.WithK8s(m.isK8s),
-		resource_labels.WithZone(m.zone),
-	)
+	if err := dp.Default(); err != nil {
+		return err
+	}
+	labels, err := resource_labels.Compute(resource_labels.Write{
+		Descriptor:  resource.Descriptor(),
+		Spec:        resource.GetSpec(),
+		Namespace:   resource_labels.UnsetNamespace,
+		Mesh:        opts.Mesh,
+		DisplayName: opts.Name,
+		Labels:      opts.Labels,
+	}, m.cp)
 	if err != nil {
 		return err
 	}
 	fs = append(fs, core_store.CreateWithLabels(labels))
+
+	// Validate against the computed labels: the resource itself does not carry
+	// them yet.
+	if err := core_manager.ValidateWithLabels(resource, labels); err != nil {
+		return err
+	}
 
 	key := core_model.ResourceKey{
 		Mesh: opts.Mesh,
@@ -101,21 +97,19 @@ func (m *dataplaneManager) Update(ctx context.Context, resource core_model.Resou
 		return core_manager.MeshNotFound(resource.GetMeta().GetMesh())
 	}
 
-	m.setInboundsClusterTag(dp)
-	m.setGatewayClusterTag(dp)
+	if err := dp.Default(); err != nil {
+		return err
+	}
 
 	opts := core_store.NewUpdateOptions(fs...)
-	labels, err := resource_labels.Compute(
-		resource.Descriptor(),
-		resource.GetSpec(),
-		opts.Labels,
-		resource.GetMeta().GetMesh(),
-		resource.GetMeta().GetName(),
-		resource_labels.WithNamespace(resource_labels.GetNamespace(resource.GetMeta(), m.systemNamespace)),
-		resource_labels.WithMode(m.mode),
-		resource_labels.WithK8s(m.isK8s),
-		resource_labels.WithZone(m.zone),
-	)
+	labels, err := resource_labels.Compute(resource_labels.Write{
+		Descriptor:  resource.Descriptor(),
+		Spec:        resource.GetSpec(),
+		Namespace:   resource_labels.GetNamespace(resource.GetMeta(), m.systemNamespace),
+		Mesh:        resource.GetMeta().GetMesh(),
+		DisplayName: resource.GetMeta().GetName(),
+		Labels:      opts.Labels,
+	}, m.cp)
 	if err != nil {
 		return err
 	}
@@ -133,29 +127,6 @@ func (m *dataplaneManager) dataplane(resource core_model.Resource) (*core_mesh.D
 		return nil, errors.Errorf("invalid resource type: expected=%T, got=%T", (*core_mesh.DataplaneResource)(nil), resource)
 	}
 	return dp, nil
-}
-
-func (m *dataplaneManager) setInboundsClusterTag(dp *core_mesh.DataplaneResource) {
-	if m.zone == "" || dp.Spec.Networking == nil {
-		return
-	}
-
-	for _, inbound := range dp.Spec.Networking.Inbound {
-		if len(inbound.Tags) == 0 {
-			continue
-		}
-		inbound.Tags[mesh_proto.ZoneTag] = m.zone
-	}
-}
-
-func (m *dataplaneManager) setGatewayClusterTag(dp *core_mesh.DataplaneResource) {
-	if m.zone == "" || dp.Spec.GetNetworking().GetGateway() == nil {
-		return
-	}
-	if dp.Spec.Networking.Gateway.Tags == nil {
-		dp.Spec.Networking.Gateway.Tags = make(map[string]string)
-	}
-	dp.Spec.Networking.Gateway.Tags[mesh_proto.ZoneTag] = m.zone
 }
 
 func (m *dataplaneManager) setHealth(dp *core_mesh.DataplaneResource) {

@@ -16,10 +16,10 @@ import (
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
+	"github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
 	"github.com/kumahq/kuma/v3/pkg/core/user"
 	"github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	v3 "github.com/kumahq/kuma/v3/pkg/hds/v3"
 	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
 	"github.com/kumahq/kuma/v3/pkg/util/net"
@@ -59,16 +59,17 @@ func (g *SnapshotGenerator) GenerateSnapshot(ctx context.Context, node *envoy_co
 		return nil, err
 	}
 
-	// TODO(unified-resource-naming): adjust when legacy naming is removed
-	md := xds.DataplaneMetadataFromXdsMetadata(node.Metadata)
-	unifiedNamingEnabled := md.HasFeature(xds_types.FeatureUnifiedResourceNaming)
-	clusterName := names.GetEnvoyAdminClusterName()
-	if unifiedNamingEnabled {
-		clusterName = system_names.SystemResourceNameEnvoyAdmin
+	meshResource := mesh.NewMeshResource()
+	if err := g.readOnlyResourceManager.Get(ctx, meshResource, store.GetByKey(proxyId.ToResourceKey().Mesh, model.NoMesh)); err != nil {
+		if !store.IsNotFound(err) {
+			return nil, err
+		}
 	}
 
+	md := xds.DataplaneMetadataFromXdsMetadata(node.Metadata)
+
 	healthChecks := []*envoy_service_health.ClusterHealthCheck{
-		g.envoyHealthCheck(dp.AdminPort(g.defaultAdminPort), md.GetAdminSocketPath(), clusterName),
+		g.envoyHealthCheck(dp.AdminPort(g.defaultAdminPort), md.GetAdminSocketPath(), system_names.SystemResourceNameEnvoyAdmin),
 	}
 
 	for _, inbound := range dp.Spec.GetNetworking().GetInbound() {

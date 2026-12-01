@@ -9,8 +9,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
-	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
-	"github.com/kumahq/kuma/v3/api/system/v1alpha1"
 	kumactl_cmd "github.com/kumahq/kuma/v3/app/kumactl/pkg/cmd"
 	"github.com/kumahq/kuma/v3/app/kumactl/pkg/output"
 	"github.com/kumahq/kuma/v3/app/kumactl/pkg/output/printers"
@@ -18,10 +16,10 @@ import (
 	"github.com/kumahq/kuma/v3/app/kumactl/pkg/output/yaml"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	core_system "github.com/kumahq/kuma/v3/pkg/core/resources/apis/system"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
-	"github.com/kumahq/kuma/v3/pkg/plugins/ca/provided/config"
-	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
+	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
 )
 
 type exportContext struct {
@@ -46,12 +44,22 @@ const (
 )
 
 var excludedLabelsPerProfile = map[string]map[string]struct{}{
-	profileFederation: {
-		mesh_proto.ResourceOriginLabel: struct{}{},
-	},
-	profileFederationWithPolicies: {
-		mesh_proto.ResourceOriginLabel: struct{}{},
-	},
+	profileFederation:             federationExcludedLabels(),
+	profileFederationWithPolicies: federationExcludedLabels(),
+}
+
+// A federation export is applied to the global control plane, which rejects a
+// control-plane-owned label whose value differs from the one it computes itself, so
+// they go before the resource leaves the zone. The mesh label stays: on Kubernetes it
+// is what places a policy in its mesh, and the global computes the same value from it.
+func federationExcludedLabels() map[string]struct{} {
+	excluded := map[string]struct{}{}
+	for _, key := range resource_labels.ControlPlaneOwned() {
+		if key != metadata.KumaMeshLabel {
+			excluded[key] = struct{}{}
+		}
+	}
+	return excluded
 }
 
 var allProfiles = []string{
@@ -120,12 +128,6 @@ $ kumactl export --profile federation --format universal > policies.yaml
 					for _, res := range list.GetItems() {
 						switch resDesc.Name {
 						case core_mesh.MeshType:
-							mesh := res.(*core_mesh.MeshResource)
-							mesh.Spec.SkipCreatingInitialPolicies = []string{"*"}
-							err := changeBuiltinBackendsToProvided(mesh)
-							if err != nil {
-								return nil
-							}
 							meshResource = append(meshResource, res)
 							continue
 						case core_system.GlobalSecretType:
@@ -187,7 +189,6 @@ $ kumactl export --profile federation --format universal > policies.yaml
 					}
 
 					cleanKubeObject(obj)
-					// we don't want to export `kuma.io/origin: zone` in federation since the point is to import in global
 					removeExcludedLabels(excludedLabelsPerProfile[ctx.args.profile], obj)
 					if res.Descriptor().Name == core_mesh.MeshType {
 						// only for the mesh we edit object by changing mtls backend from builtin to provided and adding skip initial resources
@@ -276,36 +277,6 @@ func removeExcludedLabels(excludedLabels map[string]struct{}, obj map[string]any
 	}
 }
 
-func changeBuiltinBackendsToProvided(res *core_mesh.MeshResource) error {
-	if res.Spec.Mtls != nil {
-		for _, backend := range res.Spec.Mtls.GetBackends() {
-			if backend.Type != "builtin" {
-				continue
-			}
-			cfg := &config.ProvidedCertificateAuthorityConfig{}
-			cfg.Cert = &v1alpha1.DataSource{
-				Type: &v1alpha1.DataSource_Secret{
-					Secret: core_system.BuiltinCertSecretName(res.Meta.GetName(), backend.Name),
-				},
-			}
-			cfg.Key = &v1alpha1.DataSource{
-				Type: &v1alpha1.DataSource_Secret{
-					Secret: core_system.BuiltinKeySecretName(res.Meta.GetName(), backend.Name),
-				},
-			}
-			conf, err := util_proto.ToStruct(cfg)
-			if err != nil {
-				return err
-			}
-			backend.Type = "provided"
-			backend.Conf = conf
-			// we want to create secrets at any time
-			res.Spec.Mtls.SkipValidation = true
-		}
-	}
-	return nil
-}
-
 func resourcesTypesToDump(cmd *cobra.Command, ectx *exportContext) ([]model.ResourceTypeDescriptor, error) {
 	client, err := ectx.CurrentResourcesListClient()
 	if err != nil {
@@ -332,7 +303,7 @@ func resourcesTypesToDump(cmd *cobra.Command, ectx *exportContext) ([]model.Reso
 			if !res.IncludeInFederation { // base decision on `IncludeInFederation` field
 				continue
 			}
-			if res.Policy != nil && res.Policy.IsTargetRef { // do not include new policies
+			if res.Policy != nil { // do not include policies
 				continue
 			}
 		case profileFederationWithPolicies:

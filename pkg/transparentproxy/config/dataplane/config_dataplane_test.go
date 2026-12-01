@@ -4,49 +4,50 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	tproxy_config "github.com/kumahq/kuma/v3/pkg/transparentproxy/config"
 	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
 )
 
 type dummyMeta struct {
-	tproxy_dp.DataplaneConfig
-	features map[string]bool
-	dnsPort  uint32
+	transparentProxy *tproxy_dp.DataplaneConfig
+	dnsPort          uint32
+	ipv6Enabled      bool
 }
 
-func (d *dummyMeta) GetTransparentProxy() *tproxy_dp.DataplaneConfig { return &d.DataplaneConfig }
-
-func (d *dummyMeta) HasFeature(f string) bool { return d.features[f] }
+func (d *dummyMeta) GetTransparentProxy() *tproxy_dp.DataplaneConfig { return d.transparentProxy }
 
 func (d *dummyMeta) GetDNSPort() uint32 { return d.dnsPort }
 
+func (d *dummyMeta) GetIPv6Enabled() bool { return d.ipv6Enabled }
+
 type dummyDP struct {
-	tproxy_dp.DataplaneConfig
-	address string
+	address          string
+	transparentProxy *tproxy_dp.DataplaneConfig
 }
 
-func (d *dummyDP) GetTransparentProxy() *tproxy_dp.DataplaneConfig { return &d.DataplaneConfig }
-
 func (d *dummyDP) GetAddress() string { return d.address }
+
+func (d *dummyDP) GetLegacyTransparentProxy() *tproxy_dp.DataplaneConfig {
+	return d.transparentProxy
+}
 
 var _ = Describe("DataplaneConfig functions", func() {
 	Describe("Enabled", func() {
 		It("should return true if IPv4 and redirect is enabled", func() {
 			// given
-			dp := &dummyDP{
-				DataplaneConfig: tproxy_dp.DataplaneConfig{
+			dp := &dummyDP{address: "192.0.2.1"}
+			meta := &dummyMeta{
+				transparentProxy: &tproxy_dp.DataplaneConfig{
 					IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
 					Redirect: tproxy_dp.DataplaneRedirect{
 						Inbound:  tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
 						Outbound: tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
 					},
 				},
-				address: "192.0.2.1",
 			}
 
 			// when
-			cfg := tproxy_dp.GetDataplaneConfig(dp, nil)
+			cfg := tproxy_dp.GetDataplaneConfig(dp, meta)
 
 			// then
 			Expect(cfg.Enabled()).To(BeTrue())
@@ -54,19 +55,19 @@ var _ = Describe("DataplaneConfig functions", func() {
 
 		It("should return false if address is not IPv4 and mode is IPv4", func() {
 			// given
-			dp := &dummyDP{
-				DataplaneConfig: tproxy_dp.DataplaneConfig{
+			dp := &dummyDP{address: "::1"}
+			meta := &dummyMeta{
+				transparentProxy: &tproxy_dp.DataplaneConfig{
 					IPFamilyMode: tproxy_config.IPFamilyModeIPv4,
 					Redirect: tproxy_dp.DataplaneRedirect{
 						Inbound:  tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
 						Outbound: tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
 					},
 				},
-				address: "::1",
 			}
 
 			// when
-			cfg := tproxy_dp.GetDataplaneConfig(dp, nil)
+			cfg := tproxy_dp.GetDataplaneConfig(dp, meta)
 
 			// then
 			Expect(cfg.Enabled()).To(BeFalse())
@@ -76,14 +77,14 @@ var _ = Describe("DataplaneConfig functions", func() {
 	Describe("EnabledIPv6", func() {
 		It("should return true for mode not IPv4", func() {
 			// given
-			dp := &dummyDP{
-				DataplaneConfig: tproxy_dp.DataplaneConfig{
+			meta := &dummyMeta{
+				transparentProxy: &tproxy_dp.DataplaneConfig{
 					IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
 				},
 			}
 
 			// when
-			cfg := tproxy_dp.GetDataplaneConfig(dp, nil)
+			cfg := tproxy_dp.GetDataplaneConfig(nil, meta)
 
 			// then
 			Expect(cfg.EnabledIPv6()).To(BeTrue())
@@ -117,6 +118,7 @@ var _ = Describe("DataplaneConfig functions", func() {
 		It("should return fallback if nil", func() {
 			cfg := tproxy_dp.GetDataplaneConfig(nil, nil)
 			Expect(cfg).ToNot(BeNil())
+			Expect(cfg.Enabled()).To(BeFalse())
 		})
 
 		It("should use meta and dp values", func() {
@@ -124,15 +126,12 @@ var _ = Describe("DataplaneConfig functions", func() {
 			dp := &dummyDP{address: "192.0.2.100"}
 
 			meta := &dummyMeta{
-				DataplaneConfig: tproxy_dp.DataplaneConfig{
+				transparentProxy: &tproxy_dp.DataplaneConfig{
 					IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
 					Redirect: tproxy_dp.DataplaneRedirect{
 						Inbound:  tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
 						Outbound: tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
 					},
-				},
-				features: map[string]bool{
-					core_xds.FeatureTransparentProxyInDataplaneMetadata: true,
 				},
 				dnsPort: 12345,
 			}
@@ -145,25 +144,17 @@ var _ = Describe("DataplaneConfig functions", func() {
 			Expect(cfg.Enabled()).To(BeTrue())
 		})
 
-		It("should fallback to dataplane config", func() {
+		It("should return a disabled config when metadata carries no transparent proxy", func() {
 			// given
-			dp := &dummyDP{
-				DataplaneConfig: tproxy_dp.DataplaneConfig{
-					IPFamilyMode: tproxy_config.IPFamilyModeDualStack,
-					Redirect: tproxy_dp.DataplaneRedirect{
-						Inbound:  tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
-						Outbound: tproxy_dp.DatalpaneTrafficFlow{Enabled: true},
-					},
-				},
-				address: "192.0.2.50",
-			}
+			dp := &dummyDP{address: "192.0.2.50"}
+			meta := &dummyMeta{dnsPort: 12345}
 
 			// when
-			cfg := tproxy_dp.GetDataplaneConfig(dp, nil)
+			cfg := tproxy_dp.GetDataplaneConfig(dp, meta)
 
 			// then
-			Expect(cfg.Redirect.DNS.Port.Uint32()).To(Equal(uint32(0)))
-			Expect(cfg.Enabled()).To(BeTrue())
+			Expect(cfg.Redirect.DNS.Port.Uint32()).To(Equal(uint32(12345)))
+			Expect(cfg.Enabled()).To(BeFalse())
 		})
 	})
 })

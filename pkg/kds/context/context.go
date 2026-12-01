@@ -9,19 +9,20 @@ import (
 
 	"github.com/pkg/errors"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
-	system_proto "github.com/kumahq/kuma/v3/api/system/v1alpha1"
 	kuma_cp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
+	"github.com/kumahq/kuma/v3/pkg/config/multizone"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	config_manager "github.com/kumahq/kuma/v3/pkg/core/config/manager"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	hostnamegenerator_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/hostnamegenerator/api/v1alpha1"
+	meshtrust_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshtrust/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/system"
 	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
@@ -29,11 +30,11 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
 	"github.com/kumahq/kuma/v3/pkg/kds"
+	kds_auth "github.com/kumahq/kuma/v3/pkg/kds/auth"
 	"github.com/kumahq/kuma/v3/pkg/kds/hash"
+	kds_reconcile "github.com/kumahq/kuma/v3/pkg/kds/reconcile"
 	"github.com/kumahq/kuma/v3/pkg/kds/service"
 	"github.com/kumahq/kuma/v3/pkg/kds/util"
-	reconcile_v2 "github.com/kumahq/kuma/v3/pkg/kds/v2/reconcile"
-	"github.com/kumahq/kuma/v3/pkg/util/rsa"
 	"github.com/kumahq/kuma/v3/pkg/version"
 )
 
@@ -42,22 +43,44 @@ const VersionHeader = "version"
 var log = core.Log.WithName("kds")
 
 type Context struct {
-	ZoneClientCtx         context.Context
-	TypesSentByZone       []core_model.ResourceType
-	TypesSentByGlobal     []core_model.ResourceType
-	GlobalProvidedFilter  reconcile_v2.ResourceFilter
-	ZoneProvidedFilter    reconcile_v2.ResourceFilter
-	GlobalServerFiltersV2 []FilterV2
+	ZoneClientCtx        context.Context
+	TypesSentByZone      []core_model.ResourceType
+	TypesSentByGlobal    []core_model.ResourceType
+	GlobalProvidedFilter kds_reconcile.ResourceFilter
+	ZoneProvidedFilter   kds_reconcile.ResourceFilter
+	GlobalServerFilters  []Filter
 
-	GlobalResourceMapper reconcile_v2.ResourceMapper
-	ZoneResourceMapper   reconcile_v2.ResourceMapper
+	GlobalResourceMapper kds_reconcile.ResourceMapper
+	ZoneResourceMapper   kds_reconcile.ResourceMapper
 
 	EnvoyAdminRPCs           service.EnvoyAdminRPCs
 	ServerStreamInterceptors []grpc.StreamServerInterceptor
 	ServerUnaryInterceptor   []grpc.UnaryServerInterceptor
+
+	// ZoneAuthenticators authenticate every KDS RPC received by Global CP, after
+	// ServerStreamInterceptors and ServerUnaryInterceptor. Register with RegisterZoneAuthenticator.
+	ZoneAuthenticators kds_auth.Authenticators
+	// ZoneCredentials are attached to every KDS RPC sent by Zone CP. Nil sends none.
+	ZoneCredentials credentials.PerRPCCredentials
 }
 
-type FilterV2 interface {
+// RegisterZoneAuthenticator registers the authenticator of one KDS auth type. A type
+// can be registered once, so a distribution cannot replace an authenticator of another type.
+func (c *Context) RegisterZoneAuthenticator(authType multizone.KDSAuthType, authenticator kds_auth.Authenticator) error {
+	if authType == multizone.KDSAuthNone {
+		return errors.Errorf("cannot register an authenticator for %q, it disables authentication of Zone CPs", multizone.KDSAuthNone)
+	}
+	if _, ok := c.ZoneAuthenticators[authType]; ok {
+		return errors.Errorf("authenticator for KDS auth type %q is already registered", authType)
+	}
+	if c.ZoneAuthenticators == nil {
+		c.ZoneAuthenticators = kds_auth.Authenticators{}
+	}
+	c.ZoneAuthenticators[authType] = authenticator
+	return nil
+}
+
+type Filter interface {
 	InterceptServerStream(stream grpc.ServerStream) error
 	InterceptClientStream(stream grpc.ClientStream) error
 }
@@ -69,34 +92,28 @@ var KDSSyncedConfigs = map[string]struct{}{
 
 func DefaultContext(
 	ctx context.Context,
-	manager manager.ResourceManager,
+	manager manager.ReadOnlyResourceManager,
 	cfg kuma_cp.Config,
 ) *Context {
-	globalMappers := []reconcile_v2.ResourceMapper{
+	globalMappers := []kds_reconcile.ResourceMapper{
 		UpdateResourceMeta(
 			util.WithLabel(mesh_proto.ResourceOriginLabel, string(mesh_proto.GlobalResourceOrigin)),
 			util.WithoutLabelPrefixes(cfg.Multizone.Global.KDS.Labels.SkipPrefixes...),
 		),
-		reconcile_v2.If(
-			reconcile_v2.And(
-				reconcile_v2.TypeIs(system.GlobalSecretType),
-				reconcile_v2.NameHasPrefix(system.ZoneTokenSigningKeyPrefix),
-			),
-			MapZoneTokenSigningKeyGlobalToPublicKey),
-		reconcile_v2.If(
-			reconcile_v2.IsKubernetes(cfg.Store.Type),
+		kds_reconcile.If(
+			kds_reconcile.IsKubernetes(cfg.Store.Type),
 			RemoveK8sSystemNamespaceSuffixMapper(cfg.Store.Kubernetes.SystemNamespace)),
-		reconcile_v2.If(
+		kds_reconcile.If(
 			// we don't want status field from global to be synced to the zone
-			reconcile_v2.HasStatus,
+			kds_reconcile.HasStatus,
 			RemoveStatus()),
-		reconcile_v2.If(func(resource core_model.Resource) bool {
+		kds_reconcile.If(func(resource core_model.Resource) bool {
 			// There's a handful of resource types for which we keep the name unchanged
 			return !resource.Descriptor().SkipKDSHash
 		}, HashSuffixMapper(true, mesh_proto.ZoneTag, mesh_proto.KubeNamespaceTag)),
 	}
 
-	zoneMappers := []reconcile_v2.ResourceMapper{
+	zoneMappers := []kds_reconcile.ResourceMapper{
 		UpdateResourceMeta(
 			util.WithLabel(mesh_proto.ResourceOriginLabel, string(mesh_proto.ZoneResourceOrigin)),
 			util.WithLabel(mesh_proto.ZoneTag, cfg.Multizone.Zone.Name),
@@ -105,9 +122,13 @@ func DefaultContext(
 			util.WithoutLabelPrefixes(cfg.Multizone.Zone.KDS.Labels.SkipPrefixes...),
 		),
 		MapInsightResourcesZeroGeneration,
-		reconcile_v2.If(
-			reconcile_v2.IsKubernetes(cfg.Store.Type),
+		kds_reconcile.If(
+			kds_reconcile.IsKubernetes(cfg.Store.Type),
 			RemoveK8sSystemNamespaceSuffixMapper(cfg.Store.Kubernetes.SystemNamespace)),
+		kds_reconcile.If(
+			// MeshTrust status contains zone-local provenance.
+			kds_reconcile.TypeIs(meshtrust_api.MeshTrustType),
+			RemoveStatus()),
 		HashSuffixMapper(false, mesh_proto.ZoneTag, mesh_proto.KubeNamespaceTag),
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, VersionHeader, version.Build.Version)
@@ -128,7 +149,7 @@ func DefaultContext(
 	}
 }
 
-func CompositeResourceFilters(filters ...reconcile_v2.ResourceFilter) reconcile_v2.ResourceFilter {
+func CompositeResourceFilters(filters ...kds_reconcile.ResourceFilter) kds_reconcile.ResourceFilter {
 	return func(ctx context.Context, clusterID string, features kds.Features, r core_model.Resource) bool {
 		for _, filter := range filters {
 			if !filter(ctx, clusterID, features, r) {
@@ -142,7 +163,7 @@ func CompositeResourceFilters(filters ...reconcile_v2.ResourceFilter) reconcile_
 // CompositeResourceMapper combines the given ResourceMappers into
 // a single ResourceMapper which calls each in order. If an error
 // occurs, the first one is returned and no further mappers are executed.
-func CompositeResourceMapper(mappers ...reconcile_v2.ResourceMapper) reconcile_v2.ResourceMapper {
+func CompositeResourceMapper(mappers ...kds_reconcile.ResourceMapper) kds_reconcile.ResourceMapper {
 	return func(features kds.Features, r core_model.Resource) (core_model.Resource, error) {
 		var err error
 		for _, mapper := range mappers {
@@ -189,33 +210,9 @@ func MapInsightResourcesZeroGeneration(_ kds.Features, r core_model.Resource) (c
 	return r, nil
 }
 
-func MapZoneTokenSigningKeyGlobalToPublicKey(_ kds.Features, r core_model.Resource) (core_model.Resource, error) {
-	signingKeyBytes := r.(*system.GlobalSecretResource).Spec.GetData().GetValue()
-	publicKeyBytes, err := rsa.FromPrivateKeyPEMBytesToPublicKeyPEMBytes(signingKeyBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	publicSigningKeyResource := system.NewGlobalSecretResource()
-	newResName := strings.ReplaceAll(
-		r.GetMeta().GetName(),
-		system.ZoneTokenSigningKeyPrefix,
-		system.ZoneTokenSigningPublicKeyPrefix,
-	)
-	publicSigningKeyResource.SetMeta(util.CloneResourceMeta(r.GetMeta(), util.WithName(newResName)))
-
-	if err := publicSigningKeyResource.SetSpec(&system_proto.Secret{
-		Data: &wrapperspb.BytesValue{Value: publicKeyBytes},
-	}); err != nil {
-		return nil, err
-	}
-
-	return publicSigningKeyResource, nil
-}
-
 // RemoveK8sSystemNamespaceSuffixMapper is a mapper responsible for removing control plane system namespace suffixes
 // from names of resources if resources are stored in kubernetes.
-func RemoveK8sSystemNamespaceSuffixMapper(k8sSystemNamespace string) reconcile_v2.ResourceMapper {
+func RemoveK8sSystemNamespaceSuffixMapper(k8sSystemNamespace string) kds_reconcile.ResourceMapper {
 	return func(_ kds.Features, r core_model.Resource) (core_model.Resource, error) {
 		dotSuffix := fmt.Sprintf(".%s", k8sSystemNamespace)
 		newName := strings.TrimSuffix(r.GetMeta().GetName(), dotSuffix)
@@ -223,14 +220,14 @@ func RemoveK8sSystemNamespaceSuffixMapper(k8sSystemNamespace string) reconcile_v
 	}
 }
 
-func RemoveStatus() reconcile_v2.ResourceMapper {
+func RemoveStatus() kds_reconcile.ResourceMapper {
 	return func(_ kds.Features, r core_model.Resource) (core_model.Resource, error) {
 		return util.CloneResource(r, util.WithoutStatus()), nil
 	}
 }
 
 // HashSuffixMapper returns mapper that adds a hash suffix to the name during KDS sync
-func HashSuffixMapper(checkKDSFeature bool, labelsToUse ...string) reconcile_v2.ResourceMapper {
+func HashSuffixMapper(checkKDSFeature bool, labelsToUse ...string) kds_reconcile.ResourceMapper {
 	return func(features kds.Features, r core_model.Resource) (core_model.Resource, error) {
 		if checkKDSFeature && !features.HasFeature(kds.FeatureHashSuffix) {
 			return r, nil
@@ -249,7 +246,7 @@ func HashSuffixMapper(checkKDSFeature bool, labelsToUse ...string) reconcile_v2.
 	}
 }
 
-func UpdateResourceMeta(fs ...util.CloneResourceMetaOpt) reconcile_v2.ResourceMapper {
+func UpdateResourceMeta(fs ...util.CloneResourceMetaOpt) kds_reconcile.ResourceMapper {
 	return func(_ kds.Features, r core_model.Resource) (core_model.Resource, error) {
 		newRes := util.CloneResource(r)
 		newRes.SetMeta(util.CloneResourceMeta(r.GetMeta(), fs...))
@@ -257,7 +254,7 @@ func UpdateResourceMeta(fs ...util.CloneResourceMetaOpt) reconcile_v2.ResourceMa
 	}
 }
 
-func GlobalProvidedFilter(rm manager.ResourceManager) reconcile_v2.ResourceFilter {
+func GlobalProvidedFilter(rm manager.ReadOnlyResourceManager) kds_reconcile.ResourceFilter {
 	return func(ctx context.Context, zoneName string, features kds.Features, r core_model.Resource) bool {
 		// There's explicit flag to disable KDS for a resource
 		if r.Descriptor().HasKDSDisabled(zoneName, r.GetMeta().GetLabels()) {
@@ -272,10 +269,12 @@ func GlobalProvidedFilter(rm manager.ResourceManager) reconcile_v2.ResourceFilte
 			_, exists := KDSSyncedConfigs[r.GetMeta().GetName()]
 			return exists
 		case system.GlobalSecretType:
-			if slices.Contains([]string{system.EnvoyAdminCA, system.AdminUserToken, system.InterCpCA, system.UserTokenRevocations}, r.GetMeta().GetName()) {
+			if slices.Contains([]string{system.EnvoyAdminCA, system.AdminUserToken, system.InterCpCA, system.UserTokenRevocations, system.ZoneTokenRevocations}, r.GetMeta().GetName()) {
 				return false
 			}
-			if strings.HasPrefix(r.GetMeta().GetName(), system.UserTokenSigningKeyPrefix) {
+			// zone tokens are validated on Global CP only, the signing key must never leave it
+			if strings.HasPrefix(r.GetMeta().GetName(), system.UserTokenSigningKeyPrefix) ||
+				strings.HasPrefix(r.GetMeta().GetName(), system.ZoneTokenSigningKeyPrefix) {
 				return false
 			}
 		}
@@ -284,12 +283,6 @@ func GlobalProvidedFilter(rm manager.ResourceManager) reconcile_v2.ResourceFilte
 
 		switch {
 		case isGlobal && r.Descriptor().KDSFlags.Has(core_model.GlobalToZonesFlag):
-			if r.Descriptor().IsPluginOriginated && r.Descriptor().IsPolicy {
-				policy := r.GetSpec().(core_model.Policy)
-				if policy.GetTargetRef().UsesSyntacticSugar && !features.HasFeature(kds.FeatureOptionalTopLevelTargetRef) {
-					return false
-				}
-			}
 			return true
 		case !isGlobal && r.Descriptor().KDSFlags.Has(core_model.SyncedAcrossZonesFlag):
 			if r.Descriptor().IsPluginOriginated && r.Descriptor().IsPolicy {
@@ -297,15 +290,12 @@ func GlobalProvidedFilter(rm manager.ResourceManager) reconcile_v2.ResourceFilte
 					return false
 				}
 				policy := r.GetSpec().(core_model.Policy)
-				if policy.GetTargetRef().UsesSyntacticSugar && !features.HasFeature(kds.FeatureOptionalTopLevelTargetRef) {
-					return false
-				}
 				// if declared role is not 'producer' then no syncing
 				if core_model.PolicyRole(r.GetMeta()) != mesh_proto.ProducerPolicyRole {
 					return false
 				}
 				// otherwise we're testing the role in Global CP in case Zone had the validation webhook turned off
-				role, err := resource_labels.ComputePolicyRole(policy, resource_labels.NewNamespace(r.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag], false))
+				role, err := resource_labels.ComputePolicyRole(policy, resource_labels.NewNamespace(r.GetMeta().GetLabels()[mesh_proto.KubeNamespaceTag], false), core_model.ZoneOfResource(r))
 				if err != nil {
 					ri := kri.From(r)
 					log.V(1).Info(err.Error(), "name", ri.Name, "mesh", ri.Mesh, "zone", ri.Zone, "namespace", ri.Namespace)

@@ -23,10 +23,8 @@ import (
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	policies_defaults "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/defaults"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules"
 	rules_inbound "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/inbound"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/merge"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
@@ -40,110 +38,29 @@ const (
 	matchSNIStateKey                  = "kuma.mesh_timeout.match.sni"
 )
 
-// DeprecatedListenerConfigurer should be only used for configuring old MeshService outbounds.
-// It should be removed after we stop using kuma.io/service tag, and move fully to new MeshService
-// Deprecated
-type DeprecatedListenerConfigurer struct {
-	Rules    rules.Rules
-	Protocol core_meta.Protocol
-	Element  subsetutils.Element
-}
-
-func (c *DeprecatedListenerConfigurer) ConfigureListener(listener *envoy_listener.Listener) error {
-	if listener == nil {
-		return nil
-	}
-
-	httpTimeouts := func(hcm *envoy_hcm.HttpConnectionManager) error {
-		c.configureRequestTimeout(hcm.GetRouteConfig())
-		c.configureRequestHeadersTimeout(hcm)
-		// old Timeout policy configures idleTimeout on listener while MeshTimeout sets this in cluster
-		if hcm.CommonHttpProtocolOptions == nil {
-			hcm.CommonHttpProtocolOptions = &envoy_core.HttpProtocolOptions{}
-		}
-
-		hcm.CommonHttpProtocolOptions.IdleTimeout = util_proto.Duration(0)
-		return nil
-	}
-	tcpTimeouts := func(proxy *envoy_tcp.TcpProxy) error {
-		if conf := c.getConf(c.Element); conf != nil {
-			proxy.IdleTimeout = toProtoDurationOrDefault(conf.IdleTimeout, policies_defaults.DefaultIdleTimeout)
-		}
-		return nil
-	}
-	for _, filterChain := range listener.FilterChains {
-		switch c.Protocol {
-		case core_meta.ProtocolHTTP, core_meta.ProtocolHTTP2, core_meta.ProtocolGRPC:
-			if err := listeners_v3.UpdateHTTPConnectionManager(filterChain, httpTimeouts); err != nil && !errors.Is(err, &listeners_v3.UnexpectedFilterConfigTypeError{}) {
-				return err
-			}
-		case core_meta.ProtocolUnknown, core_meta.ProtocolTCP, core_meta.ProtocolKafka:
-			if err := listeners_v3.UpdateTCPProxy(filterChain, tcpTimeouts); err != nil && !errors.Is(err, &listeners_v3.UnexpectedFilterConfigTypeError{}) {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-func (c *DeprecatedListenerConfigurer) configureRequestTimeout(routeConfiguration *envoy_route.RouteConfiguration) {
-	if routeConfiguration != nil {
-		for _, vh := range routeConfiguration.VirtualHosts {
-			for _, route := range vh.Routes {
-				conf := c.getConf(c.Element.WithKeyValue(rules.RuleMatchesHashTag, route.Name))
-				if conf == nil {
-					conf = c.getConf(c.Element)
-				}
-				if conf == nil {
-					continue
-				}
-				ConfigureRouteAction(
-					route.GetRoute(),
-					pointer.Deref(conf.Http).RequestTimeout,
-					pointer.Deref(conf.Http).StreamIdleTimeout,
-				)
-			}
-		}
-	}
-}
-
-func (c *DeprecatedListenerConfigurer) configureRequestHeadersTimeout(hcm *envoy_hcm.HttpConnectionManager) {
-	if conf := c.getConf(c.Element); conf != nil {
-		hcm.RequestHeadersTimeout = toProtoDurationOrDefault(
-			pointer.Deref(conf.Http).RequestHeadersTimeout,
-			policies_defaults.DefaultRequestHeadersTimeout,
-		)
-	}
-}
-
-func (c *DeprecatedListenerConfigurer) getConf(element subsetutils.Element) *api.Conf {
-	if c.Rules == nil {
-		return &api.Conf{}
-	}
-	return rules.ComputeConf[api.Conf](c.Rules, element)
-}
-
 type ClusterConfigurer struct {
 	ConnectionTimeout         *kube_meta.Duration
 	IdleTimeout               *kube_meta.Duration
 	HTTPMaxStreamDuration     *kube_meta.Duration
 	HTTPMaxConnectionDuration *kube_meta.Duration
 	Protocol                  core_meta.Protocol
+	// Defaults are the values written where the conf leaves a timeout unset.
+	Defaults policies_defaults.Timeouts
 }
 
-func ClusterConfigurerFromConf(conf api.Conf, protocol core_meta.Protocol) ClusterConfigurer {
+func ClusterConfigurerFromConf(conf api.Conf, protocol core_meta.Protocol, defaults policies_defaults.Timeouts) ClusterConfigurer {
 	return ClusterConfigurer{
 		ConnectionTimeout:         conf.ConnectionTimeout,
 		IdleTimeout:               conf.IdleTimeout,
 		HTTPMaxStreamDuration:     pointer.Deref(conf.Http).MaxStreamDuration,
 		HTTPMaxConnectionDuration: pointer.Deref(conf.Http).MaxConnectionDuration,
 		Protocol:                  protocol,
+		Defaults:                  defaults,
 	}
 }
 
 func (c *ClusterConfigurer) Configure(cluster *envoy_cluster.Cluster) error {
-	cluster.ConnectTimeout = toProtoDurationOrDefault(c.ConnectionTimeout, policies_defaults.DefaultConnectTimeout)
+	cluster.ConnectTimeout = toProtoDurationOrDefault(c.ConnectionTimeout, c.Defaults.Connect)
 	switch c.Protocol {
 	case core_meta.ProtocolHTTP, core_meta.ProtocolHTTP2:
 		err := clusters_v3.UpdateCommonHttpProtocolOptions(cluster, func(options *envoy_upstream_http.HttpProtocolOptions) {
@@ -151,9 +68,9 @@ func (c *ClusterConfigurer) Configure(cluster *envoy_cluster.Cluster) error {
 				options.CommonHttpProtocolOptions = &envoy_core.HttpProtocolOptions{}
 			}
 			commonHttp := options.CommonHttpProtocolOptions
-			commonHttp.IdleTimeout = toProtoDurationOrDefault(c.IdleTimeout, policies_defaults.DefaultIdleTimeout)
-			commonHttp.MaxStreamDuration = toProtoDurationOrDefault(c.HTTPMaxStreamDuration, policies_defaults.DefaultMaxStreamDuration)
-			commonHttp.MaxConnectionDuration = toProtoDurationOrDefault(c.HTTPMaxConnectionDuration, policies_defaults.DefaultMaxConnectionDuration)
+			commonHttp.IdleTimeout = toProtoDurationOrDefault(c.IdleTimeout, c.Defaults.Idle)
+			commonHttp.MaxStreamDuration = toProtoDurationOrDefault(c.HTTPMaxStreamDuration, c.Defaults.MaxStreamDuration)
+			commonHttp.MaxConnectionDuration = toProtoDurationOrDefault(c.HTTPMaxConnectionDuration, c.Defaults.MaxConnectionDuration)
 		})
 		if err != nil {
 			return err
@@ -166,26 +83,27 @@ func ConfigureRouteAction(
 	routeAction *envoy_route.RouteAction,
 	httpRequestTimeout *kube_meta.Duration,
 	httpStreamIdleTimeout *kube_meta.Duration,
+	defaults policies_defaults.Timeouts,
 ) {
 	if routeAction == nil {
 		return
 	}
-	routeAction.Timeout = toProtoDurationOrDefault(httpRequestTimeout, policies_defaults.DefaultRequestTimeout)
+	routeAction.Timeout = toProtoDurationOrDefault(httpRequestTimeout, defaults.Request)
 	if httpStreamIdleTimeout != nil {
-		routeAction.IdleTimeout = toProtoDurationOrDefault(httpStreamIdleTimeout, policies_defaults.DefaultStreamIdleTimeout)
+		routeAction.IdleTimeout = toProtoDurationOrDefault(httpStreamIdleTimeout, defaults.StreamIdle)
 	} else if routeAction.IdleTimeout == nil {
-		routeAction.IdleTimeout = util_proto.Duration(policies_defaults.DefaultStreamIdleTimeout)
+		routeAction.IdleTimeout = util_proto.Duration(defaults.StreamIdle)
 	}
 }
 
-func ConfigureFilterChain(conf api.Conf, filterChain *envoy_listener.FilterChain) error {
+func ConfigureFilterChain(conf api.Conf, defaults policies_defaults.Timeouts, filterChain *envoy_listener.FilterChain) error {
 	if filterChain == nil {
 		return nil
 	}
 
 	httpTimeouts := func(hcm *envoy_hcm.HttpConnectionManager) error {
-		configureRouteConfigurationTimeouts(hcm.GetRouteConfig(), conf)
-		configureRequestHeadersTimeout(conf, hcm)
+		configureRouteConfigurationTimeouts(hcm.GetRouteConfig(), conf, defaults)
+		configureRequestHeadersTimeout(conf, defaults, hcm)
 		// old Timeout policy configures idleTimeout on listener while MeshTimeout sets this in cluster
 		if hcm.CommonHttpProtocolOptions == nil {
 			hcm.CommonHttpProtocolOptions = &envoy_core.HttpProtocolOptions{}
@@ -194,7 +112,7 @@ func ConfigureFilterChain(conf api.Conf, filterChain *envoy_listener.FilterChain
 		return nil
 	}
 	tcpTimeouts := func(proxy *envoy_tcp.TcpProxy) error {
-		proxy.IdleTimeout = toProtoDurationOrDefault(conf.IdleTimeout, policies_defaults.DefaultIdleTimeout)
+		proxy.IdleTimeout = toProtoDurationOrDefault(conf.IdleTimeout, defaults.Idle)
 		return nil
 	}
 
@@ -226,25 +144,6 @@ func ConfigureMatchedRoutesOnFilterChain(filterChain *envoy_listener.FilterChain
 		return ConfigureMatchedRoutes(hcm.GetRouteConfig(), matchedRules)
 	}); err != nil && !errors.Is(err, &listeners_v3.UnexpectedFilterConfigTypeError{}) {
 		return err
-	}
-
-	return nil
-}
-
-func EnsureMatchFilterState(listener *envoy_listener.Listener, inboundRules []*rules_inbound.Rule) error {
-	if listener == nil {
-		return nil
-	}
-
-	matchedRules := matchedRouteTimeoutRules(inboundRules)
-	if len(matchedRules) == 0 {
-		return nil
-	}
-
-	for _, filterChain := range listener.FilterChains {
-		if err := ensureMatchFilterStateFilter(filterChain, matchedRules); err != nil {
-			return err
-		}
 	}
 
 	return nil
@@ -287,6 +186,8 @@ type ListenerConfigurer struct {
 	Conf             api.Conf
 	Rules            []*rules_inbound.Rule
 	SkipCommonConfig bool
+	// Defaults are the values written where the conf leaves a timeout unset.
+	Defaults policies_defaults.Timeouts
 }
 
 func (rc *ListenerConfigurer) ConfigureListener(listener *envoy_listener.Listener) error {
@@ -296,7 +197,7 @@ func (rc *ListenerConfigurer) ConfigureListener(listener *envoy_listener.Listene
 
 	for _, filterChain := range listener.FilterChains {
 		if !rc.SkipCommonConfig {
-			if err := ConfigureFilterChain(rc.Conf, filterChain); err != nil {
+			if err := ConfigureFilterChain(rc.Conf, rc.Defaults, filterChain); err != nil {
 				return err
 			}
 		}
@@ -308,14 +209,14 @@ func (rc *ListenerConfigurer) ConfigureListener(listener *envoy_listener.Listene
 	return nil
 }
 
-func configureRequestHeadersTimeout(conf api.Conf, hcm *envoy_hcm.HttpConnectionManager) {
+func configureRequestHeadersTimeout(conf api.Conf, defaults policies_defaults.Timeouts, hcm *envoy_hcm.HttpConnectionManager) {
 	hcm.RequestHeadersTimeout = toProtoDurationOrDefault(
 		pointer.Deref(conf.Http).RequestHeadersTimeout,
-		policies_defaults.DefaultRequestHeadersTimeout,
+		defaults.RequestHeaders,
 	)
 }
 
-func configureRouteConfigurationTimeouts(routeConfiguration *envoy_route.RouteConfiguration, conf api.Conf) {
+func configureRouteConfigurationTimeouts(routeConfiguration *envoy_route.RouteConfiguration, conf api.Conf, defaults policies_defaults.Timeouts) {
 	if routeConfiguration == nil {
 		return
 	}
@@ -325,6 +226,7 @@ func configureRouteConfigurationTimeouts(routeConfiguration *envoy_route.RouteCo
 				route.GetRoute(),
 				pointer.Deref(conf.Http).RequestTimeout,
 				pointer.Deref(conf.Http).StreamIdleTimeout,
+				defaults,
 			)
 		}
 	}
@@ -701,7 +603,7 @@ func newFilterStateValue(key, format string) *common_set_filter_state.FilterStat
 				},
 			},
 		},
-		ReadOnly:    true,
+		ReadOnly:    true, //nolint:staticcheck // no replacement for read-only filter state, see envoy/extensions/filters/common/set_filter_state/v3/value.proto
 		SkipIfEmpty: true,
 	}
 }

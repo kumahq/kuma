@@ -39,10 +39,32 @@ func FederateKubeZoneCPToUniversalGlobal() {
 			Install(Kuma(core.Zone,
 				WithInstallationMode(HelmInstallationMode),
 				WithHelmReleaseName(releaseName),
+				WithHelmOpt("controlPlane.zone", zone.ZoneName()),
 			)).
 			Install(NamespaceWithSidecarInjection(TestNamespace)).
-			Install(MTLSMeshKubernetes("default")).
-			Install(MeshTrafficPermissionAllowAllKubernetes("default")).
+			Install(MeshKubernetes("default")).
+			Install(MeshIdentityBundledKubernetes("default", "identity-default")).
+			Install(MeshTrafficPermissionAllowAllKubernetesWorkloadIdentity("default",
+				MeshIdentityTrustDomain("default", zone),
+			)).
+			Install(YamlK8s(fmt.Sprintf(`
+apiVersion: kuma.io/v1alpha1
+kind: MeshCircuitBreaker
+metadata:
+  name: mcb-federation
+  namespace: %s
+  labels:
+    kuma.io/mesh: default
+spec:
+  targetRef:
+    kind: Mesh
+  to:
+    - targetRef:
+        kind: Mesh
+      default:
+        connectionLimits:
+          maxConnections: 1024
+`, Config.KumaNamespace))).
 			Install(Parallel(
 				democlient.Install(),
 				testserver.Install(),
@@ -96,7 +118,7 @@ func FederateKubeZoneCPToUniversalGlobal() {
 		It("should sync data plane proxies to global cp", func() {
 			Eventually(func(g Gomega) {
 				// we use API on localhost, because the auth data has changed on the global, so we would need to reconfigure kumactl
-				out, _, err := global.GetKuma().Exec("curl", "--fail", "--show-error", "http://localhost:5681/dataplanes")
+				out, _, err := global.GetKuma().Exec("curl", "--fail", "--show-error", "http://localhost:5681/meshes/default/dataplanes")
 				g.Expect(err).ToNot(HaveOccurred())
 				g.Expect(out).Should(ContainSubstring("demo-client"))
 			}, "30s", "1s").Should(Succeed())
@@ -104,9 +126,9 @@ func FederateKubeZoneCPToUniversalGlobal() {
 
 		It("should sync policies to global cp", func() {
 			Eventually(func(g Gomega) {
-				out, _, err := global.GetKuma().Exec("curl", "--fail", "--show-error", "http://localhost:5681/meshcircuitbreakers")
+				out, _, err := global.GetKuma().Exec("curl", "--fail", "--show-error", "http://localhost:5681/meshes/default/meshcircuitbreakers")
 				g.Expect(err).ToNot(HaveOccurred())
-				g.Expect(out).Should(ContainSubstring("mesh-circuit-breaker-all-default-zw856xvxdb7558d9"))
+				g.Expect(out).Should(ContainSubstring("mcb-federation"))
 			}, "30s", "1s").Should(Succeed())
 		})
 

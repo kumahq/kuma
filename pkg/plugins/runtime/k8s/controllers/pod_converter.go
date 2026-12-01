@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 
 	"github.com/pkg/errors"
 	kube_core "k8s.io/api/core/v1"
@@ -21,14 +20,12 @@ import (
 	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
 	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
+	tproxy_k8s "github.com/kumahq/kuma/v3/pkg/transparentproxy/kubernetes"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 )
 
-var (
-	converterLog          = core.Log.WithName("discovery").WithName("k8s").WithName("pod-to-dataplane-converter")
-	metricsAggregateRegex = regexp.MustCompile(metadata.KumaMetricsPrometheusAggregatePattern)
-)
+var converterLog = core.Log.WithName("discovery").WithName("k8s").WithName("pod-to-dataplane-converter")
 
 type PodConverter struct {
 	NodeGetter        kube_client.Reader
@@ -50,7 +47,7 @@ func (p *PodConverter) PodToDataplane(
 	logger := converterLog.WithValues("Dataplane.name", dataplane.Name, "Pod.name", pod.Name)
 	previousMesh := dataplane.Mesh
 	dataplane.Mesh = mesh.Meta.GetName()
-	dataplaneProto, err := p.dataplaneFor(ctx, pod, services)
+	dataplaneProto, err := p.dataplaneFor(pod, services)
 	if err != nil {
 		return err
 	}
@@ -60,29 +57,21 @@ func (p *PodConverter) PodToDataplane(
 	}
 	// we need to validate if the labels have changed
 	workloadName := computeWorkloadName(pod.Labels, p.WorkloadLabels, pod.Spec.ServiceAccountName)
-	// Copy the allow-listed node labels onto the Dataplane labels, the same set
-	// that lands on inbound tags.
-	var nodeLabels map[string]string
-	if p.InboundConverter.InboundTagsDisabled {
-		nodeLabels, err = p.InboundConverter.getNodeLabelsToCopy(ctx, pod.Spec.NodeName)
-		if err != nil {
-			return err
-		}
+	nodeLabels, err := p.InboundConverter.getNodeLabelsToCopy(ctx, pod.Spec.NodeName)
+	if err != nil {
+		return err
 	}
 
-	labels, err := resource_labels.Compute(
-		core_mesh.DataplaneResourceTypeDescriptor,
-		currentSpec,
-		mergeLabels(dataplane.GetLabels(), pod.Labels, nodeLabels),
-		dataplane.Mesh,
-		dataplane.Name,
-		resource_labels.WithNamespace(resource_labels.NewNamespace(pod.Namespace, pod.Namespace == p.SystemNamespace)),
-		resource_labels.WithMode(p.Mode),
-		resource_labels.WithK8s(true),
-		resource_labels.WithZone(p.Zone),
-		resource_labels.WithServiceAccount(pod.Spec.ServiceAccountName),
-		resource_labels.WithWorkload(workloadName),
-	)
+	labels, err := resource_labels.Compute(resource_labels.Write{
+		Descriptor:     core_mesh.DataplaneResourceTypeDescriptor,
+		Spec:           dataplaneProto,
+		Namespace:      resource_labels.NewNamespace(pod.Namespace, pod.Namespace == p.SystemNamespace),
+		Mesh:           dataplane.Mesh,
+		DisplayName:    dataplane.Name,
+		Labels:         mergeLabels(dataplane.GetLabels(), pod.Labels, nodeLabels),
+		ServiceAccount: pod.Spec.ServiceAccountName,
+		Workload:       workloadName,
+	}, resource_labels.ControlPlane{Mode: p.Mode, Zone: p.Zone, IsK8s: true})
 	if err != nil {
 		return err
 	}
@@ -95,100 +84,13 @@ func (p *PodConverter) PodToDataplane(
 	return nil
 }
 
-func (p *PodConverter) PodToIngress(ctx context.Context, zoneIngress *mesh_k8s.ZoneIngress, pod *kube_core.Pod, services []*kube_core.Service) error {
-	logger := converterLog.WithValues("ZoneIngress.name", zoneIngress.Name, "Pod.name", pod.Name)
-	// Start with the existing ZoneIngress spec so we won't override available services in Ingress section
-	zoneIngressRes := core_mesh.NewZoneIngressResource()
-	if err := p.ResourceConverter.ToCoreResource(zoneIngress, zoneIngressRes); err != nil {
-		logger.Error(err, "unable to convert ZoneIngress k8s object into core resource")
-		return err
-	}
-
-	if err := p.IngressFor(ctx, zoneIngressRes.Spec, pod, services); err != nil {
-		return err
-	}
-
-	currentSpec, err := zoneIngress.GetSpec()
-	if err != nil {
-		return err
-	}
-	// we need to validate if the labels have changed
-	labels, err := resource_labels.Compute(
-		core_mesh.ZoneIngressResourceTypeDescriptor,
-		currentSpec,
-		mergeLabels(zoneIngress.GetLabels(), pod.Labels),
-		model.NoMesh,
-		zoneIngress.Name,
-		resource_labels.WithNamespace(resource_labels.NewNamespace(pod.Namespace, pod.Namespace == p.SystemNamespace)),
-		resource_labels.WithMode(p.Mode),
-		resource_labels.WithK8s(true),
-		resource_labels.WithZone(p.Zone),
-		resource_labels.WithServiceAccount(pod.Spec.ServiceAccountName),
-	)
-	if err != nil {
-		return err
-	}
-
-	if model.Equal(currentSpec, zoneIngressRes.Spec) && reflect.DeepEqual(labels, zoneIngress.GetLabels()) {
-		logger.V(1).Info("resource hasn't changed, skip")
-		return nil
-	}
-	zoneIngress.SetSpec(zoneIngressRes.Spec)
-	zoneIngress.SetLabels(labels)
-	return nil
-}
-
-func (p *PodConverter) PodToEgress(ctx context.Context, zoneEgress *mesh_k8s.ZoneEgress, pod *kube_core.Pod, services []*kube_core.Service) error {
-	logger := converterLog.WithValues("ZoneEgress.name", zoneEgress.Name, "Pod.name", pod.Name)
-	// Start with the existing ZoneEgress spec
-	zoneEgressRes := core_mesh.NewZoneEgressResource()
-	if err := p.ResourceConverter.ToCoreResource(zoneEgress, zoneEgressRes); err != nil {
-		logger.Error(err, "unable to convert ZoneEgress k8s object into core resource")
-		return err
-	}
-
-	if err := p.EgressFor(ctx, zoneEgressRes.Spec, pod, services); err != nil {
-		return err
-	}
-	currentSpec, err := zoneEgress.GetSpec()
-	if err != nil {
-		return err
-	}
-	// we need to validate if the labels have changed
-	labels, err := resource_labels.Compute(
-		core_mesh.ZoneEgressResourceTypeDescriptor,
-		currentSpec,
-		mergeLabels(zoneEgress.GetLabels(), pod.Labels),
-		model.NoMesh,
-		zoneEgress.Name,
-		resource_labels.WithNamespace(resource_labels.NewNamespace(pod.Namespace, pod.Namespace == p.SystemNamespace)),
-		resource_labels.WithMode(p.Mode),
-		resource_labels.WithK8s(true),
-		resource_labels.WithZone(p.Zone),
-		resource_labels.WithServiceAccount(pod.Spec.ServiceAccountName),
-	)
-	if err != nil {
-		return err
-	}
-	if model.Equal(currentSpec, zoneEgressRes.Spec) && reflect.DeepEqual(labels, zoneEgress.GetLabels()) {
-		logger.V(1).Info("resource hasn't changed, skip")
-		return nil
-	}
-
-	zoneEgress.SetSpec(zoneEgressRes.Spec)
-	zoneEgress.SetLabels(labels)
-	return nil
-}
-
 func processReachableBackendRefs(refs ReachableBackendRefs) []*mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackendRef {
 	var result []*mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackendRef
 
 	for _, ref := range refs.Refs {
 		backendRef := &mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackendRef{
-			Kind:      ref.Kind,
-			Name:      pointer.Deref(ref.Name),
-			Namespace: pointer.Deref(ref.Namespace),
-			Labels:    ref.Labels,
+			Kind:   ref.Kind,
+			Labels: ref.Labels,
 		}
 
 		if ref.Port != nil {
@@ -202,7 +104,6 @@ func processReachableBackendRefs(refs ReachableBackendRefs) []*mesh_proto.Datapl
 }
 
 func (p *PodConverter) dataplaneFor(
-	ctx context.Context,
 	pod *kube_core.Pod,
 	services []*kube_core.Service,
 ) (*mesh_proto.Dataplane, error) {
@@ -210,193 +111,120 @@ func (p *PodConverter) dataplaneFor(
 	annotations := metadata.Annotations(pod.Annotations)
 
 	var tp mesh_proto.Dataplane_Networking_TransparentProxying
-	var tpConfigInAnnotation bool
-	var tpEnabledInAnnotation bool
 
-	if v, ok := annotations.GetString(metadata.KumaTrafficTransparentProxyConfig); ok && v != "" {
-		tpConfigInAnnotation = true
+	// Read directAccessServices and reachableBackends whenever the user set the
+	// annotations, independent of how transparent proxy is delivered. These are
+	// user-provided outbound settings turned into live Envoy config, so gating
+	// them behind the injector's transparent-proxy-config annotation would drop
+	// them from pods injected by an older control plane until restart, silently
+	// widening outbounds and breaking direct access.
+	if v, exist := annotations.GetList(metadata.KumaDirectAccess); exist {
+		tp.DirectAccessServices = v
 	}
 
-	if v, ok, err := annotations.GetEnabled(metadata.KumaTransparentProxyingAnnotation); err != nil {
+	if v, exist := annotations.GetString(metadata.KumaReachableBackends); exist {
+		var refs ReachableBackendRefs
+		// strict, so refs still using the removed name/namespace fields fail loudly
+		if err := yaml.UnmarshalStrict([]byte(v), &refs); err != nil {
+			return nil, errors.Wrapf(err, "cannot parse, %s has invalid format", metadata.KumaReachableBackends)
+		}
+		// proto cannot tell omitted labels from empty ones, so require `labels: {}` here to select every backend
+		for i, ref := range refs.Refs {
+			if ref.Labels == nil {
+				return nil, errors.Errorf("%s: refs[%d].labels is required, use {} to select every %s", metadata.KumaReachableBackends, i, ref.Kind)
+			}
+		}
+
+		tp.ReachableBackends = &mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackends{
+			Refs: processReachableBackendRefs(refs),
+		}
+	}
+
+	// Only a pod injected before 3.0 carries these, and only such a pod needs
+	// them: its sidecar reports no transparent proxy configuration of its own.
+	if v, ok, err := annotations.GetUint32(metadata.KumaTransparentProxyingInboundPortAnnotation); err != nil {
 		return nil, err
-	} else {
-		tpEnabledInAnnotation = ok && v
+	} else if ok {
+		tp.RedirectPortInbound = v //nolint:staticcheck // deprecated on purpose
 	}
 
-	if tpConfigInAnnotation || tpEnabledInAnnotation {
-		if v, exist := annotations.GetList(metadata.KumaDirectAccess); exist {
-			tp.DirectAccessServices = v
-		}
-
-		if v, exist := annotations.GetList(metadata.KumaTransparentProxyingReachableServicesAnnotation); exist {
-			tp.ReachableServices = v
-		}
-
-		if v, exist := annotations.GetString(metadata.KumaReachableBackends); exist {
-			var refs ReachableBackendRefs
-			if err := yaml.Unmarshal([]byte(v), &refs); err != nil {
-				return nil, errors.Errorf("cannot parse, %s has invalid format", metadata.KumaReachableBackends)
-			}
-
-			tp.ReachableBackends = &mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackends{
-				Refs: processReachableBackendRefs(refs),
-			}
-		}
-	}
-
-	if tpEnabledInAnnotation {
-		if v, ok, err := annotations.GetUint32(metadata.KumaTransparentProxyingInboundPortAnnotation); err != nil {
-			return nil, err
-		} else if !ok {
-			return nil, errors.New("transparent proxying inbound port has to be set in transparent mode")
-		} else {
-			tp.RedirectPortInbound = v
-		}
-
-		if v, ok, err := annotations.GetUint32(metadata.KumaTransparentProxyingOutboundPortAnnotation); err != nil {
-			return nil, err
-		} else if !ok {
-			return nil, errors.New("transparent proxying outbound port has to be set in transparent mode")
-		} else {
-			tp.RedirectPortOutbound = v
-		}
-
-		if v, _ := annotations.GetStringWithDefault(
-			metadata.IpFamilyModeDualStack,
-			metadata.KumaTransparentProxyingIPFamilyMode,
-		); v != "" {
-			switch v {
-			case metadata.IpFamilyModeDualStack:
-				tp.IpFamilyMode = mesh_proto.Dataplane_Networking_TransparentProxying_DualStack
-			case metadata.IpFamilyModeIPv4:
-				tp.IpFamilyMode = mesh_proto.Dataplane_Networking_TransparentProxying_IPv4
-			default:
-				return nil, errors.Errorf("invalid ip family mode '%s'", v)
-			}
-		}
+	if v, ok, err := annotations.GetUint32(metadata.KumaTransparentProxyingOutboundPortAnnotation); err != nil {
+		return nil, err
+	} else if ok {
+		tp.RedirectPortOutbound = v //nolint:staticcheck // deprecated on purpose
 	}
 
 	// Avoid setting an empty TransparentProxying object by checking if any fields are set.
 	// Only assign it if at least one relevant field has a non-zero or non-nil value.
 	if tp.DirectAccessServices != nil ||
-		tp.ReachableServices != nil ||
 		tp.ReachableBackends != nil ||
-		tp.RedirectPortInbound != 0 ||
-		tp.RedirectPortOutbound != 0 ||
-		tp.IpFamilyMode != 0 {
+		tp.GetRedirectPortInbound() != 0 || //nolint:staticcheck // deprecated on purpose
+		tp.GetRedirectPortOutbound() != 0 { //nolint:staticcheck // deprecated on purpose
 		dataplane.Networking.TransparentProxying = &tp
 	}
 
 	dataplane.Networking.Address = pod.Status.PodIP
 
-	gwType, exist := annotations.GetString(metadata.KumaGatewayAnnotation)
-	if exist {
-		switch gwType {
-		case "enabled":
-			gateway, err := p.GatewayByServiceFor(ctx, p.Zone, pod, services)
-			if err != nil {
-				return nil, err
-			}
-			dataplane.Networking.Gateway = gateway
-		case "provided":
-			gateway, err := p.GatewayByDeploymentFor(ctx, p.Zone, pod, services)
-			if err != nil {
-				return nil, err
-			}
-			dataplane.Networking.Gateway = gateway
-		default:
-			return nil, errors.Errorf("invalid delegated gateway type '%s'", gwType)
-		}
-	} else {
-		var regularServices, zoneProxyServices []*kube_core.Service
-		for _, svc := range services {
-			if _, ok := svc.Labels[metadata.KumaZoneProxyTypeLabel]; ok {
-				zoneProxyServices = append(zoneProxyServices, svc)
-			} else {
-				regularServices = append(regularServices, svc)
-			}
-		}
-
-		// Skip inbound generation entirely when the pod is zone-proxy-only
-		// (has zone proxy services but no regular services) to avoid the
-		// serviceless inbound fallback in InboundInterfacesFor.
-		if len(regularServices) > 0 || len(zoneProxyServices) == 0 {
-			var ifaces []*mesh_proto.Dataplane_Networking_Inbound
-			var err error
-			// Deduplicating inbounds by address:port is only safe when inbound
-			// tags are disabled: identity and MeshService matching then rely on
-			// the workload rather than per-service inbound tags, so collapsing
-			// several services that select the same port loses nothing. When
-			// inbound tags are enabled each service produces a distinctly tagged
-			// inbound with its own Ready/Ignored state; deduplication would drop
-			// one of them (e.g. keep an Ignored inbound over a Ready one), so we
-			// keep every inbound like the tagged path does.
-			if p.InboundConverter.InboundTagsDisabled {
-				ifaces, err = p.InboundConverter.InboundInterfacesFor(ctx, p.Zone, pod, regularServices)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				ifaces, err = p.InboundConverter.LegacyInboundInterfacesFor(ctx, p.Zone, pod, regularServices)
-				if err != nil {
-					return nil, err
-				}
-			}
-			dataplane.Networking.Inbound = ifaces
-		}
-
-		// portSvc tracks which service already claimed each address:port to produce
-		// actionable conflict messages instead of generic validator errors.
-		type portEntry struct {
-			svcName string
-			typ     mesh_proto.Dataplane_Networking_Listener_Type
-		}
-		portSvc := map[string]portEntry{}
-		for _, zpSvc := range zoneProxyServices {
-			listeners, lErr := ListenersForService(pod, zpSvc)
-			if lErr != nil {
-				return nil, lErr
-			}
-			for _, l := range listeners {
-				key := fmt.Sprintf("%s:%d", l.Address, l.Port)
-				if existing, ok := portSvc[key]; ok {
-					if existing.typ != l.Type {
-						return nil, errors.Errorf("conflicting listener types on port %d: services %q and %q have different %s labels, please remove one of the Services",
-							l.Port, existing.svcName, zpSvc.Name, metadata.KumaZoneProxyTypeLabel)
-					}
-					converterLog.V(1).Info("duplicate zone proxy services on the same port: ignoring the second service",
-						"service", existing.svcName, "ignoredService", zpSvc.Name, "port", l.Port)
-					continue
-				}
-				portSvc[key] = portEntry{zpSvc.Name, l.Type}
-				dataplane.Networking.Listeners = append(dataplane.Networking.Listeners, l)
-			}
-		}
-
-		// Zone-proxy-only dataplane: no inbounds, no gateway, but has listeners.
-		// Set empty reachable_backends so Envoy generates no outbound cluster config.
-		if len(dataplane.Networking.Inbound) == 0 && dataplane.Networking.Gateway == nil &&
-			len(dataplane.Networking.Listeners) > 0 {
-			if dataplane.Networking.TransparentProxying == nil {
-				dataplane.Networking.TransparentProxying = &mesh_proto.Dataplane_Networking_TransparentProxying{}
-			}
-			if dataplane.Networking.TransparentProxying.ReachableBackends == nil {
-				dataplane.Networking.TransparentProxying.ReachableBackends = &mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackends{}
-			}
+	var regularServices, zoneProxyServices []*kube_core.Service
+	for _, svc := range services {
+		if _, ok := svc.Labels[metadata.KumaZoneProxyTypeLabel]; ok {
+			zoneProxyServices = append(zoneProxyServices, svc)
+		} else {
+			regularServices = append(regularServices, svc)
 		}
 	}
 
-	metrics, err := MetricsFor(pod)
-	if err != nil {
-		return nil, err
-	}
-	dataplane.Metrics = metrics
+	// Skip inbound generation entirely when the pod is zone-proxy-only
+	// (has zone proxy services but no regular services) to avoid the
+	// serviceless inbound fallback in InboundInterfacesFor.
+	if len(regularServices) > 0 || len(zoneProxyServices) == 0 {
+		inbounds := p.InboundConverter.InboundInterfacesFor(pod, regularServices)
 
-	probes, err := ProbesFor(pod)
-	if err != nil {
-		return nil, err
+		excluded, err := excludedInboundPorts(annotations)
+		if err != nil {
+			return nil, err
+		}
+		dataplane.Networking.Inbound = dropExcludedInbounds(inbounds, excluded)
 	}
-	dataplane.Probes = probes
+
+	// portSvc tracks which service already claimed each address:port to produce
+	// actionable conflict messages instead of generic validator errors.
+	type portEntry struct {
+		svcName string
+		typ     mesh_proto.Dataplane_Networking_Listener_Type
+	}
+	portSvc := map[string]portEntry{}
+	for _, zpSvc := range zoneProxyServices {
+		listeners, lErr := ListenersForService(pod, zpSvc)
+		if lErr != nil {
+			return nil, lErr
+		}
+		for _, l := range listeners {
+			key := fmt.Sprintf("%s:%d", l.Address, l.Port)
+			if existing, ok := portSvc[key]; ok {
+				if existing.typ != l.Type {
+					return nil, errors.Errorf("conflicting listener types on port %d: services %q and %q have different %s labels, please remove one of the Services",
+						l.Port, existing.svcName, zpSvc.Name, metadata.KumaZoneProxyTypeLabel)
+				}
+				converterLog.V(1).Info("duplicate zone proxy services on the same port: ignoring the second service",
+					"service", existing.svcName, "ignoredService", zpSvc.Name, "port", l.Port)
+				continue
+			}
+			portSvc[key] = portEntry{zpSvc.Name, l.Type}
+			dataplane.Networking.Listeners = append(dataplane.Networking.Listeners, l)
+		}
+	}
+
+	// Zone-proxy-only dataplane: no inbounds, but has listeners. Set empty
+	// reachable_backends so Envoy generates no outbound cluster config.
+	if len(dataplane.Networking.Inbound) == 0 && len(dataplane.Networking.Listeners) > 0 {
+		if dataplane.Networking.TransparentProxying == nil {
+			dataplane.Networking.TransparentProxying = &mesh_proto.Dataplane_Networking_TransparentProxying{}
+		}
+		if dataplane.Networking.TransparentProxying.ReachableBackends == nil {
+			dataplane.Networking.TransparentProxying.ReachableBackends = &mesh_proto.Dataplane_Networking_TransparentProxying_ReachableBackends{}
+		}
+	}
 
 	adminPort, exist, err := annotations.GetUint32(metadata.KumaEnvoyAdminPort)
 	if err != nil {
@@ -409,110 +237,46 @@ func (p *PodConverter) dataplaneFor(
 	return dataplane, nil
 }
 
-func (p *PodConverter) GatewayByServiceFor(ctx context.Context, clusterName string, pod *kube_core.Pod, services []*kube_core.Service) (*mesh_proto.Dataplane_Networking_Gateway, error) {
-	interfaces, err := p.InboundConverter.LegacyInboundInterfacesFor(ctx, clusterName, pod, services)
-	if err != nil {
-		return nil, err
-	}
-	return &mesh_proto.Dataplane_Networking_Gateway{
-		Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-		Tags: interfaces[0].Tags,
-	}, nil
-}
-
-func (p *PodConverter) GatewayByDeploymentFor(ctx context.Context, clusterName string, pod *kube_core.Pod, services []*kube_core.Service) (*mesh_proto.Dataplane_Networking_Gateway, error) {
-	namespace := pod.GetObjectMeta().GetNamespace()
-	deployment, kind, err := p.InboundConverter.NameExtractor.Name(ctx, pod)
-	if err != nil {
-		return nil, err
-	}
-	if kind != "Deployment" {
-		return p.GatewayByServiceFor(ctx, clusterName, pod, services)
-	}
-	return &mesh_proto.Dataplane_Networking_Gateway{
-		Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-		Tags: map[string]string{"kuma.io/service-name": fmt.Sprintf("%s_%s_svc", deployment, namespace)},
-	}, nil
-}
-
-func MetricsFor(pod *kube_core.Pod) (*mesh_proto.MetricsBackend, error) {
-	path, _ := metadata.Annotations(pod.Annotations).GetString(metadata.KumaMetricsPrometheusPath)
-	port, exist, err := metadata.Annotations(pod.Annotations).GetUint32(metadata.KumaMetricsPrometheusPort)
-	if err != nil {
-		return nil, err
-	}
-
-	aggregate, err := MetricsAggregateFor(pod)
-	if err != nil {
-		return nil, err
-	}
-	if path == "" && !exist && aggregate == nil {
-		return nil, nil
-	}
-	cfg := &mesh_proto.PrometheusMetricsBackendConfig{
-		Path:      path,
-		Port:      port,
-		Aggregate: aggregate,
-	}
-
-	str, err := util_proto.ToStruct(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &mesh_proto.MetricsBackend{
-		Type: mesh_proto.MetricsPrometheusType,
-		Conf: str,
-	}, nil
-}
-
-func MetricsAggregateFor(pod *kube_core.Pod) ([]*mesh_proto.PrometheusAggregateMetricsConfig, error) {
-	aggregateConfigNames := make(map[string]bool)
-	for key := range pod.Annotations {
-		matchedGroups := metricsAggregateRegex.FindStringSubmatch(key)
-		if len(matchedGroups) == 3 {
-			// first group is service name and second one of (port|path|enabled)
-			aggregateConfigNames[matchedGroups[1]] = true
-		}
-	}
-	if len(aggregateConfigNames) == 0 {
+// excludedInboundPorts reports the ports the injector kept out of inbound
+// redirection, read from the transparent proxy configuration it wrote onto the
+// Pod. A Pod injected by an older control plane carries no such annotation, so
+// nothing is excluded and its inbounds are generated as before.
+func excludedInboundPorts(annotations metadata.Annotations) (map[uint32]struct{}, error) {
+	if v, exists := annotations.GetString(metadata.KumaTrafficTransparentProxyConfig); !exists || v == "" {
 		return nil, nil
 	}
 
-	var aggregateConfig []*mesh_proto.PrometheusAggregateMetricsConfig
-	for app := range aggregateConfigNames {
-		enabled, exist, err := metadata.Annotations(pod.Annotations).GetEnabled(fmt.Sprintf(metadata.KumaMetricsPrometheusAggregateEnabled, app))
-		if err != nil {
-			return nil, err
-		}
-		if exist && !enabled {
-			enabled = false
-		} else {
-			enabled = true
-		}
-		path, _ := metadata.Annotations(pod.Annotations).GetStringWithDefault("/metrics", fmt.Sprintf(metadata.KumaMetricsPrometheusAggregatePath, app))
-
-		address, addressExists := metadata.Annotations(pod.Annotations).GetString(fmt.Sprintf(metadata.KumaMetricsPrometheusAggregateAddress, app))
-
-		port, portExist, err := metadata.Annotations(pod.Annotations).GetUint32(fmt.Sprintf(metadata.KumaMetricsPrometheusAggregatePort, app))
-		if err != nil {
-			return nil, err
-		}
-		if !portExist && enabled {
-			return nil, errors.New("port needs to be specified for metrics scraping")
-		}
-
-		config := &mesh_proto.PrometheusAggregateMetricsConfig{
-			Name:    app,
-			Path:    path,
-			Port:    port,
-			Enabled: util_proto.Bool(enabled),
-		}
-		if addressExists {
-			config.Address = address
-		}
-		aggregateConfig = append(aggregateConfig, config)
+	cfg, err := tproxy_k8s.ConfigFromAnnotations(annotations)
+	if err != nil {
+		return nil, err
 	}
-	return aggregateConfig, nil
+
+	excluded := map[uint32]struct{}{}
+	for _, port := range cfg.Redirect.Inbound.ExcludePorts {
+		excluded[uint32(port)] = struct{}{}
+	}
+	return excluded, nil
+}
+
+// dropExcludedInbounds removes the inbounds Envoy never receives traffic on.
+// An inbound on an excluded port would advertise a port Envoy does not serve,
+// so clients would open mTLS connections against the workload's own listener.
+func dropExcludedInbounds(
+	inbounds []*mesh_proto.Dataplane_Networking_Inbound,
+	excluded map[uint32]struct{},
+) []*mesh_proto.Dataplane_Networking_Inbound {
+	if len(excluded) == 0 {
+		return inbounds
+	}
+
+	var kept []*mesh_proto.Dataplane_Networking_Inbound
+	for _, inbound := range inbounds {
+		if _, ok := excluded[inbound.GetPort()]; ok {
+			continue
+		}
+		kept = append(kept, inbound)
+	}
+	return kept
 }
 
 func mergeLabels(existingLabels map[string]string, labelSets ...map[string]string) map[string]string {
@@ -522,6 +286,13 @@ func mergeLabels(existingLabels map[string]string, labelSets ...map[string]strin
 	}
 	for _, labels := range labelSets {
 		maps.Copy(mergedLabels, labels)
+	}
+	// Reserved keys are owned by the control plane: drop whatever the Pod or a
+	// stale Dataplane carried so Compute rebuilds them from scratch.
+	for k := range mergedLabels {
+		if mesh_proto.IsReservedLabelKey(k) {
+			delete(mergedLabels, k)
+		}
 	}
 	return mergedLabels
 }
@@ -543,9 +314,7 @@ type ReachableBackendRefs struct {
 }
 
 type ReachableBackendRef struct {
-	Kind      string            `json:"kind,omitempty"`
-	Name      *string           `json:"name,omitempty"`
-	Namespace *string           `json:"namespace,omitempty"`
-	Port      *uint32           `json:"port,omitempty"`
-	Labels    map[string]string `json:"labels,omitempty"`
+	Kind   string            `json:"kind,omitempty"`
+	Port   *uint32           `json:"port,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
 }

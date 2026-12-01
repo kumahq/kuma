@@ -3,7 +3,6 @@ package builders
 import (
 	"context"
 
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
@@ -13,7 +12,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
 	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
-	"github.com/kumahq/kuma/v3/pkg/util/proto"
 )
 
 type MeshBuilder struct {
@@ -33,9 +31,6 @@ func Mesh() *MeshBuilder {
 }
 
 func (m *MeshBuilder) Build() *core_mesh.MeshResource {
-	if err := m.res.Validate(); err != nil {
-		panic(err)
-	}
 	return m.res
 }
 
@@ -52,89 +47,6 @@ func (m *MeshBuilder) WithName(name string) *MeshBuilder {
 	return m
 }
 
-func (m *MeshBuilder) WithEnabledMTLSBackend(name string) *MeshBuilder {
-	if m.res.Spec.Mtls == nil {
-		m.res.Spec.Mtls = &mesh_proto.Mesh_Mtls{}
-	}
-	m.res.Spec.Mtls.EnabledBackend = name
-	return m
-}
-
-func (m *MeshBuilder) WithBuiltinMTLSBackend(name string) *MeshBuilder {
-	if m.res.Spec.Mtls == nil {
-		m.res.Spec.Mtls = &mesh_proto.Mesh_Mtls{}
-	}
-	return m.AddBuiltinMTLSBackend(name)
-}
-
-func (m *MeshBuilder) WithoutBackendValidation() *MeshBuilder {
-	if m.res.Spec.Mtls == nil {
-		m.res.Spec.Mtls = &mesh_proto.Mesh_Mtls{}
-	}
-	m.res.Spec.Mtls.SkipValidation = true
-	return m
-}
-
-func (m *MeshBuilder) WithoutMTLSBackends() *MeshBuilder {
-	m.res.Spec.Mtls.Backends = nil
-	return m
-}
-
-func (m *MeshBuilder) WithPermissiveMTLSBackends() *MeshBuilder {
-	for _, backend := range m.res.Spec.Mtls.Backends {
-		backend.Mode = mesh_proto.CertificateAuthorityBackend_PERMISSIVE
-	}
-	return m
-}
-
-func (m *MeshBuilder) AddBuiltinMTLSBackend(name string) *MeshBuilder {
-	if m.res.Spec.Mtls == nil {
-		m.res.Spec.Mtls = &mesh_proto.Mesh_Mtls{}
-	}
-	m.res.Spec.Mtls.Backends = append(m.res.Spec.Mtls.Backends, &mesh_proto.CertificateAuthorityBackend{
-		Name: name,
-		Type: "builtin",
-	})
-	return m
-}
-
-func (m *MeshBuilder) WithEgressRoutingEnabled() *MeshBuilder {
-	if m.res.Spec.Routing == nil {
-		m.res.Spec.Routing = &mesh_proto.Routing{}
-	}
-	m.res.Spec.Routing.ZoneEgress = true
-	return m
-}
-
-func (m *MeshBuilder) WithMeshExternalServiceTrafficForbidden() *MeshBuilder {
-	if m.res.Spec.Routing == nil {
-		m.res.Spec.Routing = &mesh_proto.Routing{}
-	}
-	m.res.Spec.Routing.DefaultForbidMeshExternalServiceAccess = true
-	return m
-}
-
-func (m *MeshBuilder) WithoutPassthrough() *MeshBuilder {
-	if m.res.Spec.Networking == nil {
-		m.res.Spec.Networking = &mesh_proto.Networking{}
-	}
-	if m.res.Spec.Networking.Outbound == nil {
-		m.res.Spec.Networking.Outbound = &mesh_proto.Networking_Outbound{}
-	}
-	m.res.Spec.Networking.Outbound.Passthrough = proto.Bool(false)
-	return m
-}
-
-func (m *MeshBuilder) WithoutInitialPolicies() *MeshBuilder {
-	m.res.Spec.SkipCreatingInitialPolicies = []string{"*"}
-	return m
-}
-
-func (m *MeshBuilder) WithSkipCreatingInitialPolicies(policies []string) *MeshBuilder {
-	m.res.Spec.SkipCreatingInitialPolicies = policies
-	return m
-}
-
 func (m *MeshBuilder) With(fn func(resource *core_mesh.MeshResource)) *MeshBuilder {
 	fn(m.res)
 	return m
@@ -143,13 +55,9 @@ func (m *MeshBuilder) With(fn func(resource *core_mesh.MeshResource)) *MeshBuild
 func (m *MeshBuilder) KubeYaml() string {
 	mesh := m.Build()
 	kubeMesh := mesh_k8s.Mesh{
-		TypeMeta: v1.TypeMeta{
-			Kind:       string(core_mesh.MeshType),
-			APIVersion: mesh_k8s.GroupVersion.String(),
-		},
-		ObjectMeta: v1.ObjectMeta{
-			Name: mesh.Meta.GetName(),
-		},
+		Kind:       string(core_mesh.MeshType),
+		APIVersion: mesh_k8s.GroupVersion.String(),
+		Name:       mesh.Meta.GetName(),
 	}
 	kubeMesh.SetSpec(mesh.Spec)
 	res, err := yaml.Marshal(kubeMesh)

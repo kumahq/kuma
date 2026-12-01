@@ -13,7 +13,6 @@ import (
 	kube_core "k8s.io/api/core/v1"
 	kube_discovery "k8s.io/api/discovery/v1"
 	kube_apierrs "k8s.io/apimachinery/pkg/api/errors"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kube_runtime "k8s.io/apimachinery/pkg/runtime"
 	kube_types "k8s.io/apimachinery/pkg/types"
 	kube_event "k8s.io/client-go/tools/events"
@@ -56,9 +55,8 @@ const (
 type MeshServiceReconciler struct {
 	kube_client.Client
 	kube_event.EventRecorder
-	Log                 logr.Logger
-	Scheme              *kube_runtime.Scheme
-	InboundTagsDisabled bool
+	Log    logr.Logger
+	Scheme *kube_runtime.Scheme
 }
 
 func (r *MeshServiceReconciler) Reconcile(ctx context.Context, req kube_ctrl.Request) (kube_ctrl.Result, error) {
@@ -115,26 +113,10 @@ func (r *MeshServiceReconciler) Reconcile(ctx context.Context, req kube_ctrl.Req
 			}
 			return kube_ctrl.Result{}, nil
 		}
-		if _, ok := svc.GetAnnotations()[metadata.KumaGatewayAnnotation]; ok {
-			log.V(1).Info("service is for gateway. Ignoring.")
-			return kube_ctrl.Result{}, nil
-		}
 	}
 
 	if _, ok := svc.GetLabels()[metadata.KumaZoneProxyTypeLabel]; ok {
 		log.V(1).Info("service is for zone proxy listener. Ignoring.")
-		if err := r.deleteIfExist(ctx, req.NamespacedName); err != nil {
-			return kube_ctrl.Result{}, err
-		}
-		return kube_ctrl.Result{}, nil
-	}
-
-	// Check if Service backs gateway Pods (delegated gateways have annotation on Pod, not Service)
-	isGateway, err := r.isServiceForGateway(ctx, log, svc)
-	if err != nil {
-		return kube_ctrl.Result{}, err
-	}
-	if isGateway {
 		if err := r.deleteIfExist(ctx, req.NamespacedName); err != nil {
 			return kube_ctrl.Result{}, err
 		}
@@ -228,10 +210,8 @@ func (r *MeshServiceReconciler) Reconcile(ctx context.Context, req kube_ctrl.Req
 		}
 		delete(trackedPodEndpoints, tracked)
 		ms := meshservice_k8s.MeshService{
-			ObjectMeta: v1.ObjectMeta{
-				Namespace: tracked.Namespace,
-				Name:      tracked.Name,
-			},
+			Namespace: tracked.Namespace,
+			Name:      tracked.Name,
 		}
 		if err := r.Delete(ctx, &ms); err != nil && !kube_apierrs.IsNotFound(err) {
 			return kube_ctrl.Result{}, errors.Wrap(err, "unable to delete MeshService tracking headless Service endpoint")
@@ -279,53 +259,6 @@ func (r *MeshServiceReconciler) Reconcile(ctx context.Context, req kube_ctrl.Req
 	return kube_ctrl.Result{}, nil
 }
 
-// isServiceForGateway checks if Service backs gateway Pods by inspecting EndpointSlices
-func (r *MeshServiceReconciler) isServiceForGateway(ctx context.Context, log logr.Logger, svc *kube_core.Service) (bool, error) {
-	endpointSlices := &kube_discovery.EndpointSliceList{}
-	if err := r.List(
-		ctx,
-		endpointSlices,
-		kube_client.InNamespace(svc.Namespace),
-		kube_client.MatchingLabels(map[string]string{
-			kube_discovery.LabelServiceName: svc.Name,
-		}),
-	); err != nil {
-		return false, errors.Wrap(err, "unable to list EndpointSlices for Service")
-	}
-
-	for _, slice := range endpointSlices.Items {
-		for _, endpoint := range slice.Endpoints {
-			if endpoint.TargetRef == nil ||
-				endpoint.TargetRef.Kind != "Pod" ||
-				(endpoint.TargetRef.APIVersion != kube_core.SchemeGroupVersion.String() &&
-					endpoint.TargetRef.APIVersion != "") {
-				continue
-			}
-
-			pod := &kube_core.Pod{}
-			podKey := kube_types.NamespacedName{
-				Name:      endpoint.TargetRef.Name,
-				Namespace: string_util.OrDefault(endpoint.TargetRef.Namespace, svc.Namespace),
-			}
-			if err := r.Get(ctx, podKey, pod); err != nil {
-				if kube_apierrs.IsNotFound(err) {
-					continue
-				}
-				return false, errors.Wrap(err, "unable to get Pod for endpoint")
-			}
-
-			if _, ok := pod.GetAnnotations()[metadata.KumaGatewayAnnotation]; ok {
-				log.V(1).Info("service backs gateway pods. Ignoring.", "pod", podKey.String())
-				return true, nil
-			}
-
-			return false, nil
-		}
-	}
-
-	return false, nil
-}
-
 func (r *MeshServiceReconciler) setFromClusterIPSvc(_ context.Context, ms *meshservice_k8s.MeshService, svc *kube_core.Service) error {
 	if ms.GetGeneration() != 0 {
 		if owners := ms.GetOwnerReferences(); len(owners) == 0 || owners[0].UID != svc.GetUID() {
@@ -336,26 +269,15 @@ func (r *MeshServiceReconciler) setFromClusterIPSvc(_ context.Context, ms *meshs
 		}
 	}
 	ms.Labels[metadata.HeadlessService] = "false"
-	if r.InboundTagsDisabled {
-		matchLabels := maps.Clone(svc.Spec.Selector)
-		if matchLabels == nil {
-			matchLabels = map[string]string{}
-		}
-		matchLabels[mesh_proto.KubeNamespaceTag] = svc.GetNamespace()
-		ms.Spec.Selector = meshservice_api.Selector{
-			DataplaneLabels: &common_api.LabelSelector{
-				MatchLabels: &matchLabels,
-			},
-		}
-	} else {
-		dpTags := maps.Clone(svc.Spec.Selector)
-		if dpTags == nil {
-			dpTags = map[string]string{}
-		}
-		dpTags[mesh_proto.KubeNamespaceTag] = svc.GetNamespace()
-		ms.Spec.Selector = meshservice_api.Selector{
-			DataplaneTags: &dpTags,
-		}
+	matchLabels := maps.Clone(svc.Spec.Selector)
+	if matchLabels == nil {
+		matchLabels = map[string]string{}
+	}
+	matchLabels[mesh_proto.KubeNamespaceTag] = svc.GetNamespace()
+	ms.Spec.Selector = meshservice_api.Selector{
+		DataplaneLabels: &common_api.LabelSelector{
+			MatchLabels: &matchLabels,
+		},
 	}
 
 	ms.Status.VIPs = []meshservice_api.VIP{
@@ -415,11 +337,9 @@ func (r *MeshServiceReconciler) setFromPodAndHeadlessSvc(endpoint kube_discovery
 		}
 		ms.Status.VIPs = vips
 		owner := kube_core.Pod{
-			ObjectMeta: v1.ObjectMeta{
-				Name:      endpoint.TargetRef.Name,
-				Namespace: namespace,
-				UID:       endpoint.TargetRef.UID,
-			},
+			Name:      endpoint.TargetRef.Name,
+			Namespace: namespace,
+			UID:       endpoint.TargetRef.UID,
 		}
 		if err := kube_controllerutil.SetOwnerReference(&owner, ms, r.Scheme); err != nil {
 			return errors.Wrap(err, "could not set owner reference")
@@ -436,10 +356,8 @@ func (r *MeshServiceReconciler) manageMeshService(
 	meshServiceName kube_types.NamespacedName,
 ) (kube_controllerutil.OperationResult, error) {
 	ms := &meshservice_k8s.MeshService{
-		ObjectMeta: v1.ObjectMeta{
-			Name:      meshServiceName.Name,
-			Namespace: meshServiceName.Namespace,
-		},
+		Name:      meshServiceName.Name,
+		Namespace: meshServiceName.Namespace,
 	}
 
 	var unsupportedPorts []string
@@ -496,10 +414,8 @@ func (r *MeshServiceReconciler) manageMeshService(
 
 func (r *MeshServiceReconciler) deleteIfExist(ctx context.Context, key kube_types.NamespacedName) error {
 	ms := &meshservice_k8s.MeshService{
-		ObjectMeta: v1.ObjectMeta{
-			Name:      key.Name,
-			Namespace: key.Namespace,
-		},
+		Name:      key.Name,
+		Namespace: key.Namespace,
 	}
 	if err := r.Delete(ctx, ms); err != nil && !kube_apierrs.IsNotFound(err) {
 		return errors.Wrap(err, "could not delete MeshService")
@@ -514,7 +430,6 @@ func (r *MeshServiceReconciler) SetupWithManager(mgr kube_ctrl.Manager) error {
 		Watches(&kube_core.Namespace{}, kube_handler.EnqueueRequestsFromMapFunc(NamespaceToServiceMapper(r.Log, mgr.GetClient())), builder.WithPredicates(predicate.LabelChangedPredicate{})).
 		Watches(&v1alpha1.Mesh{}, kube_handler.EnqueueRequestsFromMapFunc(MeshToAllMeshServices(r.Log, mgr.GetClient())), builder.WithPredicates(CreateOrDeletePredicate{})).
 		Watches(&kube_discovery.EndpointSlice{}, kube_handler.EnqueueRequestsFromMapFunc(EndpointSliceToServicesMapper(r.Log, mgr.GetClient()))).
-		Watches(&kube_core.Pod{}, kube_handler.EnqueueRequestsFromMapFunc(PodToServicesMapper(r.Log, mgr.GetClient())), builder.WithPredicates(GatewayAnnotationChangedPredicate{})).
 		Complete(r)
 }
 
@@ -527,7 +442,7 @@ func EndpointSliceToServicesMapper(l logr.Logger, client kube_client.Client) kub
 			return nil
 		}
 		req := []kube_reconcile.Request{
-			{NamespacedName: kube_types.NamespacedName{Namespace: slice.Namespace, Name: svcName}},
+			{Namespace: slice.Namespace, Name: svcName},
 		}
 		return req
 	}
@@ -544,7 +459,7 @@ func NamespaceToServiceMapper(l logr.Logger, client kube_client.Client) kube_han
 		var req []kube_reconcile.Request
 		for _, svc := range services.Items {
 			req = append(req, kube_reconcile.Request{
-				NamespacedName: kube_types.NamespacedName{Namespace: svc.Namespace, Name: svc.Name},
+				Namespace: svc.Namespace, Name: svc.Name,
 			})
 		}
 		return req
@@ -562,40 +477,8 @@ func MeshToAllMeshServices(l logr.Logger, client kube_client.Client) kube_handle
 		var req []kube_reconcile.Request
 		for _, svc := range services.Items {
 			req = append(req, kube_reconcile.Request{
-				NamespacedName: kube_types.NamespacedName{Namespace: svc.Namespace, Name: svc.Name},
+				Namespace: svc.Namespace, Name: svc.Name,
 			})
-		}
-		return req
-	}
-}
-
-func PodToServicesMapper(l logr.Logger, client kube_client.Client) kube_handler.MapFunc {
-	l = l.WithName("pod-to-service-mapper")
-	return func(ctx context.Context, obj kube_client.Object) []kube_reconcile.Request {
-		pod := obj.(*kube_core.Pod)
-		services := &kube_core.ServiceList{}
-		if err := client.List(ctx, services, kube_client.InNamespace(pod.Namespace)); err != nil {
-			l.WithValues("pod", pod.Name, "namespace", pod.Namespace).Error(err, "failed to fetch Services")
-			return nil
-		}
-		var req []kube_reconcile.Request
-		for _, svc := range services.Items {
-			if svc.Spec.Selector == nil {
-				continue
-			}
-			// Check if Service selector matches Pod labels
-			matches := true
-			for key, value := range svc.Spec.Selector {
-				if pod.Labels[key] != value {
-					matches = false
-					break
-				}
-			}
-			if matches {
-				req = append(req, kube_reconcile.Request{
-					NamespacedName: kube_types.NamespacedName{Namespace: svc.Namespace, Name: svc.Name},
-				})
-			}
 		}
 		return req
 	}
@@ -611,19 +494,4 @@ func (p CreateOrDeletePredicate) Create(e event.CreateEvent) bool {
 
 func (p CreateOrDeletePredicate) Delete(e event.DeleteEvent) bool {
 	return true
-}
-
-type GatewayAnnotationChangedPredicate struct {
-	predicate.Funcs
-}
-
-func (p GatewayAnnotationChangedPredicate) Update(e event.UpdateEvent) bool {
-	if e.ObjectOld == nil || e.ObjectNew == nil {
-		return false
-	}
-	oldAnnotations := e.ObjectOld.GetAnnotations()
-	newAnnotations := e.ObjectNew.GetAnnotations()
-	_, oldHasGateway := oldAnnotations[metadata.KumaGatewayAnnotation]
-	_, newHasGateway := newAnnotations[metadata.KumaGatewayAnnotation]
-	return oldHasGateway != newHasGateway
 }

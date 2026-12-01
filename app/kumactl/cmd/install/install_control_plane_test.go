@@ -2,14 +2,18 @@ package install_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	k8s_yaml "k8s.io/apimachinery/pkg/util/yaml"
 	gatewayapi "sigs.k8s.io/gateway-api/apis/v1beta1"
 
 	"github.com/kumahq/kuma/v3/app/kumactl/pkg/test"
@@ -68,6 +72,77 @@ var _ = Context("kumactl install control-plane", func() {
 		// and output matches golden files
 		actual := stdout.Bytes()
 		Expect(actual).To(matchers.MatchGoldenEqual(filepath.Join("testdata", "install-control-plane.dump-values.yaml")))
+	})
+
+	It("should only reference existing kuma.io CRDs in admission webhook rules", func() {
+		// given
+		stdout, stderr, rootCmd := test.DefaultTestingRootCmd("install",
+			"control-plane",
+			"--tls-general-secret", "general-tls-secret",
+			"--tls-general-ca-bundle", "XYZ",
+			"--without-kubernetes-connection",
+		)
+
+		// when
+		err := rootCmd.Execute()
+
+		// then
+		Expect(err).ToNot(HaveOccurred())
+		Expect(stderr.String()).To(BeEmpty())
+
+		type renderedObject struct {
+			Kind string `json:"kind"`
+			Spec struct {
+				Group string `json:"group"`
+				Names struct {
+					Plural string `json:"plural"`
+				} `json:"names"`
+			} `json:"spec"`
+			Webhooks []struct {
+				Name  string `json:"name"`
+				Rules []struct {
+					APIGroups []string `json:"apiGroups"`
+					Resources []string `json:"resources"`
+				} `json:"rules"`
+			} `json:"webhooks"`
+		}
+
+		plurals := map[string]struct{}{}
+		referenced := map[string][]string{}
+		decoder := k8s_yaml.NewYAMLOrJSONDecoder(bytes.NewReader(stdout.Bytes()), 4096)
+		for {
+			obj := renderedObject{}
+			err := decoder.Decode(&obj)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			Expect(err).ToNot(HaveOccurred())
+
+			switch obj.Kind {
+			case "CustomResourceDefinition":
+				if obj.Spec.Group == "kuma.io" {
+					plurals[obj.Spec.Names.Plural] = struct{}{}
+				}
+			case "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration":
+				for _, webhook := range obj.Webhooks {
+					for _, rule := range webhook.Rules {
+						if !slices.Contains(rule.APIGroups, "kuma.io") {
+							continue
+						}
+						referenced[webhook.Name] = append(referenced[webhook.Name], rule.Resources...)
+					}
+				}
+			}
+		}
+
+		Expect(plurals).ToNot(BeEmpty())
+		Expect(referenced).ToNot(BeEmpty())
+		for webhook, resources := range referenced {
+			for _, resource := range resources {
+				Expect(plurals).To(HaveKey(resource),
+					fmt.Sprintf("webhook %q selects %q which is not the plural of any kuma.io CRD", webhook, resource))
+			}
+		}
 	})
 
 	type testCase struct {
@@ -133,7 +208,6 @@ var _ = Context("kumactl install control-plane", func() {
 				"--dataplane-init-registry", "kuma-ci",
 				"--dataplane-init-version", "greatest",
 				"--tls-api-server-secret", "api-server-secret",
-				"--tls-api-server-client-certs-secret", "api-server-client-secret",
 				"--tls-kds-zone-client-secret", "kds-ca-secret",
 				"--tls-general-ca-secret", "general-tls-secret-ca",
 				"--mode", "zone",
@@ -178,28 +252,17 @@ var _ = Context("kumactl install control-plane", func() {
 			},
 			goldenFile: "install-control-plane.zone.golden.yaml",
 		}),
-		Entry("should generate Kubernetes resources with Ingress enabled", testCase{
+		Entry("should generate Kubernetes resources for Zone with a Zone Token", testCase{
 			extraArgs: []string{
-				"--ingress-enabled",
-				"--ingress-drain-time", "60s",
 				"--mode", "zone",
 				"--zone", "zone-1",
 				"--kds-global-address", "grpcs://192.168.0.1:5685",
-				"--ingress-use-node-port",
+				"--zone-token-path", filepath.Join("testdata", "zone-token"),
 			},
-			goldenFile: "install-control-plane.with-ingress.golden.yaml",
-		}),
-		Entry("should generate Kubernetes resources with Egress enabled", testCase{
-			extraArgs: []string{
-				"--egress-enabled",
-				"--egress-drain-time", "60s",
-			},
-			goldenFile: "install-control-plane.with-egress.golden.yaml",
+			goldenFile: "install-control-plane.zone-token.golden.yaml",
 		}),
 		Entry("should work with --set", testCase{
 			extraArgs: []string{
-				"--set",
-				"egress.enabled=true,ingress.enabled=true",
 				"--set",
 				"controlPlane.mode=zone,controlPlane.zone=zone-1,controlPlane.kdsGlobalAddress=grpcs://foo.com",
 			},
@@ -258,18 +321,6 @@ controlPlane:
 			extraArgs: []string{"--mode", "global"},
 			errorMsg:  "Kubernetes-native Global Control Plane is not supported",
 		}),
-		Entry("--mode global with universal environment is still unsupported", errTestCase{
-			extraArgs: []string{"--mode", "global", "--set", "controlPlane.environment=universal"},
-			errorMsg:  "Kubernetes-native Global Control Plane is not supported",
-		}),
-		Entry("", errTestCase{
-			extraArgs: []string{"--kds-global-address", "grpcs://192.168.0.1:5685", "--mode", "zone", "--zone", "zone-1", "--set", "controlPlane.environment=universal", "--set", "egress.enabled=true"},
-			errorMsg:  "Can't have egress.enabled when running controlPlane.mode=='universal'",
-		}),
-		Entry("", errTestCase{
-			extraArgs: []string{"--kds-global-address", "grpcs://192.168.0.1:5685", "--mode", "zone", "--zone", "zone-1", "--set", "controlPlane.environment=universal", "--set", "egress.enabled=true"},
-			errorMsg:  "Can't have egress.enabled when running controlPlane.mode=='universal'",
-		}),
 		Entry("--zone is more than 253 characters", errTestCase{
 			extraArgs: []string{"--kds-global-address", "grpcs://192.168.0.1:5685", "--mode", "zone", "--zone", "takryywlpeftgnlwuwmwwfwohwzqxqlofjfsuuldtatoxlmnniytycvdnduwplvgnpnjwvzmbkqrvgnlovpynrtuyhhrqibdzwbfjrmhvwkkryzfnudghaxmegfvacjlytuyeikuawquolrykwwldjiynaxrpqgxmvwashrkigadzhxdeihcbjurhpmdrnulajpaspqcgzqxsnjrdenhruaawooojpyoprgnnoqiqdhncuztbgfsvhparjlippv"},
 			errorMsg:  "controlPlane.zone must be no more than 253 characters",
@@ -286,9 +337,21 @@ controlPlane:
 			extraArgs: []string{"--kds-global-address", "http://192.168.0.1:1234", "--mode", "zone", "--zone", "zone-1"},
 			errorMsg:  "controlPlane.kdsGlobalAddress must be a url with scheme grpcs:// or grpc:// got:'http://192.168.0.1:1234'",
 		}),
-		Entry("--kds-global-address is used with standalone", errTestCase{
+		Entry("--zone-token-path with --mode global", errTestCase{
+			extraArgs: []string{"--mode", "global", "--zone-token-path", filepath.Join("testdata", "zone-token")},
+			errorMsg:  "--zone-token-path can only be used with --mode=zone",
+		}),
+		Entry("--zone-token-path points at no file", errTestCase{
+			extraArgs: []string{"--mode", "zone", "--zone", "zone-1", "--zone-token-path", filepath.Join("testdata", "no-such-token")},
+			errorMsg:  "could not read the Zone Token from",
+		}),
+		Entry("--zone-token-path points at an empty file", errTestCase{
+			extraArgs: []string{"--mode", "zone", "--zone", "zone-1", "--zone-token-path", filepath.Join("testdata", "zone-token-empty")},
+			errorMsg:  "is empty",
+		}),
+		Entry("--mode standalone is no longer supported", errTestCase{
 			extraArgs: []string{"--kds-global-address", "192.168.0.1:1234", "--mode", "standalone"},
-			errorMsg:  "Can't specify a controlPlane.kdsGlobalAddress when controlPlane.mode!='zone'",
+			errorMsg:  "controlPlane.mode invalid got:'standalone'",
 		}),
 		Entry("--tls-general-secret without --tls-general-ca-bundle", errTestCase{
 			extraArgs: []string{"--tls-general-secret", "sec"},
@@ -319,6 +382,40 @@ controlPlane:
 				"--tls-general-ca-bundle", "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t",
 			},
 			errorMsg: "secretName and caBundle must be empty",
+		}),
+		Entry("egress preStopSleepSeconds not lower than terminationGracePeriodSeconds", errTestCase{
+			extraArgs: []string{
+				"--set", "meshes[0].name=default",
+				"--set", "meshes[0].egress.enabled=true",
+				"--set", "meshes[0].egress.terminationGracePeriodSeconds=10",
+				"--set", "meshes[0].egress.preStopSleepSeconds=30",
+			},
+			errorMsg: "meshes[default].egress: preStopSleepSeconds (30) must be lower than terminationGracePeriodSeconds (10)",
+		}),
+		Entry("ingress preStopSleepSeconds not lower than terminationGracePeriodSeconds", errTestCase{
+			extraArgs: []string{
+				"--set", "meshes[0].name=default",
+				"--set", "meshes[0].ingress.enabled=true",
+				"--set", "meshes[0].ingress.terminationGracePeriodSeconds=10",
+				"--set", "meshes[0].ingress.preStopSleepSeconds=30",
+			},
+			errorMsg: "meshes[default].ingress: preStopSleepSeconds (30) must be lower than terminationGracePeriodSeconds (10)",
+		}),
+		Entry("with a zone proxy pod label the chart sets", errTestCase{
+			extraArgs: []string{
+				"--set", "meshes[0].name=default",
+				"--set", "meshes[0].ingress.enabled=true",
+				"--set", "meshes[0].ingress.deployment.podLabels.kuma\\.io/sidecar-injection=disabled",
+			},
+			errorMsg: "meshes[default].ingress.deployment.podLabels: kuma.io/sidecar-injection is set by the chart",
+		}),
+		Entry("with a zone proxy pod annotation the chart sets", errTestCase{
+			extraArgs: []string{
+				"--set", "meshes[0].name=default",
+				"--set", "meshes[0].egress.enabled=true",
+				"--set", "meshes[0].egress.deployment.podAnnotations.kuma\\.io/reachable-backends=x",
+			},
+			errorMsg: "meshes[default].egress.deployment.podAnnotations: kuma.io/reachable-backends is set by the chart",
 		}),
 		Entry("with unexpected image tag", errTestCase{
 			extraArgs: []string{"--set", "global.image.tag=1.5.0"},

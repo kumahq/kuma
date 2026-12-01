@@ -10,9 +10,9 @@ import (
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	model "github.com/kumahq/kuma/v3/pkg/core/xds"
-	"github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	. "github.com/kumahq/kuma/v3/pkg/test/matchers"
 	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
+	xds_builders "github.com/kumahq/kuma/v3/pkg/test/xds/builders"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
@@ -23,7 +23,11 @@ var _ = Describe("TransparentProxyGenerator", func() {
 	type testCase struct {
 		proxy    *model.Proxy
 		expected string
-		tlsMode  *mesh_proto.CertificateAuthorityBackend_Mode
+	}
+
+	withWorkloadIdentity := func(proxy *model.Proxy) *model.Proxy {
+		proxy.WorkloadIdentity = &model.WorkloadIdentity{}
+		return proxy
 	}
 
 	strictInboundPortsProxy := func(inboundPorts []uint32) *model.Proxy {
@@ -33,21 +37,13 @@ var _ = Describe("TransparentProxyGenerator", func() {
 		}
 
 		return &model.Proxy{
-			Metadata: &model.DataplaneMetadata{Features: map[string]bool{
-				types.FeatureUnifiedResourceNaming: true,
-				types.FeatureStrictInboundPorts:    true,
-			}},
-			Id: *model.BuildProxyId("", "side-car"),
+			Metadata: &model.DataplaneMetadata{TransparentProxy: xds_builders.TransparentProxy("dualstack")},
+			Id:       *model.BuildProxyId("", "side-car"),
 			Dataplane: &core_mesh.DataplaneResource{
 				Meta: &test_model.ResourceMeta{Version: "v1"},
 				Spec: &mesh_proto.Dataplane{
 					Networking: &mesh_proto.Dataplane_Networking{
 						Inbound: inbounds,
-						TransparentProxying: &mesh_proto.Dataplane_Networking_TransparentProxying{
-							IpFamilyMode:         mesh_proto.Dataplane_Networking_TransparentProxying_DualStack,
-							RedirectPortOutbound: 15001,
-							RedirectPortInbound:  15006,
-						},
 					},
 				},
 			},
@@ -60,28 +56,13 @@ var _ = Describe("TransparentProxyGenerator", func() {
 		func(given testCase) {
 			// given
 			gen := &generator.TransparentProxyGenerator{}
-			var mtls *mesh_proto.Mesh_Mtls
-			if given.tlsMode != nil {
-				mtls = &mesh_proto.Mesh_Mtls{
-					EnabledBackend: "backend",
-					Backends: []*mesh_proto.CertificateAuthorityBackend{
-						{
-							Name: "backend",
-							Type: "builtin",
-							Mode: *given.tlsMode,
-						},
-					},
-				}
-			}
 			xdsCtx := xds_context.Context{
 				Mesh: xds_context.MeshContext{
 					Resource: &core_mesh.MeshResource{
 						Meta: &test_model.ResourceMeta{
 							Name: "default",
 						},
-						Spec: &mesh_proto.Mesh{
-							Mtls: mtls,
-						},
+						Spec: &mesh_proto.Mesh{},
 					},
 				},
 			}
@@ -120,15 +101,10 @@ var _ = Describe("TransparentProxyGenerator", func() {
 						Version: "v1",
 					},
 					Spec: &mesh_proto.Dataplane{
-						Networking: &mesh_proto.Dataplane_Networking{
-							TransparentProxying: &mesh_proto.Dataplane_Networking_TransparentProxying{
-								IpFamilyMode:         mesh_proto.Dataplane_Networking_TransparentProxying_DualStack,
-								RedirectPortOutbound: 15001,
-								RedirectPortInbound:  15006,
-							},
-						},
+						Networking: &mesh_proto.Dataplane_Networking{},
 					},
 				},
+				Metadata:          &model.DataplaneMetadata{TransparentProxy: xds_builders.TransparentProxy("dualstack")},
 				APIVersion:        envoy_common.APIV3,
 				InternalAddresses: DummyInternalAddresses,
 			},
@@ -142,15 +118,10 @@ var _ = Describe("TransparentProxyGenerator", func() {
 						Version: "v1",
 					},
 					Spec: &mesh_proto.Dataplane{
-						Networking: &mesh_proto.Dataplane_Networking{
-							TransparentProxying: &mesh_proto.Dataplane_Networking_TransparentProxying{
-								IpFamilyMode:         mesh_proto.Dataplane_Networking_TransparentProxying_DualStack,
-								RedirectPortOutbound: 15001,
-								RedirectPortInbound:  15006,
-							},
-						},
+						Networking: &mesh_proto.Dataplane_Networking{},
 					},
 				},
+				Metadata:   &model.DataplaneMetadata{TransparentProxy: xds_builders.TransparentProxy("dualstack")},
 				APIVersion: envoy_common.APIV3,
 			},
 			expected: "03.envoy.golden.yaml",
@@ -163,94 +134,47 @@ var _ = Describe("TransparentProxyGenerator", func() {
 						Version: "v1",
 					},
 					Spec: &mesh_proto.Dataplane{
-						Networking: &mesh_proto.Dataplane_Networking{
-							TransparentProxying: &mesh_proto.Dataplane_Networking_TransparentProxying{
-								IpFamilyMode:         mesh_proto.Dataplane_Networking_TransparentProxying_IPv4,
-								RedirectPortOutbound: 15001,
-								RedirectPortInbound:  15006,
-							},
-						},
+						Networking: &mesh_proto.Dataplane_Networking{},
 					},
 				},
+				Metadata:   &model.DataplaneMetadata{TransparentProxy: xds_builders.TransparentProxy("ipv4")},
 				APIVersion: envoy_common.APIV3,
 			},
 			expected: "04.envoy.golden.yaml",
 		}),
-		Entry("transparent_proxying=true,unified_naming=true", testCase{
+		Entry("transparent_proxying=true,inbound_filter,workload identity", testCase{
+			proxy:    withWorkloadIdentity(strictInboundPortsProxy([]uint32{8080})),
+			expected: "06.envoy.golden.yaml",
+		}),
+		Entry("transparent_proxying=true,inbound_filter,no identity", testCase{
+			proxy:    strictInboundPortsProxy([]uint32{8080}),
+			expected: "08.envoy.golden.yaml",
+		}),
+		Entry("transparent_proxying=true,inbound_filter,no identity,multiple ports", testCase{
+			proxy:    strictInboundPortsProxy([]uint32{8080, 9000}),
+			expected: "07.envoy.golden.yaml",
+		}),
+		Entry("transparent_proxying=true,inbound_filter,workload identity,duplicate_ports", testCase{
+			proxy:    withWorkloadIdentity(strictInboundPortsProxy([]uint32{8080, 8080})),
+			expected: "10.envoy.golden.yaml",
+		}),
+		Entry("transparent_proxying=true,inbound_filter,workload identity,no inbounds", testCase{
 			proxy: &model.Proxy{
-				Metadata: &model.DataplaneMetadata{Features: map[string]bool{types.FeatureUnifiedResourceNaming: true}},
+				Metadata: &model.DataplaneMetadata{TransparentProxy: xds_builders.TransparentProxy("dualstack")},
 				Id:       *model.BuildProxyId("", "side-car"),
 				Dataplane: &core_mesh.DataplaneResource{
 					Meta: &test_model.ResourceMeta{
 						Version: "v1",
 					},
 					Spec: &mesh_proto.Dataplane{
-						Networking: &mesh_proto.Dataplane_Networking{
-							TransparentProxying: &mesh_proto.Dataplane_Networking_TransparentProxying{
-								IpFamilyMode:         mesh_proto.Dataplane_Networking_TransparentProxying_DualStack,
-								RedirectPortOutbound: 15001,
-								RedirectPortInbound:  15006,
-							},
-						},
-					},
-				},
-				APIVersion:        envoy_common.APIV3,
-				InternalAddresses: DummyInternalAddresses,
-			},
-			expected: "05.envoy.golden.yaml",
-		}),
-		Entry("transparent_proxying=true,unified_naming=true,inbound_filter,strict", testCase{
-			proxy:    strictInboundPortsProxy([]uint32{8080}),
-			tlsMode:  mesh_proto.CertificateAuthorityBackend_STRICT.Enum(),
-			expected: "06.envoy.golden.yaml",
-		}),
-		Entry("transparent_proxying=true,unified_naming=true,inbound_filter,permissive", testCase{
-			proxy:    strictInboundPortsProxy([]uint32{8080, 9000}),
-			tlsMode:  mesh_proto.CertificateAuthorityBackend_PERMISSIVE.Enum(),
-			expected: "07.envoy.golden.yaml",
-		}),
-		Entry("transparent_proxying=true,unified_naming=true,inbound_filter,no tls", testCase{
-			proxy:    strictInboundPortsProxy([]uint32{8080}),
-			tlsMode:  mesh_proto.CertificateAuthorityBackend_PERMISSIVE.Enum(),
-			expected: "08.envoy.golden.yaml",
-		}),
-		Entry("transparent_proxying=true,unified_naming=true,inbound_filter,strict,duplicate_ports", testCase{
-			proxy:    strictInboundPortsProxy([]uint32{8080, 8080}),
-			tlsMode:  mesh_proto.CertificateAuthorityBackend_STRICT.Enum(),
-			expected: "10.envoy.golden.yaml",
-		}),
-		Entry("transparent_proxying=true,unified_naming=true,inbound_filter,strict,gateway", testCase{
-			proxy: &model.Proxy{
-				Metadata: &model.DataplaneMetadata{Features: map[string]bool{
-					types.FeatureUnifiedResourceNaming: true,
-					types.FeatureStrictInboundPorts:    true,
-				}},
-				Id: *model.BuildProxyId("", "side-car"),
-				Dataplane: &core_mesh.DataplaneResource{
-					Meta: &test_model.ResourceMeta{
-						Version: "v1",
-					},
-					Spec: &mesh_proto.Dataplane{
-						Networking: &mesh_proto.Dataplane_Networking{
-							Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-								Tags: map[string]string{
-									"app": "test-gateway",
-								},
-								Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-							},
-							TransparentProxying: &mesh_proto.Dataplane_Networking_TransparentProxying{
-								IpFamilyMode:         mesh_proto.Dataplane_Networking_TransparentProxying_DualStack,
-								RedirectPortOutbound: 15001,
-								RedirectPortInbound:  15006,
-							},
-						},
+						Networking: &mesh_proto.Dataplane_Networking{},
 					},
 				},
 				APIVersion:        envoy_common.APIV3,
 				Policies:          model.MatchedPolicies{},
 				InternalAddresses: DummyInternalAddresses,
+				WorkloadIdentity:  &model.WorkloadIdentity{},
 			},
-			tlsMode:  mesh_proto.CertificateAuthorityBackend_STRICT.Enum(),
 			expected: "09.envoy.golden.yaml",
 		}),
 	)

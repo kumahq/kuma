@@ -57,14 +57,9 @@ Create chart name and version as used by the chart label.
 {{ printf "%s" (default $defaultSvcName .Values.controlPlane.service.name) }}
 {{- end }}
 
-{{- define "kuma.ingress.serviceName" -}}
-{{- $defaultSvcName := printf "%s-ingress" (include "kuma.name" .) -}}
-{{ printf "%s" (default $defaultSvcName .Values.ingress.service.name) }}
-{{- end }}
-
-{{- define "kuma.egress.serviceName" -}}
-{{- $defaultSvcName := printf "%s-egress" (include "kuma.name" .) -}}
-{{ printf "%s" (default $defaultSvcName .Values.egress.service.name) }}
+{{- define "kuma.controlPlane.globalZoneSync.serviceName" -}}
+{{- $defaultSvcName := printf "%s-global-zone-sync" (include "kuma.name" .) -}}
+{{ printf "%s" (default $defaultSvcName .Values.controlPlane.globalZoneSyncService.name) }}
 {{- end }}
 
 {{/*
@@ -113,28 +108,6 @@ control plane deployment annotations
 {{- range $key, $value := $.Values.controlPlane.deploymentAnnotations }}
 {{ $key | quote }}: {{ $value | quote }}
 {{- end }}
-{{- end }}
-
-{{/*
-ingress labels
-*/}}
-{{- define "kuma.ingressLabels" -}}
-app: {{ include "kuma.name" . }}-ingress
-{{- range $key, $value := .Values.ingress.extraLabels }}
-{{ $key | quote }}: {{ $value | quote }}
-{{- end }}
-{{ include "kuma.labels" . }}
-{{- end }}
-
-{{/*
-egress labels
-*/}}
-{{- define "kuma.egressLabels" -}}
-app: {{ include "kuma.name" . }}-egress
-{{ range $key, $value := .Values.egress.extraLabels }}
-{{ $key | quote }}: {{ $value | quote }}
-{{ end }}
-{{- include "kuma.labels" . }}
 {{- end }}
 
 {{/*
@@ -245,7 +218,7 @@ env:
 - name: KUMA_DP_SERVER_HDS_ENABLED
   value: "false"
 - name: KUMA_MONITORING_ASSIGNMENT_SERVER_ENABLED
-  value: {{ .Values.controlPlane.madsServer.enabled | quote }}
+  value: "false"
 - name: KUMA_API_SERVER_READ_ONLY
   value: "true"
 - name: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_PORT
@@ -256,6 +229,8 @@ env:
   value: {{ .Values.cni.enabled | quote }}
 - name: KUMA_RUNTIME_KUBERNETES_INJECTOR_SIDECAR_CONTAINER_IMAGE
   value: {{ include "kuma.formatImage" (dict "image" .Values.dataPlane.image "root" $) | quote }}
+- name: KUMA_RUNTIME_KUBERNETES_INJECTOR_SIDECAR_CONTAINER_IMAGE_PULL_POLICY
+  value: {{ .Values.dataPlane.image.pullPolicy | quote }}
 - name: KUMA_INJECTOR_SIDECAR_CONTAINER_RESOURCES_REQUESTS_CPU
   value: {{ .Values.dataPlane.sidecarContainer.resources.requests.cpu | default "50m" | quote }}
 - name: KUMA_INJECTOR_SIDECAR_CONTAINER_RESOURCES_REQUESTS_MEMORY
@@ -266,6 +241,8 @@ env:
   value: {{ .Values.dataPlane.sidecarContainer.resources.limits.memory | default "512Mi" | quote }}
 - name: KUMA_INJECTOR_INIT_CONTAINER_IMAGE
   value: {{ include "kuma.formatImage" (dict "image" .Values.dataPlane.initImage "root" $) | quote }}
+- name: KUMA_INJECTOR_INIT_CONTAINER_IMAGE_PULL_POLICY
+  value: {{ .Values.dataPlane.image.pullPolicy | quote }}
 - name: KUMA_INJECTOR_INIT_CONTAINER_RESOURCES_REQUESTS_CPU
   value: {{ .Values.dataPlane.initContainer.resources.requests.cpu | default "20m" | quote }}
 - name: KUMA_INJECTOR_INIT_CONTAINER_RESOURCES_REQUESTS_MEMORY
@@ -282,10 +259,8 @@ env:
   value: {{ .Values.dataPlane.validationContainer.resources.limits.cpu | default "0" | quote }}
 - name: KUMA_INJECTOR_VALIDATION_CONTAINER_RESOURCES_LIMITS_MEMORY
   value: {{ .Values.dataPlane.validationContainer.resources.limits.memory | default "50M" | quote }}
-{{- if .Values.transparentProxy.configMap.enabled }}
 - name: KUMA_RUNTIME_KUBERNETES_INJECTOR_TRANSPARENT_PROXY_CONFIGMAP_NAME
   value: {{ include "kuma.transparentProxyConfigMapName" . | quote }}
-{{- end }}
 - name: KUMA_RUNTIME_KUBERNETES_INJECTOR_CA_CERT_FILE
   value: /var/run/secrets/kuma.io/tls-cert/ca.crt
 - name: KUMA_DEFAULTS_SKIP_MESH_CREATION
@@ -302,22 +277,18 @@ env:
 - name: KUMA_API_SERVER_HTTPS_TLS_KEY_FILE
   value: /var/run/secrets/kuma.io/api-server-tls-cert/tls.key
 {{- end }}
-{{- if .Values.controlPlane.tls.apiServer.clientCertsSecretName }}
-- name: KUMA_API_SERVER_AUTH_CLIENT_CERTS_DIR
-  value: /var/run/secrets/kuma.io/api-server-client-certs/
-{{- end }}
 {{- if and (eq .Values.controlPlane.mode "zone") (or .Values.controlPlane.tls.kdsZoneClient.secretName .Values.controlPlane.tls.kdsZoneClient.create) }}
 - name: KUMA_MULTIZONE_ZONE_KDS_ROOT_CA_FILE
   value: /var/run/secrets/kuma.io/kds-client-tls-cert/ca.crt
+{{- end }}
+{{- if include "kuma.zoneTokenSecretName" . }}
+- name: KUMA_MULTIZONE_ZONE_KDS_AUTH_TOKEN_PATH
+  value: /var/run/secrets/kuma.io/zone-token/{{ .Values.controlPlane.zoneToken.key }}
 {{- end }}
 - name: KUMA_API_SERVER_AUTHN_LOCALHOST_IS_ADMIN
   value: "false"
 - name: KUMA_RUNTIME_KUBERNETES_ALLOWED_USERS
   value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kuma.name" . }}-control-plane"
-{{- if .Values.experimental.inboundTagsDisabled }}
-- name: KUMA_EXPERIMENTAL_INBOUND_TAGS_DISABLED
-  value: "true"
-{{- end }}
 - name: KUMA_BOOTSTRAP_SERVER_PARAMS_ENVOY_ADMIN_UNIX_SOCKET
   value: {{ .Values.experimental.envoyAdminUnixSocket | quote }}
 {{- if and .Values.cni.enabled .Values.cni.taintController.enabled }}
@@ -334,10 +305,15 @@ env:
 {{- end }}
 - name: KUMA_PLUGIN_POLICIES_ENABLED
   value: {{ include "kuma.pluginPoliciesEnabled" . | quote }}
-{{- if .Values.dataPlane.features.unifiedResourceNaming }}
-- name: KUMA_RUNTIME_KUBERNETES_INJECTOR_UNIFIED_RESOURCE_NAMING_ENABLED
-  value: "true"
 {{- end }}
+
+{{/*
+Name of the Secret with the Zone Token, empty unless this is a Zone CP configured with one.
+*/}}
+{{- define "kuma.zoneTokenSecretName" -}}
+{{- if eq .Values.controlPlane.mode "zone" -}}
+{{ .Values.controlPlane.zoneToken.secretName }}
+{{- end -}}
 {{- end }}
 
 {{- define "kuma.controlPlane.tls.general.caSecretName" -}}
@@ -345,16 +321,10 @@ env:
 {{- end }}
 
 {{- define "kuma.universal.defaultEnv" -}}
-{{ if eq .Values.controlPlane.mode "zone" }}
-  {{ if .Values.ingress.enabled }}
-    {{ fail "Can't have ingress.enabled when running controlPlane.mode=='universal'" }}
-  {{ end }}
-  {{ if .Values.egress.enabled }}
-    {{ fail "Can't have egress.enabled when running controlPlane.mode=='universal'" }}
-  {{ end }}
-{{ end }}
-
 env:
+{{ include "kuma.parentEnv" . }}
+- name: KUMA_API_SERVER_AUTHN_LOCALHOST_IS_ADMIN
+  value: "false"
 - name: KUMA_PLUGIN_POLICIES_ENABLED
   value: {{ include "kuma.pluginPoliciesEnabled" . | quote }}
 - name: KUMA_GENERAL_WORK_DIR
@@ -367,6 +337,8 @@ env:
   value: "{{ .Values.postgres.port }}"
 - name: KUMA_DEFAULTS_SKIP_MESH_CREATION
   value: {{ .Values.controlPlane.defaults.skipMeshCreation | quote }}
+- name: KUMA_MONITORING_ASSIGNMENT_SERVER_ENABLED
+  value: {{ .Values.controlPlane.madsServer.enabled | quote }}
 {{ if and (eq .Values.controlPlane.mode "zone") .Values.controlPlane.tls.general.secretName }}
 - name: KUMA_GENERAL_TLS_CERT_FILE
   value: /var/run/secrets/kuma.io/tls-cert/tls.crt
@@ -387,6 +359,10 @@ env:
 - name: KUMA_MULTIZONE_ZONE_KDS_ROOT_CA_FILE
   value: /var/run/secrets/kuma.io/kds-client-tls-cert/ca.crt
 {{- end }}
+{{- if include "kuma.zoneTokenSecretName" . }}
+- name: KUMA_MULTIZONE_ZONE_KDS_AUTH_TOKEN_PATH
+  value: /var/run/secrets/kuma.io/zone-token/{{ .Values.controlPlane.zoneToken.key }}
+{{- end }}
 {{- if .Values.controlPlane.tls.kdsZoneClient.skipVerify }}
 - name: KUMA_MULTIZONE_ZONE_KDS_TLS_SKIP_VERIFY
   value: "true"
@@ -396,10 +372,6 @@ env:
   value: /var/run/secrets/kuma.io/api-server-tls-cert/tls.crt
 - name: KUMA_API_SERVER_HTTPS_TLS_KEY_FILE
   value: /var/run/secrets/kuma.io/api-server-tls-cert/tls.key
-{{- end }}
-{{- if .Values.controlPlane.tls.apiServer.clientCertsSecretName }}
-- name: KUMA_API_SERVER_AUTH_CLIENT_CERTS_DIR
-  value: /var/run/secrets/kuma.io/api-server-client-certs/
 {{- end }}
 - name: KUMA_STORE_POSTGRES_TLS_MODE
   value: {{ .Values.postgres.tls.mode }}
@@ -423,3 +395,4 @@ env:
 {{- end }}
 {{- end }}
 {{- end }}
+

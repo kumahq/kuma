@@ -37,64 +37,22 @@ components:
                   $ref: '#/components/schemas/MeshItem'
                 type: array
               next:
-                description: URL to the next page
-                type: string
+                description: URL to the next page, or null when this is the last page
+                type:
+                - string
+                - "null"
               total:
                 description: The total number of entities
                 type: number
+            required:
+            - total
+            - items
+            - next
             type: object
       description: List
   schemas:
     MeshItem:
       properties:
-        constraints:
-          description: Constraints that applies to the mesh and its entities
-          properties:
-            dataplaneProxy:
-              description: |-
-                DataplaneProxyMembership defines a set of requirements for data plane
-                proxies to be a member of the mesh.
-              properties:
-                requirements:
-                  description: |-
-                    Requirements defines a set of requirements that data plane proxies must
-                    fulfill in order to join the mesh. A data plane proxy must fulfill at
-                    least one requirement in order to join the mesh. Empty list of allowed
-                    requirements means that any proxy that is not explicitly denied can join.
-                  items:
-                    description: Rules defines a set of rules for data plane proxies
-                      to be member of the mesh.
-                    properties:
-                      tags:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Tags defines set of required tags. You can specify '*' in value to
-                          require non empty value of tag
-                        type: object
-                    type: object
-                  type: array
-                restrictions:
-                  description: |-
-                    Restrictions defines a set of restrictions that data plane proxies cannot
-                    fulfill in order to join the mesh. A data plane proxy cannot fulfill any
-                    requirement in order to join the mesh.
-                    Restrictions takes precedence over requirements.
-                  items:
-                    description: Rules defines a set of rules for data plane proxies
-                      to be member of the mesh.
-                    properties:
-                      tags:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Tags defines set of required tags. You can specify '*' in value to
-                          require non empty value of tag
-                        type: object
-                    type: object
-                  type: array
-              type: object
-          type: object
         creationTime:
           description: Time at which the resource was created
           format: date-time
@@ -108,34 +66,19 @@ components:
           additionalProperties:
             type: string
           type: object
-        metrics:
+        meshServices:
           description: |-
-            Configuration for metrics collected and exposed by dataplanes.
+            Deprecated: ignored since 3.0, where every mesh behaves as Exclusive.
+            Kept only so pre-3.0 zones keep receiving the mode over KDS.
 
-            Settings defined here become defaults for every dataplane in a given Mesh.
-            Additionally, it is also possible to further customize this configuration
-            for each dataplane individually using Dataplane resource.
-            +optional
+            Deprecated: Marked as deprecated in api/mesh/v1alpha1/mesh.proto.
           properties:
-            backends:
-              description: List of available Metrics backends
-              items:
-                description: MetricsBackend defines metric backends
-                properties:
-                  conf:
-                    oneOf:
-                    - $ref: /specs/protoresources/prometheusmetricsbackendconfig/schema.yaml#/components/schemas/PrometheusMetricsBackendConfig
-                    type: object
-                  name:
-                    description: Name of the backend, can be then used in Mesh.metrics.enabledBackend
-                    type: string
-                  type:
-                    description: Type of the backend (Kuma ships with 'prometheus')
-                    type: string
-                type: object
-              type: array
-            enabledBackend:
-              description: Name of the enabled backend
+            mode:
+              enum:
+              - Disabled
+              - Everywhere
+              - ReachableBackends
+              - Exclusive
               type: string
           type: object
         modificationTime:
@@ -143,118 +86,10 @@ components:
           format: date-time
           readOnly: true
           type: string
-        mtls:
-          description: |-
-            mTLS settings.
-            +optional
-          properties:
-            backends:
-              description: List of available Certificate Authority backends
-              items:
-                description: CertificateAuthorityBackend defines Certificate Authority
-                  backend
-                properties:
-                  conf:
-                    oneOf:
-                    - $ref: /specs/protoresources/providedcertificateauthorityconfig/schema.yaml#/components/schemas/ProvidedCertificateAuthorityConfig
-                    - $ref: /specs/protoresources/builtincertificateauthorityconfig/schema.yaml#/components/schemas/BuiltinCertificateAuthorityConfig
-                    type: object
-                  dpCert:
-                    description: Dataplane certificate settings
-                    properties:
-                      requestTimeout:
-                        description: Timeout on request to CA for DP certificate generation
-                          and retrieval
-                        properties:
-                          nanos:
-                            type: integer
-                          seconds:
-                            type: integer
-                        type: object
-                      rotation:
-                        description: Rotation settings
-                        properties:
-                          expiration:
-                            description: Time after which generated certificate for
-                              Dataplane will expire
-                            type: string
-                        type: object
-                    type: object
-                  mode:
-                    description: |-
-                      Mode defines the behaviour of inbound listeners with regard to traffic
-                      encryption
-                    oneOf:
-                    - type: string
-                    - type: integer
-                  name:
-                    description: Name of the backend
-                    type: string
-                  rootChain:
-                    properties:
-                      requestTimeout:
-                        description: |-
-                          Timeout on request for to CA for root certificate chain.
-                          If not specified, defaults to 10s.
-                        properties:
-                          nanos:
-                            type: integer
-                          seconds:
-                            type: integer
-                        type: object
-                    type: object
-                  type:
-                    description: |-
-                      Type of the backend. Has to be one of the loaded plugins (Kuma ships with
-                      builtin and provided)
-                    type: string
-                type: object
-              type: array
-            enabledBackend:
-              description: Name of the enabled backend
-              type: string
-            skipValidation:
-              description: If enabled, skips CA validation.
-              type: boolean
-          type: object
         name:
+          maxLength: 253
+          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
           type: string
-        networking:
-          description: Networking settings of the mesh
-          properties:
-            outbound:
-              description: Outbound settings
-              properties:
-                passthrough:
-                  description: Control the passthrough cluster
-                  type: boolean
-              type: object
-          type: object
-        routing:
-          description: Routing settings of the mesh
-          properties:
-            defaultForbidMeshExternalServiceAccess:
-              description: |-
-                If true, blocks traffic to MeshExternalServices.
-                Default: false
-              type: boolean
-            localityAwareLoadBalancing:
-              description: Enable the Locality Aware Load Balancing
-              type: boolean
-            zoneEgress:
-              description: |-
-                Enable routing traffic to services in other zone or external services
-                through ZoneEgress. Default: false
-              type: boolean
-          type: object
-        skipCreatingInitialPolicies:
-          description: |-
-            List of policies to skip creating by default when the mesh is created.
-            e.g. TrafficPermission, MeshRetry, etc. An '*' can be used to skip all
-            policies.
-          items:
-            type: string
-          type: array
         type:
           type: string
       required:
@@ -304,7 +139,36 @@ paths:
       responses:
         "200":
           $ref: '#/components/responses/MeshList'
-      summary: Returns a list of Mesh in the mesh.
+      summary: Returns a list of Mesh.
+      tags:
+      - Mesh
+    post:
+      description: Creates a resource using the name in the body. An existing resource
+        is never modified. Requires Kuma 3.0 or later.
+      operationId: postMesh
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MeshItem'
+        description: Resource to create
+        required: true
+      responses:
+        "201":
+          $ref: '#/components/responses/MeshCreateOrUpdateSuccessResponse'
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: ../../base/specs/common/error_schema.yaml#/components/schemas/Error
+          description: Invalid resource
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: ../../base/specs/common/error_schema.yaml#/components/schemas/Error
+          description: A resource with this identity already exists
+      summary: Creates Mesh entity
       tags:
       - Mesh
   /meshes/{name}:

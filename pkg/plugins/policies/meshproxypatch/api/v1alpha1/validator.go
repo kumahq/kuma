@@ -32,21 +32,20 @@ func (r *MeshProxyPatchResource) validate() error {
 	return verr.OrNil()
 }
 
-func (r *MeshProxyPatchResource) validateTop(targetRef *common_api.TargetRef) validators.ValidationError {
+func (r *MeshProxyPatchResource) validateTop(targetRef *common_api.TopLevelTargetRef) validators.ValidationError {
 	if targetRef == nil {
 		return validators.ValidationError{}
 	}
 	switch core_model.PolicyRole(r.GetMeta()) {
 	case mesh_proto.SystemPolicyRole:
-		return mesh.ValidateTargetRef(*targetRef, &mesh.ValidateTargetRefOpts{
+		return mesh.ValidateTargetRef(targetRef.ToTargetRef(), &mesh.ValidateTargetRefOpts{
 			SupportedKinds: []common_api.TargetRefKind{
 				common_api.Mesh,
 				common_api.Dataplane,
 			},
-			GatewayListenerTagsAllowed: false,
 		})
 	default:
-		return mesh.ValidateTargetRef(*targetRef, &mesh.ValidateTargetRefOpts{
+		return mesh.ValidateTargetRef(targetRef.ToTargetRef(), &mesh.ValidateTargetRefOpts{
 			SupportedKinds: []common_api.TargetRefKind{
 				common_api.Mesh,
 				common_api.Dataplane,
@@ -150,7 +149,7 @@ func validateVirtualHostMod(mod VirtualHostMod) validators.ValidationError {
 	path := validators.RootedAt("virtualHost")
 	switch mod.Operation {
 	case ModOpAdd:
-		if mod.Match != nil && mod.Match.Name != nil {
+		if mod.Match.Name != nil {
 			verr.AddViolationAt(path.Field("match").Field("name"), validators.MustNotBeDefined)
 		}
 		verr.Add(validateResourceValue(path.Field("value"), mod.Value, &envoy_route_v3.VirtualHost{}))

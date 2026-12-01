@@ -33,7 +33,18 @@ type DPNotFoundRetry struct {
 	MaxTimes uint
 }
 
-func NewCallbacks(resManager core_manager.ReadOnlyResourceManager, authenticator Authenticator, dpNotFoundRetry DPNotFoundRetry) util_xds.MultiXDSCallbacks {
+type BindingLookup interface {
+	// Binding returns the binding of an authenticated stream; false if it is not.
+	Binding(streamID core_xds.StreamID) (Binding, bool)
+}
+
+// Callbacks authenticate xDS streams and keep what each stream's credential is bound to.
+type Callbacks interface {
+	util_xds.MultiXDSCallbacks
+	BindingLookup
+}
+
+func NewCallbacks(resManager core_manager.ReadOnlyResourceManager, authenticator Authenticator, dpNotFoundRetry DPNotFoundRetry) Callbacks {
 	if dpNotFoundRetry.Backoff == 0 { // backoff cannot be 0
 		dpNotFoundRetry.Backoff = 1 * time.Millisecond
 	}
@@ -63,14 +74,25 @@ func (d *authCallbacks) getDeltaStreams() map[core_xds.StreamID]stream {
 type stream struct {
 	// context of the stream that contains a credential
 	ctx context.Context
-	// Dataplane / ZoneIngress / ZoneEgress associated with this XDS stream.
+	// Dataplane associated with this XDS stream.
 	resource model.Resource
 	// nodeID of the stream. Has to be the same for the whole life of a stream.
 	nodeID        string
 	authenticated bool
+	binding       Binding
 }
 
-var _ util_xds.MultiXDSCallbacks = &authCallbacks{}
+var _ Callbacks = &authCallbacks{}
+
+func (a *authCallbacks) Binding(streamID core_xds.StreamID) (Binding, bool) {
+	a.RLock()
+	defer a.RUnlock()
+	s, ok := a.deltaStreams[streamID]
+	if !ok || !s.authenticated {
+		return Binding{}, false
+	}
+	return s.binding, true
+}
 
 func (a *authCallbacks) OnDeltaStreamOpen(ctx context.Context, streamID core_xds.StreamID, _ string) error {
 	a.Lock()
@@ -107,10 +129,12 @@ func (a *authCallbacks) onStreamRequest(streamID core_xds.StreamID, req util_xds
 		if err != nil {
 			return errors.Wrap(err, "could not extract credential from DiscoveryRequest")
 		}
-		if err := a.authenticator.Authenticate(user.Ctx(s.ctx, user.ControlPlane), s.resource, credential); err != nil {
+		binding, err := a.authenticator.Authenticate(user.Ctx(s.ctx, user.ControlPlane), s.resource, credential)
+		if err != nil {
 			return errors.Wrap(err, "authentication failed")
 		}
 		s.authenticated = true
+		s.binding = binding
 	}
 	a.Lock()
 	getStreamsState()[streamID] = s
@@ -155,17 +179,10 @@ func (a *authCallbacks) resource(ctx context.Context, md *core_xds.DataplaneMeta
 		return nil, errors.Wrap(err, "request must have a valid Proxy ID")
 	}
 
-	var resource model.Resource
-	switch md.GetProxyType() {
-	case mesh_proto.IngressProxyType:
-		resource = core_mesh.NewZoneIngressResource()
-	case mesh_proto.EgressProxyType:
-		resource = core_mesh.NewZoneEgressResource()
-	case mesh_proto.DataplaneProxyType:
-		resource = core_mesh.NewDataplaneResource()
-	default:
-		return nil, errors.Errorf("unsupported proxy type %q", md.GetProxyType())
+	if pt := md.GetProxyType(); pt != mesh_proto.DataplaneProxyType {
+		return nil, errors.Errorf("unsupported proxy type %q", pt)
 	}
+	var resource model.Resource = core_mesh.NewDataplaneResource()
 
 	backoff := retry.WithMaxRetries(uint64(a.dpNotFoundRetry.MaxTimes), retry.NewConstant(a.dpNotFoundRetry.Backoff))
 	err = retry.Do(ctx, backoff, func(ctx context.Context) error {

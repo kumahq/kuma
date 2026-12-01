@@ -6,7 +6,6 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kumahq/kuma/v3/pkg/api-server/authn"
-	core_ca "github.com/kumahq/kuma/v3/pkg/core/ca"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/providers"
 	core_store "github.com/kumahq/kuma/v3/pkg/core/resources/store"
@@ -77,12 +76,6 @@ type RuntimePlugin interface {
 	Customize(core_runtime.Runtime) error
 }
 
-// CaPlugin is responsible for providing Certificate Authority Manager
-type CaPlugin interface {
-	Plugin
-	NewCaManager(PluginContext, PluginConfig) (core_ca.Manager, error)
-}
-
 // AuthnAPIServerPlugin is responsible for providing authenticator for API Server.
 type AuthnAPIServerPlugin interface {
 	Plugin
@@ -105,6 +98,8 @@ type MatchedPoliciesConfig struct {
 	// nil disables caching
 	Cache              PolicyMatchingCacheAccessor
 	PolicyMatchingHash string
+	// DataplaneHash is a precomputed DataplaneResource.Hash(), computed on demand when nil; callers looping over policy types should set it once. EXC:FILE011:documents-a-non-obvious-invariant
+	DataplaneHash []byte
 }
 
 func NewMatchedPoliciesConfig(opts ...MatchedPoliciesOption) *MatchedPoliciesConfig {
@@ -130,6 +125,12 @@ func WithCache(c PolicyMatchingCacheAccessor, policyMatchingHash string) Matched
 	}
 }
 
+func WithDataplaneHash(hash []byte) MatchedPoliciesOption {
+	return func(cfg *MatchedPoliciesConfig) {
+		cfg.DataplaneHash = hash
+	}
+}
+
 // PolicyPlugin a plugin to add a Policy to Kuma
 type PolicyPlugin interface {
 	Plugin
@@ -140,13 +141,6 @@ type PolicyPlugin interface {
 	// Apply to `rs` using the `ctx` and `proxy` the mutation for all policies of the type this plugin implements.
 	// You can access matching policies by using `proxy.Policies.Dynamic`.
 	Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *core_xds.Proxy) error
-}
-
-type EgressPolicyPlugin interface {
-	PolicyPlugin
-	// EgressMatchedPolicies returns all the policies of the plugins' type matching the external service that
-	// should be applied on the zone egress.
-	EgressMatchedPolicies(tags map[string]string, resources xds_context.Resources, opts ...MatchedPoliciesOption) (core_xds.TypedMatchingPolicies, error)
 }
 
 // ProxyPlugin a plugin to modify the proxy. This happens before any `PolicyPlugin` or any envoy generation. and it is applied both for Dataplanes and ZoneProxies

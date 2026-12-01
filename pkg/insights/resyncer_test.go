@@ -36,10 +36,8 @@ func legacyMesh() *core_mesh.MeshResource {
 
 var _ = Describe("Insight Persistence", func() {
 	var rm manager.ResourceManager
-	// rawStore bypasses manager-level validation. It exists to seed dataplanes
-	// that predate an upgrade (e.g. a BUILTIN gateway created before the CP
-	// started rejecting them at admission) so resyncer read-path compat with
-	// already-persisted legacy data keeps being exercised.
+	// rawStore backs the resource manager and bypasses manager-level validation
+	// when a test needs to seed data directly.
 	var rawStore store.ResourceStore
 	var metric metrics.Metrics
 	minInterval := time.Second
@@ -192,93 +190,6 @@ var _ = Describe("Insight Persistence", func() {
 		}).Should(Succeed())
 	})
 
-	It("should count dataplanes by type", func() {
-		// setup
-		err := rm.Create(context.Background(), legacyMesh(), store.CreateByKey("mesh-1", model.NoMesh))
-		Expect(err).ToNot(HaveOccurred())
-
-		err = rm.Create(context.Background(), &core_mesh.DataplaneResource{Spec: samples.Dataplane}, store.CreateByKey("dp1", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp1 := core_mesh.NewDataplaneInsightResource()
-		dp1.Spec.Subscriptions = append(dp1.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			Id: strconv.Itoa(1),
-		})
-		err = rm.Create(context.Background(), dp1, store.CreateByKey("dp1", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		err = rm.Create(context.Background(), &core_mesh.DataplaneResource{Spec: samples.Dataplane}, store.CreateByKey("dp2", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp2 := core_mesh.NewDataplaneInsightResource()
-		dp2.Spec.Subscriptions = append(dp2.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			Id: strconv.Itoa(2),
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-			DisconnectTime: &timestamppb.Timestamp{
-				Seconds: 101,
-				Nanos:   202,
-			},
-		})
-		err = rm.Create(context.Background(), dp2, store.CreateByKey("dp2", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		err = rm.Create(context.Background(), &core_mesh.DataplaneResource{Spec: samples.Dataplane}, store.CreateByKey("dp3", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp3 := core_mesh.NewDataplaneInsightResource()
-		dp3.Spec.Subscriptions = append(dp3.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			Id: strconv.Itoa(3),
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-		})
-		err = rm.Create(context.Background(), dp3, store.CreateByKey("dp3", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		err = rm.Create(context.Background(), &core_mesh.DataplaneResource{Spec: samples.GatewayDataplane}, store.CreateByKey("dp4", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp4 := core_mesh.NewDataplaneInsightResource()
-		dp4.Spec.Subscriptions = append(dp4.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			Id: strconv.Itoa(4),
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-		})
-		err = rm.Create(context.Background(), dp4, store.CreateByKey("dp4", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		step(stepsToResync)
-
-		// when
-		Eventually(func(g Gomega) {
-			meshInsight := core_mesh.NewMeshInsightResource()
-			err := rm.Get(context.Background(), meshInsight, store.GetByKey("mesh-1", model.NoMesh))
-			g.Expect(err).ToNot(HaveOccurred())
-
-			// then
-			standardDP := meshInsight.Spec.GetDataplanesByType().GetStandard()
-			g.Expect(standardDP.GetTotal()).To(Equal(uint32(3)))
-			g.Expect(standardDP.GetOnline()).To(Equal(uint32(1)))
-			g.Expect(standardDP.GetOffline()).To(Equal(uint32(2)))
-
-			gatewayDP := meshInsight.Spec.GetDataplanesByType().GetGateway()
-			g.Expect(gatewayDP.GetTotal()).To(Equal(uint32(1)))
-			g.Expect(gatewayDP.GetOffline()).To(Equal(uint32(0)))
-			g.Expect(gatewayDP.GetOnline()).To(Equal(uint32(1)))
-
-			delegatedGatewayDP := meshInsight.Spec.GetDataplanesByType().GetGatewayDelegated()
-			g.Expect(delegatedGatewayDP.GetTotal()).To(Equal(uint32(1)))
-			g.Expect(delegatedGatewayDP.GetOffline()).To(Equal(uint32(0)))
-			g.Expect(delegatedGatewayDP.GetOnline()).To(Equal(uint32(1)))
-		}).Should(Succeed())
-	})
-
 	It("should count dataplanes by mTLS backends", func() {
 		// given mesh
 		err := rm.Create(context.Background(), legacyMesh(), store.CreateByKey("mesh-1", model.NoMesh))
@@ -337,7 +248,7 @@ var _ = Describe("Insight Persistence", func() {
 		}).Should(Succeed())
 	})
 
-	It("should count dataplane secrets and mesh service as a resource but not as policy", func() {
+	It("should count dataplane secrets and mesh service as a resource", func() {
 		err := rm.Create(context.Background(), legacyMesh(), store.CreateByKey("mesh-1", model.NoMesh))
 		Expect(err).ToNot(HaveOccurred())
 
@@ -358,120 +269,10 @@ var _ = Describe("Insight Persistence", func() {
 		Expect(insight.Spec.Resources[string(system.SecretType)].Total).To(Equal(uint32(1)))
 		Expect(insight.Spec.Resources[string(meshservice_api.MeshServiceType)].Total).To(Equal(uint32(1)))
 
-		Expect(insight.Spec.Policies[string(core_mesh.DataplaneType)]).To(BeNil())
-		Expect(insight.Spec.Policies[string(system.SecretType)]).To(BeNil())
 		Expect(insight.Spec.Dataplanes.Total).To(Equal(uint32(1)))
 	})
 
-	It("should return correct statuses in service insights", func() {
-		err := rm.Create(context.Background(), legacyMesh(), store.CreateByKey("mesh-1", model.NoMesh))
-		Expect(err).ToNot(HaveOccurred())
-
-		// Regular kuma.io/service inbounds are represented by MeshService and never
-		// reach ServiceInsight, so the only service type still tracked here (and
-		// whose status/dataplane counts are still computed) is the delegated gateway.
-		newDelegatedGateway := func(address string) *core_mesh.DataplaneResource {
-			dp := core_mesh.NewDataplaneResource()
-			dp.Spec = &mesh_proto.Dataplane{
-				Networking: &mesh_proto.Dataplane_Networking{
-					Address: address,
-					Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-						Tags: map[string]string{
-							"kuma.io/service": "backend-1",
-						},
-						Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-					},
-				},
-			}
-			return dp
-		}
-
-		dp1 := newDelegatedGateway("192.0.0.1")
-		err = rm.Create(context.Background(), dp1, store.CreateByKey("dp1", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dpi1 := core_mesh.NewDataplaneInsightResource()
-		dpi1.Spec.Subscriptions = append(dpi1.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-		})
-
-		err = rm.Create(context.Background(), dpi1, store.CreateByKey("dp1", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp2 := newDelegatedGateway("192.0.0.2")
-		err = rm.Create(context.Background(), dp2, store.CreateByKey("dp2", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dpi2 := core_mesh.NewDataplaneInsightResource()
-		dpi2.Spec.Subscriptions = append(dpi2.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-		})
-
-		err = rm.Create(context.Background(), dpi2, store.CreateByKey("dp2", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp3 := newDelegatedGateway("192.0.0.3")
-		err = rm.Create(context.Background(), dp3, store.CreateByKey("dp3", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dpi3 := core_mesh.NewDataplaneInsightResource()
-		dpi3.Spec.Subscriptions = append(dpi3.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-			DisconnectTime: &timestamppb.Timestamp{
-				Seconds: 101,
-				Nanos:   202,
-			},
-		})
-
-		err = rm.Create(context.Background(), dpi3, store.CreateByKey("dp3", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dp4 := newDelegatedGateway("192.0.0.4")
-		err = rm.Create(context.Background(), dp4, store.CreateByKey("dp4", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		dpi4 := core_mesh.NewDataplaneInsightResource()
-		dpi4.Spec.Subscriptions = append(dpi4.Spec.Subscriptions, &mesh_proto.DiscoverySubscription{
-			ConnectTime: &timestamppb.Timestamp{
-				Seconds: 100,
-				Nanos:   200,
-			},
-			DisconnectTime: &timestamppb.Timestamp{
-				Seconds: 101,
-				Nanos:   202,
-			},
-		})
-
-		err = rm.Create(context.Background(), dpi4, store.CreateByKey("dp4", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		step(stepsToResync)
-
-		// when
-		Eventually(func(g Gomega) {
-			serviceInsight := core_mesh.NewServiceInsightResource()
-			err := rm.Get(context.Background(), serviceInsight, store.GetByKey("all-services-mesh-1", "mesh-1"))
-			g.Expect(err).ToNot(HaveOccurred())
-
-			service := serviceInsight.Spec.Services["backend-1"]
-			// then
-			g.Expect(service.ServiceType).To(Equal(mesh_proto.ServiceInsight_Service_gateway_delegated))
-			g.Expect(service.Status).To(Equal(mesh_proto.ServiceInsight_Service_partially_degraded))
-			g.Expect(service.Dataplanes.Online).To(Equal(uint32(2)))
-			g.Expect(service.Dataplanes.Offline).To(Equal(uint32(2)))
-		}).Should(Succeed())
-	})
-
-	It("should only compute delegated gateways", func() {
+	It("should not compute a services stat for gateway or regular dataplanes", func() {
 		// given a mesh
 		mesh := core_mesh.NewMeshResource()
 		err := rm.Create(context.Background(), mesh, store.CreateByKey("mesh-1", model.NoMesh))
@@ -485,9 +286,6 @@ var _ = Describe("Insight Persistence", func() {
 				Inbound: []*mesh_proto.Dataplane_Networking_Inbound{
 					{
 						Port: 5000,
-						Tags: map[string]string{
-							"kuma.io/service": "backend",
-						},
 					},
 				},
 			},
@@ -500,30 +298,9 @@ var _ = Describe("Insight Persistence", func() {
 		delegatedGw.Spec = &mesh_proto.Dataplane{
 			Networking: &mesh_proto.Dataplane_Networking{
 				Address: "10.0.0.2",
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-					Tags: map[string]string{"kuma.io/service": "delegated-gw"},
-					Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-				},
 			},
 		}
 		err = rm.Create(context.Background(), delegatedGw, store.CreateByKey("dp2", "mesh-1"))
-		Expect(err).ToNot(HaveOccurred())
-
-		// a builtin gateway, which is not reported in Exclusive mode
-		builtinGw := core_mesh.NewDataplaneResource()
-		builtinGw.Spec = &mesh_proto.Dataplane{
-			Networking: &mesh_proto.Dataplane_Networking{
-				Address: "10.0.0.3",
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-					Tags: map[string]string{"kuma.io/service": "builtin-gw"},
-					Type: mesh_proto.Dataplane_Networking_Gateway_BUILTIN,
-				},
-			},
-		}
-		// BUILTIN gateways are rejected by DataplaneResource.Validate() on
-		// creation, so seed this one directly through the store to simulate
-		// data that was already persisted before the upgrade.
-		err = rawStore.Create(context.Background(), builtinGw, store.CreateByKey("dp3", "mesh-1"))
 		Expect(err).ToNot(HaveOccurred())
 
 		externalService := samples2.MeshExternalServiceExampleBuilder().WithMesh("mesh-1").WithName("es1").Build()
@@ -532,24 +309,11 @@ var _ = Describe("Insight Persistence", func() {
 
 		step(stepsToResync)
 
-		// then the MeshInsight is computed but reports no Services stat
+		// then the MeshInsight is computed
 		Eventually(func(g Gomega) {
 			meshInsight := core_mesh.NewMeshInsightResource()
 			err := rm.Get(context.Background(), meshInsight, store.GetBy(insights.MeshInsightKey("mesh-1")))
 			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(meshInsight.Spec.Services).To(BeNil())
-		}).Should(Succeed())
-
-		// and the ServiceInsight only contains the delegated gateway
-		Eventually(func(g Gomega) {
-			serviceInsight := core_mesh.NewServiceInsightResource()
-			err := rm.Get(context.Background(), serviceInsight, store.GetBy(insights.ServiceInsightKey("mesh-1")))
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(serviceInsight.Spec.Services).To(HaveKey("delegated-gw"))
-			g.Expect(serviceInsight.Spec.Services["delegated-gw"].ServiceType).To(Equal(mesh_proto.ServiceInsight_Service_gateway_delegated))
-			g.Expect(serviceInsight.Spec.Services).ToNot(HaveKey("backend"))
-			g.Expect(serviceInsight.Spec.Services).ToNot(HaveKey("builtin-gw"))
-			g.Expect(serviceInsight.Spec.Services).ToNot(HaveKey("external-service"))
 		}).Should(Succeed())
 	})
 
@@ -566,9 +330,6 @@ var _ = Describe("Insight Persistence", func() {
 						Port: 7777,
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: true,
-						},
-						Tags: map[string]string{
-							"kuma.io/service": "backend",
 						},
 					},
 				},
@@ -599,17 +360,11 @@ var _ = Describe("Insight Persistence", func() {
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: true,
 						},
-						Tags: map[string]string{
-							"kuma.io/service": "backend",
-						},
 					},
 					{
 						Port: 8888,
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: true,
-						},
-						Tags: map[string]string{
-							"kuma.io/service": "db",
 						},
 					},
 				},
@@ -640,17 +395,11 @@ var _ = Describe("Insight Persistence", func() {
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: true,
 						},
-						Tags: map[string]string{
-							"kuma.io/service": "backend",
-						},
 					},
 					{
 						Port: 8888,
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: false,
-						},
-						Tags: map[string]string{
-							"kuma.io/service": "db",
 						},
 					},
 				},
@@ -680,9 +429,6 @@ var _ = Describe("Insight Persistence", func() {
 						Port: 7777,
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: true,
-						},
-						Tags: map[string]string{
-							"kuma.io/service": "backend",
 						},
 					},
 				},
@@ -737,9 +483,6 @@ var _ = Describe("Insight Persistence", func() {
 						Health: &mesh_proto.Dataplane_Networking_Inbound_Health{
 							Ready: true,
 						},
-						Tags: map[string]string{
-							"kuma.io/service": "backend",
-						},
 					},
 				},
 			},
@@ -759,14 +502,12 @@ var _ = Describe("Insight Persistence", func() {
 			err := rm.Get(context.Background(), meshInsight, store.GetByKey("mesh-1", model.NoMesh))
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(meshInsight.Spec.Dataplanes.Total).To(Equal(uint32(1)))
-			// then no Services stat is ever computed anymore, even with legacyMesh()
-			g.Expect(meshInsight.Spec.Services).To(BeNil())
 			// but MeshExternalService is still counted as a generic resource
 			g.Expect(meshInsight.Spec.Resources[string(meshexternalservice_api.MeshExternalServiceType)].Total).To(Equal(uint32(1)))
 		}).Should(Succeed())
 	})
 
-	It("should return gateway in services", func() {
+	It("should count dataplanes without inbounds", func() {
 		err := rm.Create(context.Background(), legacyMesh(), store.CreateByKey("mesh-1", model.NoMesh))
 		Expect(err).ToNot(HaveOccurred())
 
@@ -774,9 +515,6 @@ var _ = Describe("Insight Persistence", func() {
 		dpOnline.Spec = &mesh_proto.Dataplane{
 			Networking: &mesh_proto.Dataplane_Networking{
 				Address: "192.0.0.1",
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-					Tags: map[string]string{"kuma.io/service": "gateway"},
-				},
 			},
 		}
 		err = rm.Create(context.Background(), dpOnline, store.CreateByKey("dpOnline", "mesh-1"))
@@ -796,9 +534,6 @@ var _ = Describe("Insight Persistence", func() {
 		dpOffline.Spec = &mesh_proto.Dataplane{
 			Networking: &mesh_proto.Dataplane_Networking{
 				Address: "192.0.0.1",
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-					Tags: map[string]string{"kuma.io/service": "gateway"},
-				},
 			},
 		}
 		err = rm.Create(context.Background(), dpOffline, store.CreateByKey("dpOffline", "mesh-1"))
@@ -821,9 +556,6 @@ var _ = Describe("Insight Persistence", func() {
 		dpNoInsights.Spec = &mesh_proto.Dataplane{
 			Networking: &mesh_proto.Dataplane_Networking{
 				Address: "192.0.0.1",
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-					Tags: map[string]string{"kuma.io/service": "gateway"},
-				},
 			},
 		}
 		err = rm.Create(context.Background(), dpNoInsights, store.CreateByKey("dpNoInsights", "mesh-1"))
@@ -840,70 +572,6 @@ var _ = Describe("Insight Persistence", func() {
 			g.Expect(meshInsight.Spec.Dataplanes.Online).To(Equal(uint32(1)))
 			g.Expect(meshInsight.Spec.Dataplanes.PartiallyDegraded).To(Equal(uint32(0)))
 			g.Expect(meshInsight.Spec.Dataplanes.Offline).To(Equal(uint32(2)))
-		}).Should(Succeed())
-
-		Eventually(func(g Gomega) {
-			serviceInsight := core_mesh.NewServiceInsightResource()
-			err := rm.Get(context.Background(), serviceInsight, store.GetBy(insights.ServiceInsightKey("mesh-1")))
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(serviceInsight.Spec.Services).To(HaveKey("gateway"))
-			g.Expect(serviceInsight.Spec.Services["gateway"].Dataplanes.Online).To(Equal(uint32(1)))
-			g.Expect(serviceInsight.Spec.Services["gateway"].Dataplanes.Offline).To(Equal(uint32(2)))
-			g.Expect(serviceInsight.Spec.Services["gateway"].Status).To(Equal(mesh_proto.ServiceInsight_Service_partially_degraded))
-		}).Should(Succeed())
-	})
-
-	It("should return zones in service insights", func() {
-		// given: zones are still tracked for delegated gateways, the only service
-		// type still carried in ServiceInsight.
-		err := rm.Create(context.Background(), legacyMesh(), store.CreateByKey("default", model.NoMesh))
-		Expect(err).ToNot(HaveOccurred())
-
-		newDelegatedGateway := func(address, zone string) *core_mesh.DataplaneResource {
-			dp := core_mesh.NewDataplaneResource()
-			dp.Spec = &mesh_proto.Dataplane{
-				Networking: &mesh_proto.Dataplane_Networking{
-					Address: address,
-					Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-						Tags: map[string]string{"kuma.io/service": "backend", "kuma.io/zone": zone},
-						Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-					},
-				},
-			}
-			return dp
-		}
-
-		err = rm.Create(context.Background(), newDelegatedGateway("10.0.0.1", "east"), store.CreateByKey("dp-east-1", "default"))
-		Expect(err).ToNot(HaveOccurred())
-		err = rm.Create(context.Background(), newDelegatedGateway("10.0.0.2", "west"), store.CreateByKey("dp-west-1", "default"))
-		Expect(err).ToNot(HaveOccurred())
-		err = rm.Create(context.Background(), newDelegatedGateway("10.0.0.3", "west"), store.CreateByKey("dp-west-2", "default"))
-		Expect(err).ToNot(HaveOccurred())
-
-		noZoneGw := core_mesh.NewDataplaneResource()
-		noZoneGw.Spec = &mesh_proto.Dataplane{
-			Networking: &mesh_proto.Dataplane_Networking{
-				Address: "10.0.0.4",
-				Gateway: &mesh_proto.Dataplane_Networking_Gateway{
-					Tags: map[string]string{"kuma.io/service": "web"},
-					Type: mesh_proto.Dataplane_Networking_Gateway_DELEGATED,
-				},
-			},
-		}
-		err = rm.Create(context.Background(), noZoneGw, store.CreateByKey("dp-web", "default"))
-		Expect(err).ToNot(HaveOccurred())
-
-		// when
-		step(stepsToResync)
-
-		// then
-		Eventually(func(g Gomega) {
-			serviceInsight := core_mesh.NewServiceInsightResource()
-			err := rm.Get(context.Background(), serviceInsight, store.GetBy(insights.ServiceInsightKey("default")))
-			g.Expect(err).ToNot(HaveOccurred())
-			g.Expect(serviceInsight.Spec.Services).To(HaveKey("backend"))
-			g.Expect(serviceInsight.Spec.Services["backend"].Zones).To(Equal([]string{"east", "west"}))
-			g.Expect(serviceInsight.Spec.Services["web"].Zones).To(BeEmpty())
 		}).Should(Succeed())
 	})
 

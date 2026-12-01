@@ -10,7 +10,7 @@ networking:
   inbound:
     - port: 8080
       tags:
-        kuma.io/service: foo
+        kuma.io/display-name: foo
 ---
 type: MeshTrace
 name: default
@@ -40,7 +40,6 @@ mesh: default
 spec:
   targetRef:
     kind: Dataplane
-    name: dp-1
   default:
     backends:
       - type: Zipkin

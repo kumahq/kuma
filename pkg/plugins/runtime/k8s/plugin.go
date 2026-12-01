@@ -11,13 +11,12 @@ import (
 	kube_admission "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
-	"github.com/kumahq/kuma/v3/pkg/config/core/resources/store"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/managers/apis/zone"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_registry "github.com/kumahq/kuma/v3/pkg/core/resources/registry"
 	core_runtime "github.com/kumahq/kuma/v3/pkg/core/runtime"
-	"github.com/kumahq/kuma/v3/pkg/core/secrets/manager"
 	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
 	k8s_extensions "github.com/kumahq/kuma/v3/pkg/plugins/extensions/k8s"
 	"github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
@@ -58,8 +57,9 @@ func (p *plugin) Customize(rt core_runtime.Runtime) error {
 	}
 
 	// Mutators and Validators convert resources from Request (not from the Store)
-	// these resources doesn't have ResourceVersion, we can't cache them
-	simpleConverter := k8s.NewSimpleConverter()
+	// these resources doesn't have ResourceVersion, we can't cache them. A zero ControlPlane
+	// on purpose: the webhooks must validate the user-supplied origin and zone labels.
+	simpleConverter := k8s.NewSimpleConverter(rt.Config().Store.Kubernetes.SystemNamespace, resource_labels.ControlPlane{})
 	if err := addValidators(mgr, rt, simpleConverter); err != nil {
 		return err
 	}
@@ -152,11 +152,10 @@ func addMeshServiceReconciler(mgr kube_ctrl.Manager, rt core_runtime.Runtime) er
 		return nil
 	}
 	reconciler := &k8s_controllers.MeshServiceReconciler{
-		Client:              mgr.GetClient(),
-		Log:                 core.Log.WithName("controllers").WithName("MeshService"),
-		Scheme:              mgr.GetScheme(),
-		EventRecorder:       mgr.GetEventRecorder("k8s.kuma.io/mesh-service-generator"),
-		InboundTagsDisabled: rt.Config().Experimental.InboundTagsDisabled,
+		Client:        mgr.GetClient(),
+		Log:           core.Log.WithName("controllers").WithName("MeshService"),
+		Scheme:        mgr.GetScheme(),
+		EventRecorder: mgr.GetEventRecorder("k8s.kuma.io/mesh-service-generator"),
 	}
 	return reconciler.SetupWithManager(mgr)
 }
@@ -183,11 +182,6 @@ func addMeshReconciler(mgr kube_ctrl.Manager, rt core_runtime.Runtime) error {
 		ResourceManager: rt.ResourceManager(),
 		Log:             core.Log.WithName("controllers").WithName("mesh-defaults"),
 		Extensions:      rt.Extensions(),
-		K8sStore:        rt.Config().Store.Type == store.KubernetesStore,
-		SystemNamespace: rt.Config().Store.Kubernetes.SystemNamespace,
-		CaManagers:      rt.CaManagers(),
-		CpMode:          rt.Config().Mode,
-		CpZone:          rt.Config().Multizone.Zone.Name,
 	}
 	if err := defaultsReconciller.SetupWithManager(mgr); err != nil {
 		return errors.Wrap(err, "could not setup mesh defaults reconciller")
@@ -211,9 +205,8 @@ func addPodReconciler(mgr kube_ctrl.Manager, rt core_runtime.Runtime, converter 
 					ReplicaSetGetter: mgr.GetClient(),
 					JobGetter:        mgr.GetClient(),
 				},
-				NodeGetter:          mgr.GetClient(),
-				NodeLabelsToCopy:    rt.Config().Runtime.Kubernetes.Injector.NodeLabelsToCopy,
-				InboundTagsDisabled: rt.Config().Experimental.InboundTagsDisabled,
+				NodeGetter:       mgr.GetClient(),
+				NodeLabelsToCopy: rt.Config().Runtime.Kubernetes.Injector.NodeLabelsToCopy,
 			},
 			Zone:              rt.Config().Multizone.Zone.Name,
 			SystemNamespace:   rt.Config().Store.Kubernetes.SystemNamespace,
@@ -264,13 +257,11 @@ func addValidators(mgr kube_ctrl.Manager, rt core_runtime.Runtime, converter k8s
 	resourceAdmissionChecker := k8s_webhooks.ResourceAdmissionChecker{
 		AllowedUsers: append(
 			rt.Config().Runtime.Kubernetes.AllowedUsers,
-			"system:serviceaccount:kube-system:generic-garbage-collector",
+			k8s_webhooks.GenericGarbageCollectorUser,
+			k8s_webhooks.StorageVersionMigratorUser,
 		),
-		Mode:                         rt.Config().Mode,
-		FederatedZone:                rt.Config().IsFederatedZoneCP(),
-		DisableOriginLabelValidation: rt.Config().Multizone.Zone.DisableOriginLabelValidation,
-		SystemNamespace:              rt.Config().Store.Kubernetes.SystemNamespace,
-		ZoneName:                     rt.Config().Multizone.Zone.Name,
+		ControlPlane:    resource_labels.ControlPlaneFromConfig(rt.Config()),
+		SystemNamespace: rt.Config().Store.Kubernetes.SystemNamespace,
 	}
 	handler := k8s_webhooks.NewValidatingWebhook(converter, core_registry.Global(), k8s_registry.Global(), resourceAdmissionChecker)
 	composite.AddValidator(handler)
@@ -298,11 +289,8 @@ func addValidators(mgr kube_ctrl.Manager, rt core_runtime.Runtime, converter k8s
 		return errors.Errorf("secret client hasn't been configured")
 	}
 	secretValidator := &k8s_webhooks.SecretValidator{
-		Decoder:      admissionDecoder,
-		Client:       client,
-		Validator:    manager.NewSecretValidator(rt.CaManagers(), rt.ResourceStore()),
-		UnsafeDelete: rt.Config().Store.UnsafeDelete,
-		CpMode:       rt.Config().Mode,
+		Decoder: admissionDecoder,
+		Client:  client,
 	}
 	mgr.GetWebhookServer().Register("/validate-v1-secret", &kube_webhook.Admission{Handler: secretValidator})
 
@@ -330,7 +318,7 @@ func addMutators(mgr kube_ctrl.Manager, rt core_runtime.Runtime, converter k8s_c
 			sidecarContainersEnabled = true
 		} else {
 			log.Info(
-				"Kubernetes server does not support native sidecar containers; falling back to legacy injection",
+				"Kubernetes server does not support native sidecar containers; using init-container injection instead",
 				"version", k8sVersion.GitVersion,
 			)
 		}
@@ -342,7 +330,6 @@ func addMutators(mgr kube_ctrl.Manager, rt core_runtime.Runtime, converter k8s_c
 			converter,
 			rt.Config().GetEnvoyAdminPort(),
 			rt.Config().GetEnvoyReadinessPort(),
-			rt.Config().BootstrapServer.Params.EnvoyAdminUnixSocket,
 			rt.Config().Store.Kubernetes.SystemNamespace,
 			rt.Metrics(),
 		)
@@ -366,13 +353,11 @@ func addMutators(mgr kube_ctrl.Manager, rt core_runtime.Runtime, converter k8s_c
 	resourceAdmissionChecker := k8s_webhooks.ResourceAdmissionChecker{
 		AllowedUsers: append(
 			rt.Config().Runtime.Kubernetes.AllowedUsers,
-			"system:serviceaccount:kube-system:generic-garbage-collector",
+			k8s_webhooks.GenericGarbageCollectorUser,
+			k8s_webhooks.StorageVersionMigratorUser,
 		),
-		Mode:                         rt.Config().Mode,
-		FederatedZone:                rt.Config().IsFederatedZoneCP(),
-		DisableOriginLabelValidation: rt.Config().Multizone.Zone.DisableOriginLabelValidation,
-		SystemNamespace:              rt.Config().Store.Kubernetes.SystemNamespace,
-		ZoneName:                     rt.Config().Multizone.Zone.Name,
+		ControlPlane:    resource_labels.ControlPlaneFromConfig(rt.Config()),
+		SystemNamespace: rt.Config().Store.Kubernetes.SystemNamespace,
 	}
 	defaultMutator := k8s_webhooks.DefaultingWebhookFor(mgr.GetScheme(), converter, resourceAdmissionChecker)
 	mgr.GetWebhookServer().Register("/default-kuma-io-v1alpha1-mesh", defaultMutator)

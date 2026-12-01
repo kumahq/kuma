@@ -25,7 +25,8 @@ targetRef:
 to:
 - targetRef:
     kind: MeshService
-    name: backend
+    labels:
+      kuma.io/display-name: backend
 `),
 		ErrorCase("spec.to.targetRef error",
 			validators.Violation{
@@ -43,8 +44,8 @@ to:
 `),
 		ErrorCase("invalid backendRefs",
 			validators.Violation{
-				Field:   "spec.to[0].rules[0].default.backendRefs[0].name",
-				Message: "must be set when kind is MeshServiceSubset",
+				Field:   "spec.to[0].rules[0].default.backendRefs[0].labels",
+				Message: "must be set when kind is MeshService",
 			}, `
 type: MeshTCPRoute
 mesh: mesh-1
@@ -54,13 +55,32 @@ targetRef:
 to:
 - targetRef:
     kind: MeshService
-    name: backend
+    labels:
+      kuma.io/display-name: backend
+  rules:
+  - default:
+      backendRefs:
+      - kind: MeshService
+`),
+		ErrorCase("legacy subset backendRefs",
+			validators.Violation{
+				Field:   "spec.to[0].rules[0].default.backendRefs[0].kind",
+				Message: "value 'MeshServiceSubset' is not supported",
+			}, `
+type: MeshTCPRoute
+mesh: mesh-1
+name: route-1
+targetRef:
+  kind: Mesh
+to:
+- targetRef:
+    kind: MeshService
+    labels:
+      kuma.io/display-name: backend
   rules:
   - default:
       backendRefs:
       - kind: MeshServiceSubset
-        tags:
-          version: v1
 `),
 		ErrorCase("missing port in backendRefs",
 			validators.Violation{
@@ -75,12 +95,37 @@ targetRef:
 to:
 - targetRef:
     kind: MeshService
-    name: backend
+    labels:
+      kuma.io/display-name: backend
   rules:
   - default:
       backendRefs:
       - kind: MeshMultiZoneService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
+`),
+		ErrorCase("backendRef weight above uint32 max",
+			validators.Violation{
+				Field:   "spec.to[0].rules[0].default.backendRefs[0].weight",
+				Message: "must be in inclusive range [0, 4294967295]",
+			}, `
+type: MeshTCPRoute
+mesh: mesh-1
+name: route-1
+targetRef:
+  kind: Mesh
+to:
+- targetRef:
+    kind: MeshService
+    labels:
+      kuma.io/display-name: backend
+  rules:
+  - default:
+      backendRefs:
+      - kind: MeshService
+        labels:
+          kuma.io/display-name: test-server
+        weight: 4294967296
 `),
 	)
 	DescribeValidCases(
@@ -94,12 +139,14 @@ targetRef:
 to:
 - targetRef:
     kind: MeshService
-    name: backend
+    labels:
+      kuma.io/display-name: backend
   rules:
   - default:
       backendRefs:
       - kind: MeshService
-        name: other
+        labels:
+          kuma.io/display-name: other
 `),
 		Entry("accepts valid resource without to.rules", `
 type: MeshTCPRoute
@@ -110,7 +157,8 @@ targetRef:
 to:
 - targetRef:
     kind: MeshService
-    name: backend
+    labels:
+      kuma.io/display-name: backend
 `),
 		Entry("MeshService and MeshMultiZoneService", `
 type: MeshTCPRoute
@@ -121,23 +169,26 @@ targetRef:
 to:
 - targetRef:
     kind: MeshService
-    name: backend
+    labels:
+      kuma.io/display-name: backend
     sectionName: "8080"
   rules:
   - default:
       backendRefs:
       - kind: MeshMultiZoneService
-        name: other
+        labels:
+          kuma.io/display-name: other
         port: 8080
 - targetRef:
     kind: MeshMultiZoneService
-    name: other
-    sectionName: "8080"
+    labels:
+      kuma.io/display-name: other
   rules:
   - default:
       backendRefs:
       - kind: MeshService
-        name: backend
+        labels:
+          kuma.io/display-name: backend
         port: 8080
 `),
 	)

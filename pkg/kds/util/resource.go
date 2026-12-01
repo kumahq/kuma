@@ -3,7 +3,6 @@ package util
 import (
 	"fmt"
 	"maps"
-	"strings"
 
 	envoy_sd "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 	envoy_types "github.com/envoyproxy/go-control-plane/pkg/cache/types"
@@ -13,7 +12,7 @@ import (
 	system_proto "github.com/kumahq/kuma/v3/api/system/v1alpha1"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/registry"
-	cache_v2 "github.com/kumahq/kuma/v3/pkg/kds/v2/cache"
+	kds_cache "github.com/kumahq/kuma/v3/pkg/kds/cache"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 )
 
@@ -29,9 +28,9 @@ func ToCoreResourceList(response *envoy_sd.DiscoveryResponse) (core_model.Resour
 	return toResources(core_model.ResourceType(response.TypeUrl), krs)
 }
 
-func ToDeltaCoreResourceList(response *envoy_sd.DeltaDiscoveryResponse) (core_model.ResourceList, cache_v2.NameToVersion, error) {
+func ToDeltaCoreResourceList(response *envoy_sd.DeltaDiscoveryResponse) (core_model.ResourceList, kds_cache.NameToVersion, error) {
 	krs := []*mesh_proto.KumaResource{}
-	resourceVersions := cache_v2.NameToVersion{}
+	resourceVersions := kds_cache.NameToVersion{}
 	for _, r := range response.Resources {
 		kr := &mesh_proto.KumaResource{}
 		if err := util_proto.UnmarshalAnyTo(r.GetResource(), kr); err != nil {
@@ -50,29 +49,37 @@ func ToDeltaCoreResourceList(response *envoy_sd.DeltaDiscoveryResponse) (core_mo
 func ToEnvoyResources(rlist core_model.ResourceList) ([]envoy_types.Resource, error) {
 	rv := make([]envoy_types.Resource, 0, len(rlist.GetItems()))
 	for _, r := range rlist.GetItems() {
-		pbany, err := core_model.ToAny(r.GetSpec())
+		res, err := ToEnvoyResource(r)
 		if err != nil {
 			return nil, err
 		}
-		var pbanyStatus *anypb.Any
-		if r.Descriptor().HasStatus {
-			pbanyStatus, err = core_model.ToAny(r.GetStatus())
-			if err != nil {
-				return nil, err
-			}
-		}
-		rv = append(rv, &mesh_proto.KumaResource{
-			Meta: &mesh_proto.KumaResource_Meta{
-				Name:    r.GetMeta().GetName(),
-				Mesh:    r.GetMeta().GetMesh(),
-				Labels:  maps.Clone(r.GetMeta().GetLabels()),
-				Version: "",
-			},
-			Spec:   pbany,
-			Status: pbanyStatus,
-		})
+		rv = append(rv, res)
 	}
 	return rv, nil
+}
+
+func ToEnvoyResource(r core_model.Resource) (envoy_types.Resource, error) {
+	pbany, err := core_model.ToAny(r.GetSpec())
+	if err != nil {
+		return nil, err
+	}
+	var pbanyStatus *anypb.Any
+	if r.Descriptor().HasStatus {
+		pbanyStatus, err = core_model.ToAny(r.GetStatus())
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &mesh_proto.KumaResource{
+		Meta: &mesh_proto.KumaResource_Meta{
+			Name:    r.GetMeta().GetName(),
+			Mesh:    r.GetMeta().GetMesh(),
+			Labels:  maps.Clone(r.GetMeta().GetLabels()),
+			Version: "",
+		},
+		Spec:   pbany,
+		Status: pbanyStatus,
+	}, nil
 }
 
 func AddPrefixToNames(rs []core_model.Resource, prefix string) {
@@ -105,16 +112,6 @@ func AddSuffixToResourceKeyNames(rk []core_model.ResourceKey, suffix string) []c
 		rk[idx].Name = fmt.Sprintf("%s.%s", r.Name, suffix)
 	}
 	return rk
-}
-
-func ResourceNameHasAtLeastOneOfPrefixes(resName string, prefixes ...string) bool {
-	for _, prefix := range prefixes {
-		if strings.HasPrefix(resName, prefix) {
-			return true
-		}
-	}
-
-	return false
 }
 
 func toResources(resourceType core_model.ResourceType, krs []*mesh_proto.KumaResource) (core_model.ResourceList, error) {

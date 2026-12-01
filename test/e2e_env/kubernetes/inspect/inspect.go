@@ -12,7 +12,6 @@ import (
 	. "github.com/onsi/gomega"
 
 	api_types "github.com/kumahq/kuma/v3/api/openapi/types"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/api/v1alpha1"
 	. "github.com/kumahq/kuma/v3/test/framework"
 	"github.com/kumahq/kuma/v3/test/framework/deployments/democlient"
 	"github.com/kumahq/kuma/v3/test/framework/envs/kubernetes"
@@ -48,17 +47,6 @@ spec:
           maxStreamDuration: 0s`, Config.KumaNamespace, meshName))).
 			Setup(kubernetes.Cluster)
 		Expect(err).ToNot(HaveOccurred())
-		// remove default meshtimeout policies
-		Expect(DeleteMeshPolicyOrError(
-			kubernetes.Cluster,
-			v1alpha1.MeshTimeoutResourceTypeDescriptor,
-			fmt.Sprintf("mesh-timeout-all-%s", meshName),
-		)).To(Succeed())
-		Expect(DeleteMeshPolicyOrError(
-			kubernetes.Cluster,
-			v1alpha1.MeshTimeoutResourceTypeDescriptor,
-			fmt.Sprintf("mesh-gateways-timeout-all-%s", meshName),
-		)).To(Succeed())
 	})
 
 	AfterEachFailure(func() {
@@ -91,11 +79,11 @@ spec:
 		stdout, err := kubernetes.Cluster.GetKumactlOptions().RunKumactlAndGetOutput("inspect", "dataplane", "-m", meshName, dataplaneName, "--type=config-dump")
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(stdout).To(ContainSubstring(`"name": "inbound:passthrough:ipv4"`))
-		Expect(stdout).To(ContainSubstring(`"name": "inbound:passthrough:ipv6"`))
-		Expect(stdout).To(ContainSubstring(`"name": "kuma:envoy:admin"`))
-		Expect(stdout).To(ContainSubstring(`"name": "outbound:passthrough:ipv4"`))
-		Expect(stdout).To(ContainSubstring(`"name": "outbound:passthrough:ipv6"`))
+		Expect(stdout).To(ContainSubstring(`"name": "self_transparentproxy_passthrough_inbound_ipv4"`))
+		Expect(stdout).To(ContainSubstring(`"name": "self_transparentproxy_passthrough_inbound_ipv6"`))
+		Expect(stdout).To(ContainSubstring(`"name": "system_envoy_admin"`))
+		Expect(stdout).To(ContainSubstring(`"name": "self_transparentproxy_passthrough_outbound_ipv4"`))
+		Expect(stdout).To(ContainSubstring(`"name": "self_transparentproxy_passthrough_outbound_ipv6"`))
 	})
 
 	DescribeTable("should execute inspect of policies",
@@ -172,13 +160,6 @@ spec:
 
 			g.Expect(result.Resource.Name).To(Equal(clientDp))
 			g.Expect(result.Rules).ToNot(BeEmpty())
-			for _, rule := range result.Rules {
-				if rule.Type == "MeshTimeout" {
-					if rule.ToRules != nil {
-						g.Expect(*rule.ToRules).To(BeEmpty())
-					}
-				}
-			}
 		}, "30s", "1s").Should(Succeed())
 	})
 }

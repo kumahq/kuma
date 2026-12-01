@@ -17,7 +17,7 @@ func LabelPropagation() {
 
 	BeforeAll(func() {
 		Expect(NewClusterSetup().
-			Install(MTLSMeshUniversal(meshName)).
+			Install(MeshUniversal(meshName)).
 			Setup(universal.Cluster)).To(Succeed())
 		Expect(WaitForMesh(meshName, []Cluster{universal.Cluster})).To(Succeed())
 	})
@@ -38,15 +38,12 @@ mesh: lp-mesh
 name: lp-dp-1
 labels:
   color: blue
-  kuma.io/owner: ignored
+  kuma.io/workload: lp-svc
+  team: payments
 networking:
   address: 192.168.10.10
   inbound:
   - port: 80
-    tags:
-      kuma.io/service: lp-svc
-      kuma.io/protocol: http
-      team: payments
 `
 		Expect(YamlUniversal(dp)(universal.Cluster)).To(Succeed())
 
@@ -57,8 +54,7 @@ networking:
 			g.Expect(labels).To(HaveKeyWithValue("color", "blue"))
 			g.Expect(labels).To(HaveKeyWithValue("team", "payments"))
 
-			g.Expect(labels).ToNot(HaveKey("kuma.io/owner"))
-			g.Expect(labels).ToNot(HaveKey("kuma.io/protocol"))
+			g.Expect(labels).ToNot(HaveKey(metadata.KumaWorkload))
 
 			g.Expect(labels).To(HaveKeyWithValue(metadata.KumaMeshLabel, meshName))
 			g.Expect(labels).To(HaveKeyWithValue(mesh_proto.ManagedByLabel, "meshservice-generator"))
@@ -74,15 +70,13 @@ mesh: lp-mesh
 name: lp-dp-1
 labels:
   color: blue
+  kuma.io/workload: lp-svc
+  team: platform
+  tier: backend
 networking:
   address: 192.168.10.10
   inbound:
   - port: 80
-    tags:
-      kuma.io/service: lp-svc
-      kuma.io/protocol: http
-      team: platform
-      tier: backend
 `
 		Expect(YamlUniversal(dpUpdated)(universal.Cluster)).To(Succeed())
 
@@ -101,13 +95,12 @@ networking:
 type: Dataplane
 mesh: lp-mesh
 name: lp-dp-1
+labels:
+  kuma.io/workload: lp-svc
 networking:
   address: 192.168.10.10
   inbound:
   - port: 80
-    tags:
-      kuma.io/service: lp-svc
-      kuma.io/protocol: http
 `
 		Expect(YamlUniversal(dpUpdated)(universal.Cluster)).To(Succeed())
 

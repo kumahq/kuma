@@ -14,7 +14,6 @@ import (
 	externalname_services "github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/externalname-services"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/gateway"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/graceful"
-	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/healthcheck"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/inspect"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/jobs"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/k8s_api_bypass"
@@ -33,7 +32,6 @@ import (
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/meshtimeout"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/meshtrafficpermission"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/observability"
-	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/reachableservices"
 	"github.com/kumahq/kuma/v3/test/e2e_env/kubernetes/workload"
 	. "github.com/kumahq/kuma/v3/test/framework"
 	"github.com/kumahq/kuma/v3/test/framework/envs/kubernetes"
@@ -55,18 +53,16 @@ var (
 )
 
 var (
-	_ = Describe("Virtual Probes", Label("job-2"), healthcheck.VirtualProbes, Ordered)
 	_ = Describe("Delegated Gateway", Label("job-2"), Label("kind-not-supported", "ipv6-not-supported"), gateway.Delegated, Ordered)
 	_ = Describe("Graceful", Label("job-1"), graceful.Graceful, Ordered)
 	_ = Describe("Eviction", Label("job-1"), graceful.Eviction, Ordered)
-	_ = XDescribe("Change Service", graceful.ChangeService, Ordered)
+	_ = Describe("Change Service", Label("job-0"), graceful.ChangeService, Ordered)
 	_ = Describe("Jobs", Label("job-3"), jobs.Jobs)
 	_ = Describe("Container Patch", Label("job-3"), container_patch.ContainerPatch, Ordered)
 	_ = Describe("MeshTrace", Label("job-3"), observability.PluginTest, Ordered)
 	_ = Describe("MeshTrace Zone Proxy", Label("job-3"), observability.ZoneProxyPluginTest, Ordered)
 	_ = Describe("Inspect", Label("job-3"), inspect.Inspect, Ordered)
 	_ = Describe("K8S API Bypass", Label("job-3"), k8s_api_bypass.K8sApiBypass, Ordered)
-	_ = Describe("Reachable Services", Label("job-1"), reachableservices.ReachableServices, Ordered)
 	_ = Describe("Defaults", Label("job-3"), defaults.Defaults, Ordered)
 	_ = Describe("Mesh External Services", Label("job-2"), meshexternalservices.MeshExternalServices, Ordered)
 	_ = Describe("ExternalName Services", Label("job-3"), externalname_services.ExternalNameServices, Ordered)

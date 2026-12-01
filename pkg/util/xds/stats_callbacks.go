@@ -10,6 +10,8 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/kumahq/kuma/v3/pkg/core"
+	kds_util "github.com/kumahq/kuma/v3/pkg/kds/util"
+	core_metrics "github.com/kumahq/kuma/v3/pkg/metrics"
 )
 
 var statsLogger = core.Log.WithName("stats-callbacks")
@@ -147,8 +149,9 @@ func NewStatsCallbacks(metrics prometheus.Registerer, dsType string, versionExtr
 
 	stats.deliveryMetricName = dsType + "_delivery"
 	stats.deliveryMetric = prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name: stats.deliveryMetricName,
-		Help: "Summary of config delivery including a response (ACK/NACK) from the client",
+		Name:    stats.deliveryMetricName,
+		Help:    "Summary of config delivery including a response (ACK/NACK) from the client",
+		Buckets: core_metrics.MillisecondBuckets,
 	})
 	if err := metrics.Register(stats.deliveryMetric); err != nil {
 		return nil, err
@@ -337,10 +340,14 @@ func (s *statsCallbacks) maybeReportWindowDepletion(last lastSend) {
 	)
 }
 
+// classifyError separates NACKs the user caused from ones that point at a
+// control plane defect. KDS marks the former with kds_util.ErrUserNack: when a
+// resource the peer sends conflicts with one that already exists locally, the
+// CP skips it and NACKs on purpose (pkg/kds/store/sync.go), so the stream is
+// working as designed.
 func classifyError(err string) string {
-	if strings.Contains(err, failedCallingWebhook) {
+	if strings.Contains(err, failedCallingWebhook) || kds_util.IsUserErrorMessage(err) {
 		return userErrorType
-	} else {
-		return otherErrorType
 	}
+	return otherErrorType
 }

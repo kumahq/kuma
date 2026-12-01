@@ -14,7 +14,6 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
-	"github.com/kumahq/kuma/v3/pkg/core/ca"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/manager"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
@@ -31,17 +30,15 @@ type EnvoyAdminClient interface {
 
 type envoyAdminClient struct {
 	rm               manager.ResourceManager
-	caManagers       ca.Managers
 	defaultAdminPort uint32
 
 	caCertPool *x509.CertPool
 	clientCert *tls.Certificate
 }
 
-func NewEnvoyAdminClient(rm manager.ResourceManager, caManagers ca.Managers, adminPort uint32) EnvoyAdminClient {
+func NewEnvoyAdminClient(rm manager.ResourceManager, adminPort uint32) EnvoyAdminClient {
 	client := &envoyAdminClient{
 		rm:               rm,
-		caManagers:       caManagers,
 		defaultAdminPort: adminPort,
 	}
 	return client
@@ -65,9 +62,14 @@ func (a *envoyAdminClient) buildHTTPClient(ctx context.Context) (*http.Client, e
 				Certificates: []tls.Certificate{clientCert},
 			},
 		},
-		Timeout: 5 * time.Second,
+		Timeout:       5 * time.Second,
+		CheckRedirect: noRedirects,
 	}
 	return c, err
+}
+
+func noRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func (a *envoyAdminClient) mtlsCerts(ctx context.Context) (x509.CertPool, tls.Certificate, error) {
@@ -182,19 +184,14 @@ func (a *envoyAdminClient) executeRequest(ctx context.Context, proxy core_model.
 			return nil, err
 		}
 		u.Scheme = "https"
-	case *core_mesh.ZoneIngressResource, *core_mesh.ZoneEgressResource:
-		httpClient, err = a.buildHTTPClient(ctx)
-		if err != nil {
-			return nil, err
-		}
-		u.Scheme = "https"
 	default:
 		return nil, errors.New("unsupported proxy type")
 	}
 
 	if host, _, err := net.SplitHostPort(proxy.AdminAddress(a.defaultAdminPort)); err == nil && host == "127.0.0.1" {
 		httpClient = &http.Client{
-			Timeout: 5 * time.Second,
+			Timeout:       5 * time.Second,
+			CheckRedirect: noRedirects,
 		}
 		u.Scheme = "http"
 	}

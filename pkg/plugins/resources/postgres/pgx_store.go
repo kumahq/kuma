@@ -20,6 +20,7 @@ import (
 	"github.com/sethvargo/go-retry"
 
 	config "github.com/kumahq/kuma/v3/pkg/config/plugins/resources/postgres"
+	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
 	core_metrics "github.com/kumahq/kuma/v3/pkg/metrics"
@@ -33,6 +34,7 @@ type pgxResourceStore struct {
 	roRatio                         uint
 	maxListQueryElements            uint32
 	listQueryThresholdExceededTotal prometheus.Counter
+	cp                              resource_labels.ControlPlane
 }
 
 type ResourceNamesByMesh map[string][]string
@@ -47,7 +49,12 @@ type TransactionableResourceStore interface {
 	store.Transactions
 }
 
-func NewPgxStore(metrics core_metrics.Metrics, config config.PostgresStoreConfig, customizer pgx_config.PgxConfigCustomization) (TransactionableResourceStore, error) {
+func NewPgxStore(
+	metrics core_metrics.Metrics,
+	config config.PostgresStoreConfig,
+	customizer pgx_config.PgxConfigCustomization,
+	cp resource_labels.ControlPlane,
+) (TransactionableResourceStore, error) {
 	pool, err := postgres.ConnectToDbPgx(config, customizer)
 	if err != nil {
 		return nil, err
@@ -84,6 +91,7 @@ func NewPgxStore(metrics core_metrics.Metrics, config config.PostgresStoreConfig
 		maxListQueryElements:            config.MaxListQueryElements,
 		roRatio:                         config.ReadReplica.Ratio,
 		listQueryThresholdExceededTotal: listQueryThresholdExceededTotal,
+		cp:                              cp,
 	}, nil
 }
 
@@ -216,8 +224,9 @@ func (r *pgxResourceStore) Update(ctx context.Context, resource core_model.Resou
 		Name:             resource.GetMeta().GetName(),
 		Mesh:             resource.GetMeta().GetMesh(),
 		Version:          strconv.Itoa(newVersion),
+		CreationTime:     resource.GetMeta().GetCreationTime(),
 		ModificationTime: opts.ModificationTime,
-		Labels:           maps.Clone(opts.Labels),
+		Labels:           maps.Clone(updateLabels),
 	})
 
 	return nil
@@ -288,18 +297,10 @@ func (r *pgxResourceStore) Get(ctx context.Context, resource core_model.Resource
 		}
 	}
 
-	meta := &resourceMetaObject{
-		Name:             opts.Name,
-		Mesh:             opts.Mesh,
-		Version:          strconv.Itoa(version),
-		CreationTime:     creationTime.Local(),
-		ModificationTime: modificationTime.Local(),
-		Labels:           map[string]string{},
+	meta, err := r.newMeta(resource, opts.Name, opts.Mesh, version, creationTime, modificationTime, labels)
+	if err != nil {
+		return err
 	}
-	if err := json.Unmarshal([]byte(labels), &meta.Labels); err != nil {
-		return errors.Wrap(err, "failed to convert json to labels")
-	}
-
 	resource.SetMeta(meta)
 
 	if opts.Version != "" && resource.GetMeta().GetVersion() != opts.Version {
@@ -411,7 +412,7 @@ func (r *pgxResourceStore) List(ctx context.Context, resources core_model.Resour
 
 	total := 0
 	for rows.Next() {
-		item, err := rowToItem(resources, rows)
+		item, err := r.rowToItem(resources, rows)
 		if err != nil {
 			return err
 		}
@@ -419,6 +420,9 @@ func (r *pgxResourceStore) List(ctx context.Context, resources core_model.Resour
 			return err
 		}
 		total++
+	}
+	if err := rows.Err(); err != nil {
+		return errors.Wrapf(err, "failed to read rows of query: %s", statement.String())
 	}
 
 	resources.GetPagination().SetTotal(uint32(total))
@@ -437,7 +441,7 @@ func resourceNamesByMesh(resourceKeys map[core_model.ResourceKey]struct{}) Resou
 	return resourceNamesByMesh
 }
 
-func rowToItem(resources core_model.ResourceList, rows pgx.Rows) (core_model.Resource, error) {
+func (r *pgxResourceStore) rowToItem(resources core_model.ResourceList, rows pgx.Rows) (core_model.Resource, error) {
 	var name, mesh, spec string
 	var version int
 	var creationTime, modificationTime time.Time
@@ -458,20 +462,41 @@ func rowToItem(resources core_model.ResourceList, rows pgx.Rows) (core_model.Res
 		}
 	}
 
-	meta := &resourceMetaObject{
+	meta, err := r.newMeta(item, name, mesh, version, creationTime, modificationTime, labels)
+	if err != nil {
+		return nil, err
+	}
+	item.SetMeta(meta)
+
+	return item, nil
+}
+
+func (r *pgxResourceStore) newMeta(
+	resource core_model.Resource,
+	name, mesh string,
+	version int,
+	creationTime, modificationTime time.Time,
+	labels string,
+) (*resourceMetaObject, error) {
+	stored := map[string]string{}
+	if err := json.Unmarshal([]byte(labels), &stored); err != nil {
+		return nil, errors.Wrap(err, "failed to convert json to labels")
+	}
+	sr := resource_labels.NewStoredResource(resource, resource_labels.UnsetNamespace, stored, r.cp)
+	if enforced := resource_labels.EnforcedReadLabels(sr, r.cp); len(enforced) > 0 {
+		if stored == nil {
+			stored = map[string]string{}
+		}
+		maps.Copy(stored, enforced)
+	}
+	return &resourceMetaObject{
 		Name:             name,
 		Mesh:             mesh,
 		Version:          strconv.Itoa(version),
 		CreationTime:     creationTime.Local(),
 		ModificationTime: modificationTime.Local(),
-		Labels:           map[string]string{},
-	}
-	if err := json.Unmarshal([]byte(labels), &meta.Labels); err != nil {
-		return nil, errors.Wrap(err, "failed to convert json to labels")
-	}
-	item.SetMeta(meta)
-
-	return item, nil
+		Labels:           stored,
+	}, nil
 }
 
 func (r *pgxResourceStore) Close() error {

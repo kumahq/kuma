@@ -30,7 +30,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         interval: 10s
         timeout: 2s
@@ -53,7 +54,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         outlierDetection:
           healthyPanicThreshold: 0
@@ -127,7 +129,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         interval: 10s
         timeout: 2s
@@ -150,7 +153,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         outlierDetection:
           healthyPanicThreshold: 0
@@ -232,7 +236,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: %s
+        labels:
+          kuma.io/display-name: %s
       default:
         interval: 10s
         timeout: 2s
@@ -255,7 +260,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: %s
+        labels:
+          kuma.io/display-name: %s
       default:
         outlierDetection:
           healthyPanicThreshold: 0
@@ -317,16 +323,17 @@ spec:
 	}, Ordered)
 
 	Context("TCP with permissive mTLS", func() {
-		mtlsPermissiveMesh := func(mesh string) InstallFunc {
+		permissiveMeshTLS := func(mesh string) InstallFunc {
 			return YamlUniversal(fmt.Sprintf(`
-type: Mesh
-name: %s
-mtls:
-  enabledBackend: ca-1
-  backends:
-  - name: ca-1
-    type: builtin
-    mode: PERMISSIVE
+type: MeshTLS
+name: permissive
+mesh: %s
+spec:
+  targetRef:
+    kind: Mesh
+  rules:
+    - default:
+        mode: Permissive
 `, mesh))
 		}
 		healthCheck := func(mesh, serviceName, send, recv string) string {
@@ -343,7 +350,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: %s
+        labels:
+          kuma.io/display-name: %s
       default:
         interval: 10s
         timeout: 2s
@@ -366,7 +374,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: %s
+        labels:
+          kuma.io/display-name: %s
       default:
         outlierDetection:
           healthyPanicThreshold: 0
@@ -375,9 +384,12 @@ spec:
               consecutive: 100`, mesh, serviceName)
 		}
 		meshName := "meshhealthcheck-mtls-permissive-tcp"
+		identityName := "meshhealthcheck-mtls-permissive-tcp-identity"
 		BeforeAll(func() {
 			err := NewClusterSetup().
-				Install(mtlsPermissiveMesh(meshName)).
+				Install(MeshUniversal(meshName)).
+				Install(permissiveMeshTLS(meshName)).
+				Install(MeshIdentityBundled(meshName, identityName)).
 				Install(YamlUniversal(disablePanic(meshName, "test-server-mtls"))).
 				Install(
 					DemoClientUniversal("dp-demo-client-mtls", meshName,
@@ -389,7 +401,10 @@ spec:
 						WithProtocol(core_meta.ProtocolTCP),
 						WithServiceName("test-server-mtls")),
 				).
-				Install(MeshTrafficPermissionAllowAllUniversal(meshName)).
+				Install(MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(
+					meshName,
+					MeshIdentityTrustDomain(meshName, universal.Cluster),
+				)).
 				Setup(universal.Cluster)
 			Expect(err).ToNot(HaveOccurred())
 		})
@@ -442,7 +457,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         interval: 5s
         timeout: 1s
@@ -462,7 +478,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: test-server
+        labels:
+          kuma.io/display-name: test-server
       default:
         outlierDetection:
           healthyPanicThreshold: 0
@@ -473,7 +490,6 @@ spec:
 		BeforeAll(func() {
 			err := NewClusterSetup().
 				Install(MeshUniversal(meshName)).
-				Install(MeshTrafficPermissionAllowAllUniversal(meshName)).
 				Install(YamlUniversal(healthCheck(meshName))).
 				Install(YamlUniversal(disablePanic(meshName))).
 				Install(TestServerUniversal(

@@ -11,30 +11,57 @@ import (
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	. "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	k8s_metadata "github.com/kumahq/kuma/v3/pkg/plugins/runtime/k8s/metadata"
-	. "github.com/kumahq/kuma/v3/pkg/test/matchers"
 	"github.com/kumahq/kuma/v3/pkg/test/resources/builders"
 	test_model "github.com/kumahq/kuma/v3/pkg/test/resources/model"
-	tproxy_dp "github.com/kumahq/kuma/v3/pkg/transparentproxy/config/dataplane"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
 )
 
+var _ = Describe("Default", func() {
+	It("should fill in the outbound address and keep an explicit one", func() {
+		// given
+		dp := &DataplaneResource{
+			Spec: &mesh_proto.Dataplane{
+				Networking: &mesh_proto.Dataplane_Networking{
+					Address: "10.0.0.1",
+					Outbound: []*mesh_proto.Dataplane_Networking_Outbound{
+						{Port: 10001},
+						{Port: 10002, Address: "240.0.0.1"},
+					},
+				},
+			},
+		}
+
+		// when
+		Expect(dp.Default()).To(Succeed())
+
+		// then
+		Expect(dp.Spec.Networking.Outbound[0].Address).To(Equal("127.0.0.1"))
+		Expect(dp.Spec.Networking.Outbound[1].Address).To(Equal("240.0.0.1"))
+	})
+
+	It("should not fail on a dataplane without networking", func() {
+		// given
+		dp := &DataplaneResource{Spec: &mesh_proto.Dataplane{}}
+
+		// when and then
+		Expect(dp.Default()).To(Succeed())
+	})
+})
+
 var _ = Describe("InboundIdentifyingName", func() {
 	type testCase struct {
-		meta                test_model.ResourceMeta
-		serviceTag          string
-		inboundTagsDisabled bool
-		portName            string
-		expected            string
+		meta     test_model.ResourceMeta
+		portName string
+		expected string
 	}
 
-	newDP := func(meta test_model.ResourceMeta, serviceTag string) *DataplaneResource {
+	newDP := func(meta test_model.ResourceMeta) *DataplaneResource {
 		dp := NewDataplaneResource()
 		dp.Meta = &meta
 		dp.Spec.Networking = &mesh_proto.Dataplane_Networking{
 			Address: "127.0.0.1",
 			Inbound: []*mesh_proto.Dataplane_Networking_Inbound{{
 				Port: 8080,
-				Tags: map[string]string{mesh_proto.ServiceTag: serviceTag},
 			}},
 		}
 		return dp
@@ -42,10 +69,11 @@ var _ = Describe("InboundIdentifyingName", func() {
 
 	DescribeTable("should return correct inbound identifying name",
 		func(given testCase) {
-			dp := newDP(given.meta, given.serviceTag)
-			Expect(dp.InboundIdentifyingName(given.inboundTagsDisabled, given.portName)).To(Equal(given.expected))
+			dp := newDP(given.meta)
+			dp.Spec.Networking.Inbound[0].Name = given.portName
+			Expect(dp.InboundIdentifyingName(dp.Spec.Networking.Inbound[0])).To(Equal(given.expected))
 		},
-		Entry("returns dataplane KRI with sectionName when tags disabled and port named", testCase{
+		Entry("returns dataplane KRI with sectionName when port named", testCase{
 			meta: test_model.ResourceMeta{
 				Name: "backend-abc",
 				Mesh: "default",
@@ -54,12 +82,10 @@ var _ = Describe("InboundIdentifyingName", func() {
 					mesh_proto.KubeNamespaceTag: "kuma-demo",
 				},
 			},
-			serviceTag:          "backend",
-			inboundTagsDisabled: true,
-			portName:            "http",
-			expected:            "kri_dp_default_zone-1_kuma-demo_backend-abc_http",
+			portName: "http",
+			expected: "kri_dp_default_zone-1_kuma-demo_backend-abc_http",
 		}),
-		Entry("falls back to workload label when tags disabled and port empty", testCase{
+		Entry("falls back to workload label when port name empty", testCase{
 			meta: test_model.ResourceMeta{
 				Name: "backend-abc",
 				Mesh: "default",
@@ -67,12 +93,10 @@ var _ = Describe("InboundIdentifyingName", func() {
 					k8s_metadata.KumaWorkload: "backend",
 				},
 			},
-			serviceTag:          "backend",
-			inboundTagsDisabled: true,
-			portName:            "",
-			expected:            "backend",
+			portName: "",
+			expected: "backend",
 		}),
-		Entry("falls back to service tag when tags not disabled", testCase{
+		Entry("falls back to unknown when nothing identifies the dataplane", testCase{
 			meta: test_model.ResourceMeta{
 				Name: "backend-abc",
 				Mesh: "default",
@@ -81,10 +105,8 @@ var _ = Describe("InboundIdentifyingName", func() {
 					mesh_proto.KubeNamespaceTag: "kuma-demo",
 				},
 			},
-			serviceTag:          "backend",
-			inboundTagsDisabled: false,
-			portName:            "http",
-			expected:            "backend",
+			portName: "",
+			expected: mesh_proto.ServiceUnknown,
 		}),
 	)
 })
@@ -323,183 +345,7 @@ var _ = Describe("Dataplane", func() {
 		})
 	})
 
-	Describe("GetPrometheusConfig()", func() {
-		type testCase struct {
-			dataplaneName string
-			dataplaneMesh string
-			dataplaneSpec string
-			meshName      string
-			meshSpec      string
-			expected      *mesh_proto.PrometheusMetricsBackendConfig
-		}
-
-		DescribeTable("should correctly determine effective Prometheus config for given Dataplane and Mesh",
-			func(given testCase) {
-				// given
-				dataplane := NewDataplaneResource()
-				if given.dataplaneName != "" {
-					dataplane = &DataplaneResource{
-						Meta: &test_model.ResourceMeta{
-							Name: given.dataplaneName,
-							Mesh: given.dataplaneMesh,
-						},
-						Spec: &mesh_proto.Dataplane{},
-					}
-					Expect(util_proto.FromYAML([]byte(given.dataplaneSpec), dataplane.Spec)).To(Succeed())
-				}
-
-				// given
-				var mesh *MeshResource
-				if given.meshName != "" {
-					mesh = &MeshResource{
-						Meta: &test_model.ResourceMeta{
-							Name: given.meshName,
-						},
-						Spec: &mesh_proto.Mesh{},
-					}
-					Expect(util_proto.FromYAML([]byte(given.meshSpec), mesh.Spec)).To(Succeed())
-				}
-
-				// then
-				endpoint, err := dataplane.GetPrometheusConfig(mesh)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(endpoint).To(MatchProto(given.expected))
-			},
-			Entry("dataplane == `nil` && mesh == `nil`", testCase{
-				expected: nil,
-			}),
-			Entry("dataplane != `nil` && mesh == `nil`", testCase{
-				dataplaneName: "backend-01",
-				dataplaneSpec: `
-                metrics:
-                  type: prometheus
-                  conf:
-                    port: 8765
-                    path: /even-more-non-standard-path
-`,
-				expected: nil,
-			}),
-			Entry("dataplane.mesh != mesh", testCase{
-				dataplaneName: "backend-01",
-				dataplaneMesh: "default",
-				meshName:      "demo",
-				meshSpec: `
-                metrics:
-                  enabledBackend: prometheus-1
-                  backends:
-                  - name: prometheus-1
-                    type: prometheus
-                    conf:
-                      port: 1234
-                      path: /non-standard-path
-`,
-				expected: nil,
-			}),
-			Entry("dataplane.mesh == mesh && mesh.metrics.prometheus == nil", testCase{
-				dataplaneName: "backend-01",
-				dataplaneMesh: "demo",
-				dataplaneSpec: `
-                metrics:
-                  type: prometheus
-                  conf:
-                    port: 8765
-                    path: /even-more-non-standard-path
-`,
-				meshName: "demo",
-				expected: nil,
-			}),
-			Entry("dataplane.mesh == mesh && dataplane.metrics.prometheus == nil && mesh.metrics.prometheus != nil", testCase{
-				dataplaneName: "backend-01",
-				dataplaneMesh: "demo",
-				meshName:      "demo",
-				meshSpec: `
-                metrics:
-                  enabledBackend: prometheus-1
-                  backends:
-                  - name: prometheus-1
-                    type: prometheus
-                    conf:
-                      port: 1234
-                      path: /non-standard-path
-`,
-				expected: &mesh_proto.PrometheusMetricsBackendConfig{
-					Port: 1234,
-					Path: "/non-standard-path",
-				},
-			}),
-			Entry("dataplane.mesh == mesh && dataplane.metrics.prometheus != nil && mesh.metrics.prometheus != nil", testCase{
-				dataplaneName: "backend-01",
-				dataplaneMesh: "demo",
-				dataplaneSpec: `
-                metrics:
-                  type: prometheus
-                  conf:
-                    port: 8765
-                    path: /even-more-non-standard-path
-`,
-				meshName: "demo",
-				meshSpec: `
-                metrics:
-                  enabledBackend: prometheus-1
-                  backends:
-                  - name: prometheus-1
-                    type: prometheus
-                    conf:
-                      port: 1234
-                      path: /non-standard-path
-`,
-				expected: &mesh_proto.PrometheusMetricsBackendConfig{
-					Port: 8765,
-					Path: "/even-more-non-standard-path",
-				},
-			}),
-			Entry("dataplane.mesh == mesh && dataplane.metrics.prometheus.conf.aggregate != nil && mesh.metrics.prometheus.conf.aggregate != nil", testCase{
-				dataplaneName: "backend-01",
-				dataplaneMesh: "demo",
-				dataplaneSpec: `
-                metrics:
-                  type: prometheus
-                  conf:
-                    port: 8765
-                    path: /even-more-non-standard-path
-                    aggregate:
-                    - name: app1
-                      port: 123
-                      path: "/stats"
-                      enabled: false
-`,
-				meshName: "demo",
-				meshSpec: `
-                metrics:
-                  enabledBackend: prometheus-1
-                  backends:
-                  - name: prometheus-1
-                    type: prometheus
-                    conf:
-                      port: 1234
-                      path: /non-standard-path
-                      aggregate:
-                      - name: app1
-                        port: 12345
-                        path: "/disabled"
-`,
-				expected: &mesh_proto.PrometheusMetricsBackendConfig{
-					Port: 8765,
-					Path: "/even-more-non-standard-path",
-					Aggregate: []*mesh_proto.PrometheusAggregateMetricsConfig{
-						{
-							Name:    "app1",
-							Port:    123,
-							Path:    "/stats",
-							Enabled: util_proto.Bool(false),
-						},
-					},
-				},
-			}),
-		)
-	})
-
-	Describe("GetIP()", func() {
+	Describe("GetAddress()", func() {
 		type testCase struct {
 			dataplane string
 			expected  string
@@ -515,7 +361,7 @@ var _ = Describe("Dataplane", func() {
 				}
 
 				// expect
-				Expect(dataplane.GetIP()).To(Equal(given.expected))
+				Expect(dataplane.GetAddress()).To(Equal(given.expected))
 			},
 			Entry("`nil` dataplane", testCase{
 				dataplane: ``,
@@ -534,8 +380,6 @@ var _ = Describe("Dataplane", func() {
                   inbound:
                   - port: 8080
                     address: 192.168.0.2
-                    tags:
-                      kuma.io/service: backend
 `,
 				expected: "192.168.0.1",
 			}),
@@ -544,11 +388,7 @@ var _ = Describe("Dataplane", func() {
                 networking:
                   inbound:
                   - interface: x.y.z.0
-                    tags:
-                      kuma.io/service: backend-https
                   - interface: 192.168.0.1:80:8080
-                    tags:
-                      kuma.io/service: backend
 `,
 				expected: "",
 			}),
@@ -590,8 +430,6 @@ var _ = Describe("Dataplane", func() {
                   inbound:
                   - port: 8080
                     address: 192.168.0.2
-                    tags:
-                      kuma.io/service: backend
 `,
 				expected: false,
 			}),
@@ -602,8 +440,6 @@ var _ = Describe("Dataplane", func() {
                   inbound:
                   - port: 8080
                     address: 192.168.0.2
-                    tags:
-                      kuma.io/service: backend
 `,
 				expected: true,
 			}),
@@ -612,93 +448,9 @@ var _ = Describe("Dataplane", func() {
                 networking:
                   inbound:
                   - interface: x.y.z.0
-                    tags:
-                      kuma.io/service: backend-https
                   - interface: 192.168.0.1:80:8080
-                    tags:
-                      kuma.io/service: backend
 `,
 				expected: false,
-			}),
-		)
-	})
-
-	Describe("IsUsingTransparentProxy()", func() {
-		type testCase struct {
-			dataplane string
-			expected  bool
-		}
-
-		DescribeTable("should correctly determine if dataplane is using transparent proxy",
-			func(given testCase) {
-				// given
-				var dataplane *DataplaneResource
-				if given.dataplane != "" {
-					dataplane = NewDataplaneResource()
-					Expect(util_proto.FromYAML([]byte(given.dataplane), dataplane.Spec)).To(Succeed())
-				}
-
-				// expect
-				Expect(tproxy_dp.GetDataplaneConfig(dataplane, nil).Enabled()).To(Equal(given.expected))
-			},
-			Entry("`nil` dataplane", testCase{
-				dataplane: ``,
-				expected:  false,
-			}),
-			Entry("dataplane without transparent proxy", testCase{
-				dataplane: `
-                networking: {}
-`,
-				expected: false,
-			}),
-			Entry("dataplane with empty transparent proxy", testCase{
-				dataplane: `
-                networking:
-                  transparent_proxying: {}
-`,
-				expected: false,
-			}),
-			Entry("dataplane with DualStack transparent proxy configured", testCase{
-				dataplane: `
-                networking:
-                  address: fd00::123
-                  transparent_proxying:
-                    ipFamilyMode: DualStack
-                    redirect_port_inbound: 123
-                    redirect_port_outbound: 1234
-`,
-				expected: true,
-			}),
-			Entry("dataplane with IPv4 transparent proxy configured", testCase{
-				dataplane: `
-                networking:
-                  address: 10.244.16.28
-                  transparent_proxying:
-                    ipFamilyMode: IPv4
-                    redirect_port_inbound: 123
-                    redirect_port_outbound: 1234
-`,
-				expected: true,
-			}),
-			Entry("old dataplane with transparent proxy configured and ipv4 address", testCase{
-				dataplane: `
-                networking:
-                  address: 10.244.16.28
-                  transparent_proxying:
-                    redirect_port_inbound: 123
-                    redirect_port_outbound: 1234
-`,
-				expected: true,
-			}),
-			Entry("old dataplane with transparent proxy configured and ipv6 address", testCase{
-				dataplane: `
-                networking:
-                  address: fd00::123
-                  transparent_proxying:
-                    redirect_port_inbound: 123
-                    redirect_port_outbound: 1234
-`,
-				expected: true,
 			}),
 		)
 	})
@@ -728,10 +480,6 @@ var _ = Describe("Dataplane", func() {
 			Entry("grpc", testCase{
 				tag:      "grpc",
 				expected: core_meta.ProtocolGRPC,
-			}),
-			Entry("kafka", testCase{
-				tag:      "kafka",
-				expected: core_meta.ProtocolKafka,
 			}),
 			Entry("mongo", testCase{
 				tag:      "mongo",
@@ -888,8 +636,7 @@ func BenchmarkDataplaneHash(b *testing.B) {
 		}).
 		WithAddress("127.0.0.1").
 		WithServices("backend").
-		WithInboundOfTags(mesh_proto.ServiceTag, "web", mesh_proto.ProtocolTag, "http").
-		WithTransparentProxying(15001, 15006, "").
+		WithInboundOfTagsAndProtocol("http", "kuma.io/display-name", "web").
 		Build()
 
 	b.ReportAllocs()

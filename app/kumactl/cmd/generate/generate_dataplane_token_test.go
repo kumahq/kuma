@@ -75,8 +75,8 @@ var _ = Describe("kumactl generate dataplane-token", func() {
 			result: "token-for-example-default--",
 		}),
 		Entry("for all arguments", testCase{
-			args:   []string{"generate", "dataplane-token", "--mesh=demo", "--name=example", "--proxy-type=dataplane", "--tag", "kuma.io/service=web", "--valid-for", "30s"},
-			result: "token-for-example-demo-kuma.io/service=web-dataplane",
+			args:   []string{"generate", "dataplane-token", "--mesh=demo", "--name=example", "--proxy-type=dataplane", "--tag", "kuma.io/display-name=web", "--valid-for", "30s"},
+			result: "token-for-example-demo-kuma.io/display-name=web-dataplane",
 		}),
 	)
 
@@ -154,6 +154,26 @@ var _ = Describe("kumactl generate dataplane-token", func() {
 				"--signing-key-path", filepath.Join("..", "..", "..", "..", "..", "..", "..", "test", "keys", "samplekey.pem"),
 			},
 			err: "--kid is required when --signing-key-path is used",
+		}),
+		Entry("when proxy type is not supported", errTestCase{
+			args: []string{
+				"generate", "dataplane-token",
+				"--name", "dp-1",
+				"--proxy-type", "ingress",
+				"--valid-for", "30s",
+			},
+			err: "ingress is not a valid proxy type",
+		}),
+		Entry("when proxy type is not supported for offline signing", errTestCase{
+			args: []string{
+				"generate", "dataplane-token",
+				"--name", "dp-1",
+				"--proxy-type", "egress",
+				"--valid-for", "30s",
+				"--kid", "1",
+				"--signing-key-path", filepath.Join("..", "..", "..", "..", "test", "keys", "samplekey.pem"),
+			},
+			err: "egress is not a valid proxy type",
 		}),
 	)
 })

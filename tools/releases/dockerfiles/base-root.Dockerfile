@@ -1,5 +1,5 @@
 # use only when root is really needed
-FROM gcr.io/distroless/base-nossl-debian12:debug@sha256:a3daf2b7eeda76578b93c8d08b9143224865cb9426fbff6fd0a036db4769b8d9
+FROM gcr.io/distroless/base-nossl-debian13:debug@sha256:4d896520c621a590b5c8f3d930386765199d6fb4f1a000e1a88dde707fd897ee
 
 COPY /tools/releases/templates/LICENSE \
     /tools/releases/templates/README \

@@ -1,14 +1,14 @@
 package zoneproxy
 
 import (
-	"fmt"
-
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
+	meshzoneaddress_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshzoneaddress/api/v1alpha1"
+	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/test/framework"
 )
 
@@ -23,11 +23,11 @@ func (d *k8sDeployment) Name() string {
 }
 
 func (d *k8sDeployment) ingressName() string {
-	return fmt.Sprintf("%s-ingress", d.opts.Name)
+	return ingressName(d.opts.Name)
 }
 
 func (d *k8sDeployment) egressName() string {
-	return fmt.Sprintf("%s-egress", d.opts.Name)
+	return egressName(d.opts.Name)
 }
 
 // workloadServiceAccount returns a ServiceAccount whose name kuma uses as the
@@ -37,14 +37,10 @@ func (d *k8sDeployment) egressName() string {
 // which it denies (#14928).
 func (d *k8sDeployment) workloadServiceAccount() *corev1.ServiceAccount {
 	return &corev1.ServiceAccount{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "ServiceAccount",
-			APIVersion: "v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      d.opts.Workload,
-			Namespace: d.opts.Namespace,
-		},
+		Kind:       "ServiceAccount",
+		APIVersion: "v1",
+		Name:       d.opts.Workload,
+		Namespace:  d.opts.Namespace,
 	}
 }
 
@@ -82,14 +78,10 @@ func (d *k8sDeployment) ingressDeployment() *appsv1.Deployment {
 		podSpec.ServiceAccountName = d.opts.Workload
 	}
 	return &appsv1.Deployment{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Deployment",
-			APIVersion: "apps/v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: d.opts.Namespace,
-		},
+		Kind:       "Deployment",
+		APIVersion: "apps/v1",
+		Name:       name,
+		Namespace:  d.opts.Namespace,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{
@@ -115,17 +107,13 @@ func (d *k8sDeployment) ingressService() *corev1.Service {
 	name := d.ingressName()
 	port := int32(d.opts.IngressPort)
 	return &corev1.Service{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Service",
-			APIVersion: "v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: d.opts.Namespace,
-			Labels: map[string]string{
-				zoneProxyTypeLabel: "ingress",
-				"kuma.io/mesh":     d.opts.Mesh,
-			},
+		Kind:       "Service",
+		APIVersion: "v1",
+		Name:       name,
+		Namespace:  d.opts.Namespace,
+		Labels: map[string]string{
+			zoneProxyTypeLabel: "ingress",
+			"kuma.io/mesh":     d.opts.Mesh,
 		},
 		Spec: corev1.ServiceSpec{
 			Type:     corev1.ServiceTypeNodePort,
@@ -176,14 +164,10 @@ func (d *k8sDeployment) egressDeployment() *appsv1.Deployment {
 		podSpec.ServiceAccountName = d.opts.Workload
 	}
 	return &appsv1.Deployment{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Deployment",
-			APIVersion: "apps/v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: d.opts.Namespace,
-		},
+		Kind:       "Deployment",
+		APIVersion: "apps/v1",
+		Name:       name,
+		Namespace:  d.opts.Namespace,
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Selector: &metav1.LabelSelector{
@@ -209,17 +193,13 @@ func (d *k8sDeployment) egressService() *corev1.Service {
 	name := d.egressName()
 	port := int32(d.opts.EgressPort)
 	return &corev1.Service{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "Service",
-			APIVersion: "v1",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: d.opts.Namespace,
-			Labels: map[string]string{
-				zoneProxyTypeLabel: "egress",
-				"kuma.io/mesh":     d.opts.Mesh,
-			},
+		Kind:       "Service",
+		APIVersion: "v1",
+		Name:       name,
+		Namespace:  d.opts.Namespace,
+		Labels: map[string]string{
+			zoneProxyTypeLabel: "egress",
+			"kuma.io/mesh":     d.opts.Mesh,
 		},
 		Spec: corev1.ServiceSpec{
 			Selector: map[string]string{"app": name},
@@ -240,7 +220,7 @@ func (d *k8sDeployment) Deploy(cluster framework.Cluster) error {
 	if d.opts.Workload != "" {
 		funcs = append(funcs, framework.YamlK8sObject(d.workloadServiceAccount()))
 	}
-	if d.opts.IngressPort > 0 {
+	if d.opts.Ingress {
 		name := d.ingressName()
 		funcs = append(funcs,
 			framework.YamlK8sObject(d.ingressDeployment()),
@@ -248,9 +228,10 @@ func (d *k8sDeployment) Deploy(cluster framework.Cluster) error {
 			framework.WaitNumPods(d.opts.Namespace, 1, name),
 			framework.WaitPodsAvailable(d.opts.Namespace, name),
 			framework.WaitService(d.opts.Namespace, name),
+			d.waitMeshZoneAddress(),
 		)
 	}
-	if d.opts.EgressPort > 0 {
+	if d.opts.Egress {
 		name := d.egressName()
 		funcs = append(funcs,
 			framework.YamlK8sObject(d.egressDeployment()),
@@ -261,6 +242,23 @@ func (d *k8sDeployment) Deploy(cluster framework.Cluster) error {
 		)
 	}
 	return framework.Combine(funcs...)(cluster)
+}
+
+// waitMeshZoneAddress blocks until the meshzoneaddress controller has published
+// the ingress address. Waiting on the pods is not enough: the controller only
+// creates the resource once the Service has a ready endpoint, and drops it again
+// whenever the endpoints go away. Without this gate other zones can still be
+// routing to the previous ingress address when the assertions start.
+func (d *k8sDeployment) waitMeshZoneAddress() framework.InstallFunc {
+	// kumactl reports a Kubernetes resource under "{name}.{namespace}".
+	name := d.ingressName() + "." + d.opts.Namespace
+	return func(cluster framework.Cluster) error {
+		return framework.WaitForResource(
+			meshzoneaddress_api.MeshZoneAddressResourceTypeDescriptor,
+			core_model.ResourceKey{Mesh: d.opts.Mesh, Name: name},
+			cluster,
+		)
+	}
 }
 
 func (d *k8sDeployment) Delete(_ framework.Cluster) error {

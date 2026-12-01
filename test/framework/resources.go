@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
 
@@ -133,8 +131,8 @@ func deleteMeshResourcesKubernetes(cluster Cluster, mesh string, mode core.CpMod
 		// Delete only resources owned by this CP: those matching the CP mode
 		// in their origin label and those without an origin label at all.
 		// Resources synced from other CPs (origin != mode) are managed by the
-		// originating CP and must be skipped — the REST API rejects writes to
-		// them (see pkg/api-server/resource_endpoints.go validateOriginForWrite).
+		// originating CP and must be skipped — the admission webhook rejects deleting
+		// them (see resource_labels.ValidateOwnership).
 		selectors := []string{
 			fmt.Sprintf("%s=%s,%s=%s", mesh_proto.MeshTag, mesh, mesh_proto.ResourceOriginLabel, originLabelFor(mode)),
 			fmt.Sprintf("%s=%s,!%s", mesh_proto.MeshTag, mesh, mesh_proto.ResourceOriginLabel),
@@ -258,33 +256,6 @@ func NumberOfResources(c Cluster, resource core_model.ResourceTypeDescriptor) (i
 		Total int `json:"total"`
 	}{}
 	if err := json.Unmarshal([]byte(output), &t); err != nil {
-		return 0, err
-	}
-	return t.Total, nil
-}
-
-// NumberOfResourcesByPath counts resources by querying the cluster's REST API
-// directly at the given path (e.g. "/zone-ingresses"). Use this instead of
-// NumberOfResources when the cluster runs an old CP that may not support the
-// current kumactl endpoint names.
-func NumberOfResourcesByPath(c Cluster, path string) (int, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, c.GetKuma().GetAPIServerAddress()+path, http.NoBody)
-	if err != nil {
-		return 0, err
-	}
-	r, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = r.Body.Close() }()
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		return 0, err
-	}
-	t := struct {
-		Total int `json:"total"`
-	}{}
-	if err := json.Unmarshal(body, &t); err != nil {
 		return 0, err
 	}
 	return t.Total, nil

@@ -18,8 +18,7 @@ func API() {
 	BeforeAll(func() {
 		Expect(NewClusterSetup().
 			Install(Yaml(builders.Mesh().
-				WithName(meshName).
-				WithoutInitialPolicies())).
+				WithName(meshName))).
 			Setup(kubernetes.Cluster)).To(Succeed())
 	})
 
@@ -56,7 +55,8 @@ spec:
   to:
     - targetRef:
         kind: MeshService
-        name: backend
+        labels:
+          kuma.io/display-name: backend
       default:
         tcp:
           maxConnectAttempt: 5

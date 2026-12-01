@@ -5,7 +5,6 @@ metadata:
     k8s.kuma.io/namespace: demo
     kuma.io/display-name: example
     kuma.io/mesh: default
-    kuma.io/proxy-type: sidecar
     version: "0.1"
   name: example
 spec:
@@ -16,35 +15,27 @@ spec:
         ready: true
       port: 8080
       protocol: tcp
-      tags:
-        app: example
-        k8s.kuma.io/namespace: demo
-        k8s.kuma.io/service-name: example
-        k8s.kuma.io/service-port: "80"
-        kuma.io/protocol: tcp
-        kuma.io/service: example_demo_svc_80
-        kuma.io/zone: zone-1
-        version: "0.1"
     transparentProxying:
-      ipFamilyMode: DualStack
       reachableBackends:
         refs:
         - kind: MeshService
-          name: demo-app
-          namespace: kuma-demo
+          labels:
+            k8s.kuma.io/namespace: kuma-demo
+            kuma.io/display-name: demo-app
           port: 5000
         - kind: MeshService
-          name: redis
-          namespace: redis-system
+          labels:
+            k8s.kuma.io/namespace: redis-system
+            kuma.io/display-name: redis
         - kind: MeshService
           labels:
             kuma.io/display-name: xyz
             kuma.io/zone: east
         - kind: MeshExternalService
-          name: demo-app
-          namespace: kuma-system
+          labels:
+            k8s.kuma.io/namespace: kuma-system
+            kuma.io/display-name: demo-app
         - kind: MeshExternalService
           labels:
             kuma.io/display-name: httpbin
-      redirectPortInbound: 15006
-      redirectPortOutbound: 15001
+        - kind: MeshMultiZoneService

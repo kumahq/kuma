@@ -15,11 +15,17 @@ import (
 func GatewayIPV6CNIV2() {
 	namespace := "gw-ipv6-cniv2"
 	meshName := "gw-ipv6-cniv2"
+	identityName := "gw-ipv6-cniv2-identity"
 
 	BeforeAll(func() {
 		Expect(NewClusterSetup().
-			Install(MTLSMeshUniversal(meshName)).
-			Install(MeshTrafficPermissionAllowAllUniversal(meshName)).
+			Install(MeshUniversal(meshName)).
+			Install(MeshIdentityBundled(meshName, identityName)).
+			// Traffic never leaves KubeZone2, so its own trust domain is enough.
+			Install(MeshTrafficPermissionAllowAllUniversalWorkloadIdentity(
+				meshName,
+				MeshIdentityTrustDomain(meshName, multizone.KubeZone2),
+			)).
 			Setup(multizone.Global)).To(Succeed())
 		Expect(WaitForMesh(meshName, multizone.Zones())).To(Succeed())
 
@@ -28,8 +34,10 @@ func GatewayIPV6CNIV2() {
 			Install(democlient.Install(
 				democlient.WithNamespace(namespace),
 				democlient.WithMesh(meshName),
+				// A gateway is an ordinary proxy whose listen ports are
+				// excluded from inbound redirection.
 				democlient.WithPodAnnotations(map[string]string{
-					metadata.KumaGatewayAnnotation: "enabled",
+					metadata.KumaTrafficExcludeInboundPorts: "3000",
 				}),
 			)).
 			Install(testserver.Install(

@@ -322,15 +322,6 @@ var _ = Describe("RemoteStore", func() {
   "type": "Mesh",
   "name": "someMesh",
   "kri": "kri_m____someMesh_",
-  "mtls": {
-    "enabledBackend": "builtin",
-    "backends": [
-      {
-        "name": "builtin",
-        "type": "builtin"
-      }
-    ]
-  },
   "creationTime": "0001-01-01T00:00:00Z",
   "modificationTime": "0001-01-01T00:00:00Z"
 }`))
@@ -338,17 +329,7 @@ var _ = Describe("RemoteStore", func() {
 
 			// when
 			resource := core_mesh.MeshResource{
-				Spec: &mesh_proto.Mesh{
-					Mtls: &mesh_proto.Mesh_Mtls{
-						EnabledBackend: "builtin",
-						Backends: []*mesh_proto.CertificateAuthorityBackend{
-							{
-								Name: "builtin",
-								Type: "builtin",
-							},
-						},
-					},
-				},
+				Spec: &mesh_proto.Mesh{},
 				Meta: &model.ResourceMeta{
 					Name: meshName,
 				},

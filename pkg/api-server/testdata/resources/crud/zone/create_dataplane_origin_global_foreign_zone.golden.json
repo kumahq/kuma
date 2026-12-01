@@ -1,0 +1,27 @@
+{
+ "type": "/std-errors",
+ "status": 400,
+ "title": "Could not process a resource",
+ "detail": "Resource is not valid",
+ "invalid_parameters": [
+  {
+   "field": "labels[\"kuma.io/origin\"]",
+   "reason": "label \"kuma.io/origin\" is managed by the control plane: got \"global\", expected \"zone\""
+  },
+  {
+   "field": "labels[\"kuma.io/zone\"]",
+   "reason": "label \"kuma.io/zone\" is managed by the control plane: got \"other-zone\", expected \"zone-1\""
+  }
+ ],
+ "details": "Resource is not valid",
+ "causes": [
+  {
+   "field": "labels[\"kuma.io/origin\"]",
+   "message": "label \"kuma.io/origin\" is managed by the control plane: got \"global\", expected \"zone\""
+  },
+  {
+   "field": "labels[\"kuma.io/zone\"]",
+   "message": "label \"kuma.io/zone\" is managed by the control plane: got \"other-zone\", expected \"zone-1\""
+  }
+ ]
+}

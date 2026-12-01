@@ -5,12 +5,13 @@
     {{ $kdsZoneClientTLSSecretName = print (include "kuma.name" .) "-kds-zone-client-tls" }}
   {{ end }}
 {{ end }}
+{{ $zoneTokenSecretName := include "kuma.zoneTokenSecretName" . }}
 
-{{ if eq .Values.controlPlane.mode "global" }}
-  {{ fail "Kubernetes-native Global Control Plane is not supported: controlPlane.mode=global cannot be deployed with this Helm chart. Deploy Zone or Standalone control planes on Kubernetes; run the Global Control Plane on non-Kubernetes (Universal) infrastructure instead" }}
+{{ if and (eq .Values.controlPlane.environment "kubernetes") (eq .Values.controlPlane.mode "global") }}
+  {{ fail "Kubernetes-native Global Control Plane is not supported: controlPlane.mode=global cannot be deployed with this Helm chart. Deploy Zone control planes on Kubernetes; run the Global Control Plane on non-Kubernetes (Universal) infrastructure instead" }}
 {{ end }}
-{{ if not (or (eq .Values.controlPlane.mode "zone") (eq .Values.controlPlane.mode "standalone")) }}
-  {{ $msg := printf "controlPlane.mode invalid got:'%s' supported values: zone,standalone" .Values.controlPlane.mode }}
+{{ if not (or (eq .Values.controlPlane.mode "zone") (eq .Values.controlPlane.mode "global")) }}
+  {{ $msg := printf "controlPlane.mode invalid got:'%s' supported values: zone, global" .Values.controlPlane.mode }}
   {{ fail $msg }}
 {{ end }}
 {{ if eq .Values.controlPlane.mode "zone" }}
@@ -185,12 +186,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
-            - name: GOMEMLIMIT
-              valueFrom:
-                resourceFieldRef:
-                  containerName: control-plane
-                  resource: limits.memory
-                  divisor: {{ .Values.controlPlane.runtime.goMemLimit.divisor | quote }}
             - name: GOMAXPROCS
               valueFrom:
                 resourceFieldRef:
@@ -289,14 +284,14 @@ spec:
               mountPath: /var/run/secrets/kuma.io/postgres-tls-cert/tls.key
               readOnly: true
           {{- end }}
-          {{- if .Values.controlPlane.tls.apiServer.clientCertsSecretName }}
-            - name: api-server-client-certs
-              mountPath: /var/run/secrets/kuma.io/api-server-client-certs
-              readOnly: true
-          {{- end }}
           {{- if $kdsZoneClientTLSSecretName }}
             - name: kds-client-tls-cert
               mountPath: /var/run/secrets/kuma.io/kds-client-tls-cert
+              readOnly: true
+          {{- end }}
+          {{- if $zoneTokenSecretName }}
+            - name: zone-token
+              mountPath: /var/run/secrets/kuma.io/zone-token
               readOnly: true
           {{- end }}
           {{- range $extraConfigMap := .Values.controlPlane.extraConfigMaps }}
@@ -376,15 +371,15 @@ spec:
           secret:
             secretName: {{ .Values.postgres.tls.secretName }}
         {{- end }}
-        {{- if .Values.controlPlane.tls.apiServer.clientCertsSecretName }}
-        - name: api-server-client-certs
-          secret:
-            secretName: {{ .Values.controlPlane.tls.apiServer.clientCertsSecretName }}
-        {{- end }}
         {{- if $kdsZoneClientTLSSecretName }}
         - name: kds-client-tls-cert
           secret:
             secretName: {{ $kdsZoneClientTLSSecretName }}
+        {{- end }}
+        {{- if $zoneTokenSecretName }}
+        - name: zone-token
+          secret:
+            secretName: {{ $zoneTokenSecretName }}
         {{- end }}
         - name: {{ include "kuma.name" . }}-control-plane-config
           configMap:

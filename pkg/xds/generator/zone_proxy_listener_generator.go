@@ -11,17 +11,14 @@ import (
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	"github.com/kumahq/kuma/v3/pkg/core/naming"
 	core_resources "github.com/kumahq/kuma/v3/pkg/core/resources/apis/core"
-	meshservice_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshservice/api/v1alpha1"
 	core_sni "github.com/kumahq/kuma/v3/pkg/core/resources/sni"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
-	xds_types "github.com/kumahq/kuma/v3/pkg/core/xds/types"
 	bldrs_common "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
 	bldrs_core "github.com/kumahq/kuma/v3/pkg/envoy/builders/core"
 	bldrs_tls "github.com/kumahq/kuma/v3/pkg/envoy/builders/tls"
 	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	meshhttproute_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/xds"
-	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
@@ -72,7 +69,7 @@ func (g ZoneProxyListenerGenerator) Generate(
 			generated, err := g.generateEgressListener(
 				proxy,
 				l,
-				localResources.MeshExternalServices().GetDestinations(),
+				zoneproxy.EgressDestinations(localResources),
 				xdsCtx.Mesh.DataplaneZoneEgressEndpointMap,
 			)
 			if err != nil {
@@ -91,8 +88,6 @@ func (g ZoneProxyListenerGenerator) generateIngressListener(
 	listener *mesh_proto.Dataplane_Networking_Listener,
 ) (*core_xds.ResourceSet, error) {
 	rs := core_xds.NewResourceSet()
-	cp := xdsCtx.ControlPlane
-	meshName := xdsCtx.Mesh.Resource.GetMeta().GetName()
 
 	address := listener.Address
 	port := listener.Port
@@ -100,46 +95,28 @@ func (g ZoneProxyListenerGenerator) generateIngressListener(
 	listenerName := naming.ContextualZoneIngressListenerName(listener.GetSectionName())
 
 	listenerBuilder := envoy_listeners.NewListenerBuilder(proxy.APIVersion, listenerName).
-		Configure(envoy_listeners.InboundListener(address, port, core_xds.SocketAddressProtocolTCP, proxy.Metadata.HasFeature(xds_types.FeatureReusePort))).
+		Configure(envoy_listeners.InboundListener(address, port, core_xds.SocketAddressProtocolTCP)).
 		Configure(envoy_listeners.StatPrefix(listenerName)).
 		Configure(envoy_listeners.TLSInspector())
 
 	meshResources := xds_context.Resources{MeshLocalResources: xdsCtx.Mesh.Resources.MeshLocalResources}
 
-	// Only expose services local to this zone.
-	localMS := &meshservice_api.MeshServiceResourceList{}
-	for _, ms := range meshResources.MeshServices().GetItems() {
-		if !ms.(*meshservice_api.MeshServiceResource).IsLocalMeshService() {
-			continue
-		}
-		if err := localMS.AddItem(ms); err != nil {
-			return nil, err
-		}
-	}
-
-	backendRefs := zoneproxy.BuildRealResourceDestinations(
-		util_slices.FlatMap(
-			[]core_resources.DestinationList{localMS, meshResources.MeshMultiZoneServices()},
-			core_resources.DestinationList.GetDestinations,
-		),
-		cp.SystemNamespace,
-		true,
-	)
+	backendRefs := zoneproxy.BuildRealResourceDestinations(zoneproxy.IngressDestinations(meshResources))
 	dest := zoneproxy.MeshDestinations{BackendRefs: backendRefs}
 
-	services := zoneproxy.GetServices(dest, xdsCtx.Mesh.DataplaneZoneIngressEndpointMap, nil, true)
+	services := zoneproxy.GetServices(dest)
 	clusters := services.Clusters()
 	if len(clusters) == 0 {
 		return nil, nil
 	}
 
-	cds, err := zoneproxy.GenerateCDS(proxy, dest, services, meshName, metadata.OriginIngress, true)
+	cds, err := zoneproxy.GenerateCDS(proxy, services, metadata.OriginIngress)
 	if err != nil {
 		return nil, err
 	}
 	rs.AddSet(cds)
 
-	eds, err := zoneproxy.GenerateEDS(proxy, xdsCtx.Mesh.DataplaneZoneIngressEndpointMap, services, meshName, metadata.OriginIngress, true)
+	eds, err := zoneproxy.GenerateEDS(proxy, xdsCtx.Mesh.DataplaneZoneIngressEndpointMap, services, metadata.OriginIngress)
 	if err != nil {
 		return nil, err
 	}
@@ -179,11 +156,11 @@ func (g ZoneProxyListenerGenerator) generateEgressListener(
 	zoneEgressListenerName := naming.ContextualZoneEgressListenerName(listener.GetSectionName())
 
 	listenerBuilder := envoy_listeners.NewListenerBuilder(proxy.APIVersion, zoneEgressListenerName).
-		Configure(envoy_listeners.InboundListener(address, port, core_xds.SocketAddressProtocolTCP, proxy.Metadata.HasFeature(xds_types.FeatureReusePort))).
+		Configure(envoy_listeners.InboundListener(address, port, core_xds.SocketAddressProtocolTCP)).
 		Configure(envoy_listeners.StatPrefix(zoneEgressListenerName)).
 		Configure(envoy_listeners.TLSInspector())
 
-	downstreamTLS, err := meshIdentityDownstreamTLS(proxy)
+	downstreamTLS, err := MeshIdentityDownstreamTLS(proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -295,15 +272,15 @@ func (g ZoneProxyListenerGenerator) buildEgressFilterChain(
 							Value: "/",
 						},
 					},
-					Split: []envoy_common.Split{split},
+					Split: []xds.BackendRefSplit{xds.NewBackendRefSplit(split)},
 				},
 			},
 		}))
 }
 
-// meshIdentityDownstreamTLS builds a DownstreamTlsContext from the proxy's WorkloadIdentity.
+// MeshIdentityDownstreamTLS builds a DownstreamTlsContext from the proxy's WorkloadIdentity.
 // Returns nil when WorkloadIdentity is nil.
-func meshIdentityDownstreamTLS(proxy *core_xds.Proxy) (*envoy_tls.DownstreamTlsContext, error) {
+func MeshIdentityDownstreamTLS(proxy *core_xds.Proxy) (*envoy_tls.DownstreamTlsContext, error) {
 	if proxy.WorkloadIdentity == nil {
 		return nil, nil
 	}

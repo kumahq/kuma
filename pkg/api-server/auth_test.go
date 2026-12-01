@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
-	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,7 +15,6 @@ import (
 	api_server "github.com/kumahq/kuma/v3/pkg/api-server"
 	"github.com/kumahq/kuma/v3/pkg/config/access"
 	config "github.com/kumahq/kuma/v3/pkg/config/api-server"
-	"github.com/kumahq/kuma/v3/pkg/plugins/authn/api-server/certs"
 	"github.com/kumahq/kuma/v3/pkg/test/matchers"
 	"github.com/kumahq/kuma/v3/pkg/tls"
 	http2 "github.com/kumahq/kuma/v3/pkg/util/http"
@@ -24,7 +22,6 @@ import (
 
 var _ = Describe("Auth test", func() {
 	var httpsClient *http.Client
-	var httpsClientWithoutCerts *http.Client
 	var httpPort uint32
 	var httpsPort uint32
 	stop := func() {}
@@ -38,8 +35,6 @@ var _ = Describe("Auth test", func() {
 		apiServer, _, stop = StartApiServer(NewTestApiServerConfigurer().WithConfigMutator(func(cfg *config.ApiServerConfig) {
 			cfg.HTTPS.TlsCertFile = certPath
 			cfg.HTTPS.TlsKeyFile = keyPath
-			cfg.Authn.Type = certs.PluginName
-			cfg.Auth.ClientCertsDir = filepath.Join("..", "..", "test", "certs", "client")
 		}).WithAccessConfigMutator(func(cfg *access.AccessConfig) {
 			cfg.Static.ControlPlaneMetadata.Groups = []string{"mesh-system:authenticated"}
 		}))
@@ -50,23 +45,14 @@ var _ = Describe("Auth test", func() {
 
 		// configure https clients
 		httpsClient = &http.Client{}
-		Expect(http2.ConfigureMTLS(
-			httpsClient,
-			certPath,
-			filepath.Join("..", "..", "test", "certs", "client", "client.pem"),
-			filepath.Join("..", "..", "test", "certs", "client", "client.key"),
-			false,
-		)).To(Succeed())
-
-		httpsClientWithoutCerts = &http.Client{}
-		Expect(http2.ConfigureMTLS(httpsClientWithoutCerts, certPath, "", "", false)).To(Succeed())
+		Expect(http2.ConfigureMTLS(httpsClient, certPath, "", "", false)).To(Succeed())
 
 		// wait for both http and https server
 		Eventually(func(g Gomega) {
-			resp, err := httpsClient.Get(fmt.Sprintf("https://localhost:%d/secrets", httpsPort))
+			resp, err := httpsClient.Get(fmt.Sprintf("https://localhost:%d/global-secrets", httpsPort))
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(resp).To(HaveHTTPStatus(200))
-			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("http://localhost:%d/secrets", httpPort), http.NoBody)
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("http://localhost:%d/global-secrets", httpPort), http.NoBody)
 			g.Expect(err).ToNot(HaveOccurred())
 			resp, err = http.DefaultClient.Do(req)
 			g.Expect(err).ToNot(HaveOccurred())
@@ -78,19 +64,18 @@ var _ = Describe("Auth test", func() {
 		stop()
 	})
 
-	It("should be able to access secrets on localhost using HTTP", func() {
+	It("should be able to access global secrets on localhost using HTTP", func() {
 		// when
-		resp, err := http.Get(fmt.Sprintf("http://localhost:%d/secrets", httpPort))
+		resp, err := http.Get(fmt.Sprintf("http://localhost:%d/global-secrets", httpPort))
 
 		// then
 		Expect(err).ToNot(HaveOccurred())
 		Expect(resp).To(HaveHTTPStatus(200))
 	})
 
-	It("should be able to access admin endpoints using client certs and HTTPS", func() {
-		// when - test that client cert authentication works via HTTPS
-		// Using localhost instead of external IP since client cert auth doesn't depend on RemoteAddr
-		resp, err := httpsClient.Get(fmt.Sprintf("https://localhost:%d/secrets", httpsPort))
+	It("should be able to access admin endpoints on localhost using HTTPS", func() {
+		// when
+		resp, err := httpsClient.Get(fmt.Sprintf("https://localhost:%d/global-secrets", httpsPort))
 
 		// then
 		Expect(err).ToNot(HaveOccurred())
@@ -99,7 +84,7 @@ var _ = Describe("Auth test", func() {
 
 	It("should be block an access to admin endpoints from other machine using HTTP", func() {
 		// when - simulate request from external IP by setting RemoteAddr
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/secrets", http.NoBody)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/global-secrets", http.NoBody)
 		req.RemoteAddr = fmt.Sprintf("%s:12345", externalIP)
 		rr := httptest.NewRecorder()
 		apiServer.Handler().ServeHTTP(rr, req)
@@ -111,7 +96,7 @@ var _ = Describe("Auth test", func() {
 
 	It("should be block an access to admin endpoints from other machine using HTTPS without proper client certs", func() {
 		// when - simulate request from external IP without client certs by setting RemoteAddr
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/secrets", http.NoBody)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/global-secrets", http.NoBody)
 		req.RemoteAddr = fmt.Sprintf("%s:12345", externalIP)
 		rr := httptest.NewRecorder()
 		apiServer.Handler().ServeHTTP(rr, req)
@@ -125,7 +110,7 @@ var _ = Describe("Auth test", func() {
 		// This simulates a browser fetch() from evil.com to localhost:5681.
 		// The browser connects over loopback, but the Origin header reveals a
 		// non-localhost origin.  LocalhostAuthenticator must NOT grant admin.
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/secrets", http.NoBody)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/global-secrets", http.NoBody)
 		req.RemoteAddr = "127.0.0.1:54321"
 		req.Host = fmt.Sprintf("localhost:%d", httpPort)
 		req.Header.Set("Origin", "https://evil.com")
@@ -139,7 +124,7 @@ var _ = Describe("Auth test", func() {
 	It("should grant admin when Origin is same-origin localhost (GUI use case)", func() {
 		// Simulates the Kuma GUI: browser on localhost fetching from the same
 		// localhost:port.  Origin matches Host, so admin should be granted.
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/secrets", http.NoBody)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/global-secrets", http.NoBody)
 		req.RemoteAddr = "127.0.0.1:54321"
 		req.Host = fmt.Sprintf("localhost:%d", httpPort)
 		req.Header.Set("Origin", fmt.Sprintf("http://localhost:%d", httpPort))
@@ -153,7 +138,7 @@ var _ = Describe("Auth test", func() {
 	It("should block admin when a proxy header is present on a loopback request", func() {
 		// X-Forwarded-For on a loopback-sourced request signals a reverse proxy
 		// laundering remote traffic.  Admin must be denied.
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/secrets", http.NoBody)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/global-secrets", http.NoBody)
 		req.RemoteAddr = "127.0.0.1:54321"
 		req.Host = fmt.Sprintf("localhost:%d", httpPort)
 		req.Header.Set("X-Forwarded-For", "203.0.113.1")
