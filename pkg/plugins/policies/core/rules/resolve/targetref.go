@@ -5,7 +5,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/apis/core"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
-	"github.com/kumahq/kuma/v3/pkg/plugins/policies/core/rules/subsetutils"
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 )
 
@@ -67,11 +66,8 @@ func TargetRef(targetRef common_api.TargetRef, tMeta core_model.ResourceMeta, re
 	// resolve query without taking port/sectionName into account
 	var resources []core_model.Resource
 	if q.byLabels != nil {
-		list := reader.ListOrEmpty(rtype).GetItems()
-		trLabels := subsetutils.NewSubset(q.byLabels)
-		for _, r := range list {
-			rLabels := subsetutils.NewSubset(r.GetMeta().GetLabels())
-			if trLabels.IsSubset(rLabels) {
+		for _, r := range reader.ListOrEmpty(rtype).GetItems() {
+			if hasLabels(r.GetMeta().GetLabels(), q.byLabels) {
 				resources = append(resources, r)
 			}
 		}
@@ -105,4 +101,14 @@ func TargetRef(targetRef common_api.TargetRef, tMeta core_model.ResourceMeta, re
 	}
 
 	return result
+}
+
+// hasLabels reports whether labels contain every selector key with its value.
+func hasLabels(labels, selector map[string]string) bool {
+	for k, v := range selector {
+		if actual, ok := labels[k]; !ok || actual != v {
+			return false
+		}
+	}
+	return true
 }
