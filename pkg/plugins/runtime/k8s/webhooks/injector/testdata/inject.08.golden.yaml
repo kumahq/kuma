@@ -149,7 +149,7 @@ spec:
       preStop:
         exec:
           command:
-          - /usr/bin/kuma-dp
+          - kuma-dp
           - drain
     livenessProbe:
       failureThreshold: 212
