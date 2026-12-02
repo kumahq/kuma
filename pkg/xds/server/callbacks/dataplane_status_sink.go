@@ -163,9 +163,7 @@ func (s *dataplaneInsightSink) Start(stop <-chan struct{}) {
 			sinkLog.V(1).Info("OTel status changed", "dataplaneID", dataplaneID)
 		}
 
-		if proto.Equal(currentState, lastStoredState) && mtlsInfo == lastStoredMTLSInfo && !otelChanged {
-			// We compare mtlsInfo and lastStoredMTLSInfo as pointers. It makes sense to short-circuit if flush() runs
-			// on tick without any workload identity, so both are nil.
+		if proto.Equal(currentState, lastStoredState) && reflect.DeepEqual(mtlsInfo, lastStoredMTLSInfo) && !otelChanged {
 			return
 		}
 

@@ -1,8 +1,6 @@
-FROM gcr.io/distroless/static-debian12:debug-nonroot@sha256:d5563cc7f2f44313f332e91138cc8c6a158899afeeeab2fce3b0f9ccdb3cf9ee
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 COPY /tools/releases/templates/LICENSE \
     /tools/releases/templates/README \
     /tools/releases/templates/NOTICE \
     /kuma/
-
-SHELL ["/busybox/busybox", "sh", "-c"]

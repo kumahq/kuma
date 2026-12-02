@@ -6,6 +6,22 @@ with `x.y.z` being the version you are planning to upgrade to.
 If such a section does not exist, the upgrade you want to perform
 does not have any particular instructions.
 
+## Upgrade to `3.1.x`
+
+### Images no longer contain a shell
+
+The `kuma-cp`, `kuma-dp`, `kumactl` and `kuma-cni` images now use shell-free distroless bases instead of the `:debug` variants with busybox.
+`kubectl exec <pod> -- sh` no longer works in these containers.
+Use an ephemeral container instead, for example `kubectl debug -it <pod> --image=busybox --target=<container>`.
+The Helm chart no longer needs a shell: the CRD install hook runs `kumactl install crds --output-file` directly and the `<release>-install-crds-scripts` `ConfigMap` is gone.
+The CNI container reads its startup delay from `DELAY_STARTUP_SECONDS` and uses `/install-cni ready` as its readiness probe.
+If you render your own manifests for these components, drop any `sh -c` wrappers.
+Commands that run inside these containers without anyone watching are affected too: exec probes and lifecycle hooks added through `ContainerPatch`, custom probes, and tooling that runs `sh`, `sleep`, `wget`, `cat` or `killall` in `kuma-sidecar`, the control plane or the CNI container.
+They now fail with `executable file not found`, and a failed `preStop` hook only shows up as a `FailedPreStopHook` event.
+Check your `ContainerPatch` resources and custom probes or hooks, and switch them to `httpGet`/`tcpSocket` probes or the native `sleep` lifecycle action.
+With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp drain` instead of `killall -USR2 kuma-dp`, so a custom sidecar image must be at least this version.
+`cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
+
 ## Upgrade to `3.0.0`
 
 ### System namespace is labeled on every Helm upgrade
@@ -146,6 +162,16 @@ the control plane does converge on the new trust domain, but it is not a
 migration: the `MeshTrust` and the CA are keyed by the identity name, so for as
 long as convergence takes there is a single trust domain in flight and leaves
 issued under the old one no longer verify. Two identities never have that gap.
+
+### Universal proxies need a token that binds every label their SPIFFE ID is built from
+
+On Universal, a dataplane declares its own labels, so a `MeshIdentity` whose SPIFFE ID path reads a label lets a proxy pick its identity unless the dataplane token binds that label. A dataplane selected by a `MeshIdentity` is now rejected at connect when its SPIFFE ID path reads one of its labels that the token does not bind. `kuma.io/workload` (including `{{ .Workload }}`, the default Universal path) is bound by `--workload` or by a `--tag kuma.io/workload=...`; `kuma.io/display-name` is bound by `--name`; any other label read through `{{ label "<key>" }}` is bound by a `--tag` for that key. Only labels whose value the control plane chooses (`kuma.io/zone`, `kuma.io/mesh`, `kuma.io/env`, `kuma.io/origin`) need no binding. Other control-plane-owned labels, such as `kuma.io/display-name` or the zone proxy listener labels, are computed from what the proxy sends and need one. The control plane finds the labels by rendering the path for the dataplane, so every template spelling is covered, and a path that reads no dataplane label (for example a static one) needs no binding. The check is repeated whenever the workload identity is issued: a `MeshIdentity` created or changed after the proxy connected, or a label changed since, withholds the identity instead of issuing one the token does not cover. Deployments with dataplane authentication disabled and dataplanes not selected by a `MeshIdentity` are unaffected. Kubernetes (ServiceAccount-token authentication) is not checked yet: the token proves only the namespace and the ServiceAccount, and every other Pod label is trusted. A custom path that reads a Pod-chosen label without the namespace (for example `/workload/{{ .Workload }}`) lets anyone who can create Pods in any namespace claim that identity. The default `ns/sa` path reads only proven labels and is safe.
+
+The control plane rejects such proxies with `which the token does not bind, so it requires a workload-bound token` (for `kuma.io/workload`), `so it requires a name-bound token` (for `kuma.io/display-name`) or `so it requires a token with that tag` (for other labels).
+
+**Action required**
+
+For every Universal proxy selected by a `MeshIdentity`, issue a token that binds each label its SPIFFE ID path reads: `kumactl generate dataplane-token --workload <name>` for `kuma.io/workload`, and `--tag <key>=<value>` for any other label.
 
 ### Zones no longer require the `kuma.io/origin` label
 
