@@ -338,6 +338,12 @@ spec:
 			s, err := admin.GetStats("listener.(.*)_80.ssl.versions.TLSv1.3")
 			g.Expect(err).ToNot(HaveOccurred())
 			g.Expect(s).To(stats.BeGreaterThanZero())
+
+			// and
+			// uses the hybrid post-quantum key exchange
+			s, err = admin.GetStats("listener.(.*)_80.ssl.curves.X25519MLKEM768")
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(s).To(stats.BeGreaterThanZero())
 		}, "30s", "1s").MustPassRepeatedly(5).Should(Succeed())
 	})
 
