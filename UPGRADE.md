@@ -26,6 +26,13 @@ The control plane rejects such proxies with `which the token does not bind, so i
 
 For every Universal proxy selected by a `MeshIdentity`, issue a token that binds each label its SPIFFE ID path reads: `kumactl generate dataplane-token --workload <name>` for `kuma.io/workload`, `--name <name>` for `kuma.io/display-name`, and `--tag <key>=<value>` for any other label. Proxies on the default path that already use a workload-bound token need no change.
 
+### Envoy is upgraded to 1.40
+
+- On TLS 1.3 connections Envoy now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. To opt out, set the Envoy runtime flag `envoy.reloadable_features.pqc_default_ecdh_curves` to `false`. The `ssl.curves.*` Envoy stats show which group was negotiated.
+- The OpenTelemetry tracer now honours `sampling.overall` of `MeshTrace`, so the share of traced requests can change if you set it.
+- Envoy now rejects a connection whose first TLS handshake message advertises a version outside TLS 1.0-1.3. To restore the old behaviour, set the Envoy runtime flag `envoy.reloadable_features.tls_inspector_enforce_client_tls_version` to `false`.
+- Envoy now enforces the `keyUsage` extension of RSA certificates. Certificates issued by Kuma are not affected. Check certificates you supply yourself, and leaf certificates issued by Vault, ACM or cert-manager, which depend on your PKI.
+
 ## Upgrade to `2.13.11`
 
 Patch releases normally do not require upgrade instructions. The entries below are included because they change behaviour existing deployments may rely on.
