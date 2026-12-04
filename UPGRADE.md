@@ -6,6 +6,12 @@ with `x.y.z` being the version you are planning to upgrade to.
 If such a section does not exist, the upgrade you want to perform
 does not have any particular instructions.
 
+## Upgrade to `3.0.2`
+
+### Envoy 1.40 uses post-quantum key exchange by default
+
+Envoy is upgraded to 1.40. On TLS 1.3 connections it now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. To opt out, set the Envoy runtime flag `envoy.reloadable_features.pqc_default_ecdh_curves` to `false`. The `ssl.curves.*` Envoy stats show which group was negotiated.
+
 ## Upgrade to `3.0.0`
 
 ### System namespace is labeled on every Helm upgrade
