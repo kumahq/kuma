@@ -28,9 +28,39 @@ For every Universal proxy selected by a `MeshIdentity`, issue a token that binds
 
 ### Envoy is upgraded to 1.40
 
-- On TLS 1.3 connections Envoy now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. To opt out, set the Envoy runtime flag `envoy.reloadable_features.pqc_default_ecdh_curves` to `false`. The `ssl.curves.*` Envoy stats show which group was negotiated.
+On TLS 1.3 connections Envoy now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. The `ssl.curves.*` Envoy stats show which group was negotiated.
+
+To opt out, use a `MeshProxyPatch` that sets `ecdhCurves` in the TLS transport socket of the clusters you choose. The client picks the groups it offers, so patching outbound clusters is enough when both sides are Kuma proxies. The example below is a template: fill in the cluster name and the groups for your setup.
+
+```yaml
+apiVersion: kuma.io/v1alpha1
+kind: MeshProxyPatch
+metadata:
+  name: disable-pq-key-exchange
+  namespace: kuma-system
+  labels:
+    kuma.io/mesh: default
+spec:
+  targetRef:
+    kind: Mesh
+  default:
+    appendModifications:
+      - cluster:
+          operation: Patch
+          match:
+            name: "" # a cluster that uses TLS
+          jsonPatches:
+            - op: add
+              path: /transportSocket/typedConfig/commonTlsContext/tlsParams/ecdhCurves
+              value: [] # for example ["X25519", "P-256"], or ["P-256"] on FIPS builds
+```
+
+Patch only clusters that use TLS: a patch that fails on a cluster stops configuration updates for that proxy. The path assumes the cluster already has `tlsParams`; check the Envoy config dump before you roll it out.
+
+Other changes:
+
 - The OpenTelemetry tracer now honours `sampling.overall` of `MeshTrace`, so the share of traced requests can change if you set it.
-- Envoy now rejects a connection whose first TLS handshake message advertises a version outside TLS 1.0-1.3. To restore the old behaviour, set the Envoy runtime flag `envoy.reloadable_features.tls_inspector_enforce_client_tls_version` to `false`.
+- Envoy now rejects a connection whose first TLS handshake message advertises a version outside TLS 1.0-1.3.
 
 ## Upgrade to `2.14.6`
 
