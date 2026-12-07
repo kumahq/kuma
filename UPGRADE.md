@@ -6,6 +6,39 @@ with `x.y.z` being the version you are planning to upgrade to.
 If such a section does not exist, the upgrade you want to perform
 does not have any particular instructions.
 
+## Upgrade to `3.0.2`
+
+### Envoy 1.40 uses post-quantum key exchange by default
+
+Envoy is upgraded to 1.40. On TLS 1.3 connections it now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. The `ssl.curves.*` Envoy stats show which group was negotiated.
+
+To opt out, use a `MeshProxyPatch` that sets `ecdhCurves` in the TLS transport socket of the clusters you choose. The client picks the groups it offers, so patching outbound clusters is enough when both sides are Kuma proxies. The example below is a template: fill in the cluster name and the groups for your setup.
+
+```yaml
+apiVersion: kuma.io/v1alpha1
+kind: MeshProxyPatch
+metadata:
+  name: disable-pq-key-exchange
+  namespace: kuma-system
+  labels:
+    kuma.io/mesh: default
+spec:
+  targetRef:
+    kind: Mesh
+  default:
+    appendModifications:
+      - cluster:
+          operation: Patch
+          match:
+            name: "" # a cluster that uses TLS
+          jsonPatches:
+            - op: add
+              path: /transportSocket/typedConfig/commonTlsContext/tlsParams/ecdhCurves
+              value: [] # for example ["X25519", "P-256"], or ["P-256"] on FIPS builds
+```
+
+Patch only clusters that use TLS: a patch that fails on a cluster stops configuration updates for that proxy. The path assumes the cluster already has `tlsParams`; check the Envoy config dump before you roll it out.
+
 ## Upgrade to `3.0.0`
 
 ### System namespace is labeled on every Helm upgrade
