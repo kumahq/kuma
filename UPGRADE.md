@@ -26,6 +26,44 @@ The control plane rejects such proxies with `which the token does not bind, so i
 
 For every Universal proxy selected by a `MeshIdentity`, issue a token that binds each label its SPIFFE ID path reads: `kumactl generate dataplane-token --workload <name>` for `kuma.io/workload`, `--name <name>` for `kuma.io/display-name`, and `--tag <key>=<value>` for any other label. Proxies on the default path that already use a workload-bound token need no change.
 
+### Envoy is upgraded to 1.40
+
+On TLS 1.3 connections Envoy now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. The `ssl.curves.*` Envoy stats show which group was negotiated.
+
+To opt out, use a `MeshProxyPatch` that sets `ecdhCurves` in the TLS transport socket of the clusters you choose. The client picks the groups it offers, so patching outbound clusters is enough when both sides are Kuma proxies. The example below is a template: fill in the cluster name and the groups for your setup.
+
+```yaml
+apiVersion: kuma.io/v1alpha1
+kind: MeshProxyPatch
+metadata:
+  name: disable-pq-key-exchange
+  namespace: kuma-system
+  labels:
+    kuma.io/mesh: default
+spec:
+  targetRef:
+    kind: Mesh
+  default:
+    appendModifications:
+      - cluster:
+          operation: Patch
+          match:
+            name: "" # a cluster that uses TLS
+          jsonPatches:
+            - op: add
+              path: /transportSocket/typedConfig/commonTlsContext/tlsParams/ecdhCurves
+              value: [] # for example ["X25519", "P-256"], or ["P-256"] on FIPS builds
+```
+
+Patch only clusters that use TLS: a patch that fails on a cluster stops configuration updates for that proxy. The path assumes the cluster already has `tlsParams`; check the Envoy config dump before you roll it out.
+
+Other changes:
+
+- The OpenTelemetry tracer now honours `sampling.overall` of `MeshTrace`, so the share of traced requests can change if you set it.
+- Envoy now rejects a connection whose first TLS handshake message advertises a version outside TLS 1.0-1.3.
+- Envoy now enforces the `keyUsage` extension of RSA certificates. Certificates issued by Kuma are not affected. Check certificates you supply yourself, and leaf certificates issued by Vault, ACM or cert-manager, which depend on your PKI.
+- With delta xDS (`KUMA_EXPERIMENTAL_DELTA_XDS` on the control plane on Kubernetes, `KUMA_DATAPLANE_RUNTIME_ENVOY_XDS_TRANSPORT_PROTOCOL_VARIANT=DELTA_GRPC` on `kuma-dp` on Universal), a data plane proxy from this version needs a control plane from this version or later. An older control plane closes its xDS stream with `Node ID cannot be changed after stream is initialized`, so the proxy never gets its configuration. Upgrade the control plane first, as usual, and don't roll it back below this version while these proxies run.
+
 ## Upgrade to `2.13.11`
 
 Patch releases normally do not require upgrade instructions. The entries below are included because they change behaviour existing deployments may rely on.
