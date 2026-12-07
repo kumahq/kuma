@@ -17,7 +17,6 @@ import (
 
 	kuma_log "github.com/kumahq/kuma/v3/pkg/log"
 	"github.com/kumahq/kuma/v3/pkg/util/files"
-	util_retry "github.com/kumahq/kuma/v3/pkg/util/retry"
 )
 
 const (
@@ -139,8 +138,9 @@ func setupChainedPlugin(ctx context.Context, mountedCniNetDir, cniConfName, kuma
 
 	cniConfPath := filepath.Join(mountedCniNetDir, resolvedName)
 
-	backoff := util_retry.WithMaxDuration(5*time.Minute, retry.NewConstant(time.Second))
-	err := retry.Do(ctx, backoff, func(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	err := retry.Do(ctx, retry.NewConstant(time.Second), func(ctx context.Context) error {
 		if files.FileExists(cniConfPath) {
 			return nil
 		}

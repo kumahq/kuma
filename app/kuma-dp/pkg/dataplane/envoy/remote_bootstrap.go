@@ -21,7 +21,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
-	util_retry "github.com/kumahq/kuma/v3/pkg/util/retry"
 	kuma_version "github.com/kumahq/kuma/v3/pkg/version"
 	"github.com/kumahq/kuma/v3/pkg/xds/bootstrap/types"
 )
@@ -77,9 +76,12 @@ func (b *remoteBootstrapClient) Fetch(ctx context.Context, opts Opts, metadata m
 		}
 	}
 
-	backoff := util_retry.WithMaxDuration(opts.Config.ControlPlane.Retry.MaxDuration.Duration, retry.NewConstant(opts.Config.ControlPlane.Retry.Backoff.Duration))
+	retryCtx, cancel := context.WithTimeout(ctx, opts.Config.ControlPlane.Retry.MaxDuration.Duration)
+	defer cancel()
 	var respBytes []byte
-	err = retry.Do(ctx, backoff, func(ctx context.Context) error {
+	// The request uses ctx, not retryCtx, so the deadline never cuts off an
+	// attempt and the last error stays the real reason, such as DpNotFoundErr.
+	err = retry.Do(retryCtx, retry.NewConstant(opts.Config.ControlPlane.Retry.Backoff.Duration), func(context.Context) error {
 		log.Info("trying to fetch bootstrap configuration from the Control Plane", "features", features)
 		bootstrapUrl.Path = "/bootstrap"
 		respBytes, err = b.requestForBootstrap(ctx, client, bootstrapUrl, opts, metadata, otelEnv, features)

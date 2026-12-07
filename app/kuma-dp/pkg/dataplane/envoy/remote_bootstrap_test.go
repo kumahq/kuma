@@ -316,7 +316,8 @@ var _ = Describe("Remote Bootstrap", func() {
 		)
 
 		// then
-		Expect(err).To(MatchError("Dataplane entity not found. If you are running on Universal please create a Dataplane entity on kuma-cp before starting kuma-dp or pass it to kuma-dp run --dataplane-file=/file. If you are running on Kubernetes, please check the kuma-cp logs to determine why the Dataplane entity could not be created by the automatic sidecar injection."))
+		Expect(err).To(MatchError(DpNotFoundErr))
+		Expect(err).To(MatchError(context.DeadlineExceeded))
 	})
 })
 
