@@ -62,6 +62,7 @@ Other changes:
 - The OpenTelemetry tracer now honours `sampling.overall` of `MeshTrace`, so the share of traced requests can change if you set it.
 - Envoy now rejects a connection whose first TLS handshake message advertises a version outside TLS 1.0-1.3.
 - Envoy now enforces the `keyUsage` extension of RSA certificates. Certificates issued by Kuma are not affected. Check certificates you supply yourself, and leaf certificates issued by Vault, ACM or cert-manager, which depend on your PKI.
+- With delta xDS (`KUMA_EXPERIMENTAL_DELTA_XDS` on the control plane on Kubernetes, `KUMA_DATAPLANE_RUNTIME_ENVOY_XDS_TRANSPORT_PROTOCOL_VARIANT=DELTA_GRPC` on `kuma-dp` on Universal), a data plane proxy from this version needs a control plane from this version or later. An older control plane closes its xDS stream with `Node ID cannot be changed after stream is initialized`, so the proxy never gets its configuration. Upgrade the control plane first, as usual, and don't roll it back below this version while these proxies run.
 
 ## Upgrade to `2.13.11`
 
