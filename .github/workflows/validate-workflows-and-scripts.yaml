@@ -142,7 +142,7 @@ jobs:
             scripts:
               - '**/*.sh'
 
-      - uses: reviewdog/action-shellcheck@950c9d71535c8c49e5c029c33a438ade63b9009c # v1.35.1
+      - uses: reviewdog/action-shellcheck@39385a63cdff3dd57980aa2de7b02d88b9c5a2c8 # v1.36.0
         if: >-
           github.event_name == 'workflow_dispatch' ||
           steps.changes.outputs.scripts == 'true'
