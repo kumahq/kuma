@@ -13,6 +13,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/runtime/component"
 	"github.com/kumahq/kuma/v3/pkg/core/user"
 	"github.com/kumahq/kuma/v3/pkg/multitenant"
+	util_retry "github.com/kumahq/kuma/v3/pkg/util/retry"
 )
 
 type DefaultsComponent struct {
@@ -31,7 +32,7 @@ func (e *DefaultsComponent) Start(stop <-chan struct{}) error {
 		<-stop
 		cancelFn()
 	}()
-	return retry.Do(ctx, retry.WithMaxDuration(10*time.Minute, retry.NewConstant(5*time.Second)), func(ctx context.Context) error {
+	return retry.Do(ctx, util_retry.WithMaxDuration(10*time.Minute, retry.NewConstant(5*time.Second)), func(ctx context.Context) error {
 		if err := e.ensureInterCpCaExist(ctx); err != nil {
 			e.Log.V(1).Info("could not ensure that Inter CP CA exists. Retrying.", "err", err)
 			return retry.RetryableError(err)

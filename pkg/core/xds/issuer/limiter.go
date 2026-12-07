@@ -116,6 +116,7 @@ type backendState struct {
 
 type proxyState struct {
 	backoff     retry.Backoff
+	failures    uint64
 	nextTry     time.Time
 	lastFailure time.Time
 }
@@ -212,7 +213,8 @@ func (l *limiter) Record(backend kri.Identifier, proxy model.ResourceKey, succes
 		p = &proxyState{backoff: l.cfg.NewBackoff()}
 		b.proxies[proxy] = p
 	}
-	delay, _ := p.backoff.Next()
+	delay, _ := p.backoff(p.failures)
+	p.failures++
 	p.nextTry = now.Add(delay)
 	p.lastFailure = now
 

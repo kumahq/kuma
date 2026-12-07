@@ -18,6 +18,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/runtime/component"
 	"github.com/kumahq/kuma/v3/pkg/core/user"
 	"github.com/kumahq/kuma/v3/pkg/plugins/authn/api-server/tokens/issuer"
+	util_retry "github.com/kumahq/kuma/v3/pkg/util/retry"
 )
 
 var globalSecretKey = model.ResourceKey{
@@ -95,7 +96,7 @@ func (a *adminTokenBootstrap) generateTokenIfNotExist(ctx context.Context) error
 func (a *adminTokenBootstrap) generateAdminToken(ctx context.Context) (string, error) {
 	// we need retries because signing key may not be available yet
 	var token string
-	err := retry.Do(ctx, retry.WithMaxDuration(10*time.Minute, retry.NewConstant(time.Second)), func(ctx context.Context) error {
+	err := retry.Do(ctx, util_retry.WithMaxDuration(10*time.Minute, retry.NewConstant(time.Second)), func(ctx context.Context) error {
 		t, err := a.issuer.Generate(ctx, user.Admin, 24*365*10*time.Hour)
 		if err != nil {
 			return retry.RetryableError(err)

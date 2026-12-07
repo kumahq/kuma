@@ -21,6 +21,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	util_proto "github.com/kumahq/kuma/v3/pkg/util/proto"
+	util_retry "github.com/kumahq/kuma/v3/pkg/util/retry"
 	kuma_version "github.com/kumahq/kuma/v3/pkg/version"
 	"github.com/kumahq/kuma/v3/pkg/xds/bootstrap/types"
 )
@@ -76,7 +77,7 @@ func (b *remoteBootstrapClient) Fetch(ctx context.Context, opts Opts, metadata m
 		}
 	}
 
-	backoff := retry.WithMaxDuration(opts.Config.ControlPlane.Retry.MaxDuration.Duration, retry.NewConstant(opts.Config.ControlPlane.Retry.Backoff.Duration))
+	backoff := util_retry.WithMaxDuration(opts.Config.ControlPlane.Retry.MaxDuration.Duration, retry.NewConstant(opts.Config.ControlPlane.Retry.Backoff.Duration))
 	var respBytes []byte
 	err = retry.Do(ctx, backoff, func(ctx context.Context) error {
 		log.Info("trying to fetch bootstrap configuration from the Control Plane", "features", features)

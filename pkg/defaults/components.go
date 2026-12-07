@@ -16,6 +16,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/tokens"
 	"github.com/kumahq/kuma/v3/pkg/core/user"
 	kuma_log "github.com/kumahq/kuma/v3/pkg/log"
+	util_retry "github.com/kumahq/kuma/v3/pkg/util/retry"
 )
 
 var log = core.Log.WithName("defaults")
@@ -61,7 +62,7 @@ func (e *DefaultComponent) Start(stop <-chan struct{}) error {
 	logger := kuma_log.AddFieldsFromCtx(log, ctx, e.Extensions)
 	errChan := make(chan error)
 	go func() {
-		errChan <- retry.Do(ctx, retry.WithMaxDuration(10*time.Minute, retry.NewConstant(5*time.Second)), func(ctx context.Context) error {
+		errChan <- retry.Do(ctx, util_retry.WithMaxDuration(10*time.Minute, retry.NewConstant(5*time.Second)), func(ctx context.Context) error {
 			for _, fn := range e.Funcs {
 				if err := fn(ctx, e.ResManager, logger, e.CpConfig, e.Extensions); err != nil {
 					logger.V(1).Info("could not ensure default resources. Retrying.", "err", err)
