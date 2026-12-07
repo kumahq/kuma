@@ -189,6 +189,7 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, _ *core
 				CommonTlsContext: &envoy_tls.CommonTlsContext{
 					TlsParams: &envoy_tls.TlsParameters{
 						TlsMinimumProtocolVersion: envoy_tls.TlsParameters_TLSv1_2,
+						TlsMaximumProtocolVersion: envoy_tls.TlsParameters_TLSv1_3,
 					},
 					ValidationContextType: &envoy_tls.CommonTlsContext_ValidationContextSdsSecretConfig{
 						ValidationContextSdsSecretConfig: &envoy_tls.SdsSecretConfig{
