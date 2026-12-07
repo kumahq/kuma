@@ -36,7 +36,7 @@ jobs:
           ref: ${{ matrix.branch }}
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
         with:
-          version: 2026.11.9
+          version: 2026.11.14
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: "Install tools"
