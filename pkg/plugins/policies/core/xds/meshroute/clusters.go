@@ -7,6 +7,7 @@ import (
 	"github.com/pkg/errors"
 
 	common_api "github.com/kumahq/kuma/v2/api/common/v1alpha1"
+	common_tls "github.com/kumahq/kuma/v2/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v2/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v2/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v2/pkg/core/metadata"
@@ -216,7 +217,8 @@ func UpstreamTLSContext(proxy *core_xds.Proxy, sni string, sans []string) (*envo
 				proxy.WorkloadIdentity.IdentitySourceConfigurer(),
 			),
 		})).
-		Configure(bldrs_tls.KumaAlpnProtocol())
+		Configure(bldrs_tls.KumaAlpnProtocol()).
+		Configure(bldrs_tls.TlsMaxVersion(pointer.To(common_tls.TLSVersion13)))
 	return bldrs_tls.NewUpstreamTLSContext().
 		Configure(bldrs_tls.SNI(sni)).
 		Configure(bldrs_tls.UpstreamCommonTlsContext(commonTlsContext)).

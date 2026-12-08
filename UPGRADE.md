@@ -62,6 +62,14 @@ Other changes:
 - The OpenTelemetry tracer now honours `sampling.overall` of `MeshTrace`, so the share of traced requests can change if you set it.
 - Envoy now rejects a connection whose first TLS handshake message advertises a version outside TLS 1.0-1.3.
 
+### Outbound mTLS negotiates TLS 1.3
+
+Outbound mesh mTLS connections now allow TLS 1.3. Previously Envoy's client default capped them at TLS 1.2, so mesh traffic negotiated TLS 1.2 even though inbound listeners accepted TLS 1.3. A `MeshTLS` or `MeshExternalService` `tlsVersion.max` that is unset or `TLSAuto` now resolves to TLS 1.3 on the client side, which also fixes `min: TLS13` without `max` failing every connection with `NO_SUPPORTED_VERSIONS_ENABLED`.
+
+**Action required**
+
+None for most meshes. TLS 1.3 cipher suites are not configurable, so `tlsCiphers` no longer restricts connections that negotiate TLS 1.3. To keep outbound traffic on TLS 1.2, set `tlsVersion.max: TLS12` in `MeshTLS` or `MeshExternalService`.
+
 ## Upgrade to `2.14.6`
 
 ### `MeshMetric` `ActiveMTLSBackend` requires a client certificate

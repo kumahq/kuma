@@ -31,6 +31,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: sni.extsvc.default.example.9090
     type: EDS
     typedExtensionProtocolOptions:

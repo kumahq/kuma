@@ -274,6 +274,14 @@ var _ = Describe("MeshTLS", func() {
 			caseName:    "strict-with-strict-mtls",
 			meshBuilder: samples.MeshMTLSBuilder(),
 		}),
+		Entry("strict with tls min version only = outbound max TLS13", testCase{
+			caseName:    "strict-with-tls-min-version-only",
+			meshBuilder: samples.MeshMTLSBuilder(),
+		}),
+		Entry("strict with tls max version auto = outbound max TLS13", testCase{
+			caseName:    "strict-with-tls-max-version-auto",
+			meshBuilder: samples.MeshMTLSBuilder(),
+		}),
 		Entry("permissive mode + strict mesh = passthrough listeners", testCase{
 			caseName:    "permissive-with-strict-mtls",
 			meshBuilder: samples.MeshMTLSBuilder(),
