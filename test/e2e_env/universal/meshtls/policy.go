@@ -85,6 +85,23 @@ spec:
 		Expect(universal.Cluster.DeleteMesh(meshName)).To(Succeed())
 	})
 
+	It("should connect to the control plane over tls 1.3 with post-quantum key exchange", func() {
+		// given
+		// counters of the demo client are never reset, so they include the ADS handshake
+		admin := universal.Cluster.GetApp("mesh-tls-demo-client").GetEnvoyAdminTunnel()
+
+		// then
+		Eventually(func(g Gomega) {
+			s, err := admin.GetStats("cluster.system_ads.ssl.versions.TLSv1.3")
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(s).To(stats.BeGreaterThanZero())
+
+			s, err = admin.GetStats("cluster.system_ads.ssl.curves.X25519MLKEM768")
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(s).To(stats.BeGreaterThanZero())
+		}, "30s", "1s").Should(Succeed())
+	})
+
 	It("should change single dataplane to Permissive", func() {
 		policy := fmt.Sprintf(`
 type: MeshTLS

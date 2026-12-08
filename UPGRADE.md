@@ -8,6 +8,14 @@ does not have any particular instructions.
 
 ## Upgrade to `3.0.2`
 
+### Universal sidecars connect to the control plane over TLS 1.3
+
+On Universal, the sidecar's connection to the control plane (ADS) now allows TLS 1.3 instead of capping it at TLS 1.2, so it negotiates TLS 1.3 with post-quantum key exchange.
+Kubernetes sidecars use reloadable tokens (Google gRPC), which already negotiate TLS 1.3.
+It takes effect when a sidecar restarts against an upgraded control plane.
+TLS 1.3 cipher suites can't be configured, so `dpServer.tlsCipherSuites` (or `general.tlsCipherSuites`) no longer restricts this connection.
+To keep TLS 1.2, set `dpServer.tlsMaxVersion` (`KUMA_DP_SERVER_TLS_MAX_VERSION`) to `TLSv1_2`, or `general.tlsMaxVersion`, which overrides it.
+
 ### Envoy 1.40 uses post-quantum key exchange by default
 
 Envoy is upgraded to 1.40. On TLS 1.3 connections it now offers the hybrid post-quantum group `X25519MLKEM768` first, so the first handshake message is larger. The `ssl.curves.*` Envoy stats show which group was negotiated.

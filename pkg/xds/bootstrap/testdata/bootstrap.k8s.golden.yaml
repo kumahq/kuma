@@ -98,6 +98,7 @@ staticResources:
         '@type': type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         commonTlsContext:
           tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
             tlsMinimumProtocolVersion: TLSv1_2
           validationContextSdsSecretConfig:
             name: cp_validation_ctx
