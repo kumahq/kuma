@@ -80,7 +80,10 @@
                     "resourceApiVersion": "V3"
                   }
                 }
-              ]
+              ],
+              "tlsParams": {
+                "tlsMaximumProtocolVersion": "TLSv1_3"
+              }
             },
             "sni": "aecb4981e52fda985.echo-service.80.envoyconfig-builtingateway.ms"
           }

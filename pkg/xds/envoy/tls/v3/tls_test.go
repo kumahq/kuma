@@ -166,7 +166,9 @@ var _ = Describe("CreateUpstreamTlsContext()", func() {
                   - name: identity_cert:secret:default
                     sdsConfig:
                       ads: {}
-                      resourceApiVersion: V3`,
+                      resourceApiVersion: V3
+                  tlsParams:
+                    tlsMaximumProtocolVersion: TLSv1_3`,
 			}),
 			Entry("use meshtrust`", testCase{
 				upstreamService: "backend",
@@ -186,7 +188,9 @@ var _ = Describe("CreateUpstreamTlsContext()", func() {
                   - name: identity_cert:secret:default
                     sdsConfig:
                       ads: {}
-                      resourceApiVersion: V3`,
+                      resourceApiVersion: V3
+                  tlsParams:
+                    tlsMaximumProtocolVersion: TLSv1_3`,
 			}),
 		)
 	})
