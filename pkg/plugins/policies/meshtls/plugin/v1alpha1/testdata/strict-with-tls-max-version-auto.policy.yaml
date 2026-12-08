@@ -1,0 +1,10 @@
+targetRef:
+  kind: Mesh
+from:
+  - targetRef:
+      kind: Mesh
+    default:
+      mode: Strict
+      tlsVersion:
+        min: TLS13
+        max: TLSAuto
