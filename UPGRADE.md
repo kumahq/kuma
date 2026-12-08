@@ -8,6 +8,14 @@ does not have any particular instructions.
 
 ## Upgrade to `2.13.13`
 
+### Universal sidecars connect to the control plane over TLS 1.3
+
+On Universal, the sidecar's connection to the control plane (ADS) now allows TLS 1.3 instead of capping it at TLS 1.2, so it negotiates TLS 1.3 with post-quantum key exchange.
+Kubernetes sidecars use reloadable tokens (Google gRPC), which already negotiate TLS 1.3.
+It takes effect when a sidecar restarts against an upgraded control plane.
+TLS 1.3 cipher suites can't be configured, so `dpServer.tlsCipherSuites` (or `general.tlsCipherSuites`) no longer restricts this connection.
+To keep TLS 1.2, set `dpServer.tlsMaxVersion` (`KUMA_DP_SERVER_TLS_MAX_VERSION`) to `TLSv1_2`, or `general.tlsMaxVersion`, which overrides it.
+
 ### Universal proxies need a token that binds every label their SPIFFE ID is built from
 
 On Universal, a dataplane declares its own labels, so a `MeshIdentity` whose SPIFFE ID path reads a label lets a proxy pick its identity unless the dataplane token binds that label. A dataplane selected by a `MeshIdentity` is now rejected at connect when its SPIFFE ID path reads one of its labels that the token does not bind. Previously only `kuma.io/workload` was checked, and only when the path spelled it as `{{ .Workload }}` or `{{ label "kuma.io/workload" }}`. The control plane now finds the labels by rendering the path for the dataplane, so every template spelling is covered, and a path that reads no dataplane label (for example a static one) needs no binding.
