@@ -30,6 +30,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: acf231f64f40a7325.backend-second.80.default.ms
     type: EDS
     typedExtensionProtocolOptions:
@@ -68,6 +70,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: a601e0c00295a9fbe.backend.80.default.ms
     type: EDS
     typedExtensionProtocolOptions:

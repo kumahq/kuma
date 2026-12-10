@@ -168,7 +168,10 @@
                     "resourceApiVersion": "V3"
                   }
                 }
-              ]
+              ],
+              "tlsParams": {
+                "tlsMaximumProtocolVersion": "TLSv1_3"
+              }
             },
             "sni": "a65abe81bca1750d1.demo-client.3000.envoyconfig.ms"
           }
@@ -234,7 +237,10 @@
                     "resourceApiVersion": "V3"
                   }
                 }
-              ]
+              ],
+              "tlsParams": {
+                "tlsMaximumProtocolVersion": "TLSv1_3"
+              }
             },
             "sni": "a029781856823048e.test-server.80.envoyconfig.ms"
           }

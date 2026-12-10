@@ -38,6 +38,8 @@ Clusters:
               sdsConfig:
                 ads: {}
                 resourceApiVersion: V3
+            tlsParams:
+              tlsMaximumProtocolVersion: TLSv1_3
           sni: external-http2-httpbin{mesh=default}
       type: EDS
       typedExtensionProtocolOptions:

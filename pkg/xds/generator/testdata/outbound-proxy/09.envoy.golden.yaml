@@ -37,6 +37,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: api-http{mesh=mesh2}
     type: EDS
     typedExtensionProtocolOptions:
