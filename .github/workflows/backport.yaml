@@ -192,23 +192,22 @@ jobs:
           fi
       # create-pull-request's `signoff` only signs commits it creates itself, and the
       # cherry-pick above already made this one, so backport PRs reached DCO unsigned.
-      # DCO needs a sign-off matching the commit author, so the bot signs as itself and
-      # the cherry-picked author moves to a Co-authored-by trailer.
+      # DCO compares the sign-off name as well as the email, against the author or the
+      # committer name, so reusing a sign-off carried by the cherry-picked message fails
+      # whenever the two names differ (they do: the author is a person, the committer is
+      # the bot). DCO skips commits whose GitHub author is a bot, so the bot always
+      # re-authors the commit, signs it, and keeps the person in a Co-authored-by trailer.
       - name: sign-off
         run: |
           set -euo pipefail
+          msg="${RUNNER_TEMP}/commit-msg"
+          git log -1 --format=%B > "${msg}"
+          author_name=$(git log -1 --format=%an)
           author_email=$(git log -1 --format=%ae)
-          if git log -1 --format=%B | grep -qiF "<${author_email}>"; then
-            exit 0
+          if [ "${author_email}" != "${GH_EMAIL}" ]; then
+            printf '\nCo-authored-by: %s <%s>\n' "${author_name}" "${author_email}" >> "${msg}"
           fi
-          if [ "${author_email}" = "${GH_EMAIL}" ]; then
-            git commit --amend -s --no-edit
-          else
-            msg="${RUNNER_TEMP}/commit-msg"
-            git log -1 --format=%B > "${msg}"
-            printf '\nCo-authored-by: %s <%s>\n' "$(git log -1 --format=%an)" "${author_email}" >> "${msg}"
-            git commit --amend --reset-author -s -F "${msg}"
-          fi
+          git commit --amend --reset-author -s -F "${msg}"
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           title: "${{ env.PR_TITLE }} (backport of #${{ env.PR_NUMBER }})"
