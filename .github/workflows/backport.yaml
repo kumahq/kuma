@@ -200,11 +200,14 @@ jobs:
       - name: sign-off
         run: |
           set -euo pipefail
+          # GH_EMAIL carries the angle brackets git wants in a header; %ae prints the bare
+          # address, so compare against the stripped form or every commit looks foreign.
+          bot_email="${GH_EMAIL//[<>]/}"
           msg="${RUNNER_TEMP}/commit-msg"
           git log -1 --format=%B > "${msg}"
           author_name=$(git log -1 --format=%an)
           author_email=$(git log -1 --format=%ae)
-          if [ "${author_email}" != "${GH_EMAIL}" ]; then
+          if [ "${author_email}" != "${bot_email}" ]; then
             printf '\nCo-authored-by: %s <%s>\n' "${author_name}" "${author_email}" >> "${msg}"
           fi
           git commit --amend --reset-author -s -F "${msg}"
