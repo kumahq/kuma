@@ -56,7 +56,7 @@ ifeq ($(shell uname),Darwin)
 else
 	tar $(TAR_EXCLUDES) --mtime='1970-01-01 00:00:00' -C $$(dir $$<) --sort=name --owner=root:0 --group=root:0 --numeric-owner -czvf $$@ $$(notdir $$<)
 endif
-	cd $$(@D) && shasum -a 256 $$(notdir $$@) > $$(notdir $$@).sha256
+	cd $$(@D) && sha256sum $$(notdir $$@) > $$(notdir $$@).sha256
 
 .PHONY: publish/pulp/$(DISTRIBUTION_TARGET_NAME)-$(1)-$(2)
 publish/pulp/$(DISTRIBUTION_TARGET_NAME)-$(1)-$(2):
