@@ -336,5 +336,7 @@ func newOptsBuilder() optsBuilder {
 	cfg.DataplaneRuntime.BinaryPath = filepath.Join("testdata", "envoy-mock.exit-0.sh")
 	//nolint:staticcheck // SA1019 Backward compatibility test: verify deprecated SocketDir still works
 	cfg.DataplaneRuntime.SocketDir = "/tmp"
+	// Pin it, otherwise the request carries the memory limit of the cgroup the test runs in.
+	cfg.DataplaneRuntime.Resources.MaxMemoryBytes = 2147483648
 	return optsBuilder{Config: cfg}
 }

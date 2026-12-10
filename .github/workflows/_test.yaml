@@ -59,7 +59,9 @@ jobs:
             go-test-race-${{ runner.os }}-
       # /proc/meminfo reports the host, not the cgroup a containerised runner gets,
       # so without this the GC never pushes back and `go test -race` swaps instead.
-      - name: Set GOMEMLIMIT dynamically based on available memory
+      # Without swap, a spike is an OOM kill instead: every `-race` test binary links
+      # in its own process, so cap the package parallelism at one per 3 GiB as well.
+      - name: Set GOMEMLIMIT and test parallelism based on available memory
         run: |
           set -e
           available=$(($(grep MemTotal /proc/meminfo | awk '{print $2}') * 1024))
@@ -75,6 +77,23 @@ jobs:
           gomemlimit=$((available * 8 / 10))
           echo "GOMEMLIMIT=${gomemlimit}" >> "$GITHUB_ENV"
           echo "Setting GOMEMLIMIT to $(numfmt --to=iec "$gomemlimit")"
+          swap=$(grep SwapTotal /proc/meminfo | awk '{print $2}')
+          if [ "${swap:-0}" -eq 0 ]; then
+            # go test defaults -p to GOMAXPROCS, which follows the cgroup CPU quota, not nproc
+            cpus=$(nproc)
+            if [ -r /sys/fs/cgroup/cpu.max ]; then
+              read -r quota period < /sys/fs/cgroup/cpu.max
+            fi
+            if [ -n "${quota:-}" ] && [ "$quota" != "max" ]; then
+              cpus=$(((quota + period - 1) / period))
+            fi
+            parallel=$((available / (3 * 1024 * 1024 * 1024)))
+            [ "$parallel" -ge 1 ] || parallel=1
+            if [ "$parallel" -lt "$cpus" ]; then
+              echo "EXTRA_GOFLAGS=-p=${parallel}" >> "$GITHUB_ENV"
+              echo "No swap, limiting go test to ${parallel} packages at a time"
+            fi
+          fi
       - run: |
           make test
       - name: Save Go build cache
