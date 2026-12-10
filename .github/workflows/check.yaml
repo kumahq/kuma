@@ -49,6 +49,11 @@ jobs:
 
           # Install commitlint CLI and configuration
           npm install -g @commitlint/cli@19.6.0 @commitlint/config-conventional@19.6.0
+          # npm's global bin is not on PATH on every image: on AL2023 the prefix is
+          # /usr/local/lib/nodejs/<version>, so `commitlint` lands there and nowhere
+          # the shell looks. Put it on PATH before calling it.
+          npm_bin="$(npm prefix -g)/bin"
+          export PATH="${npm_bin}:${PATH}"
 
           # Validate the PR title. Use the intermediate variable to safely handle the title.
           # '${{ env.TITLE }}' doesn't protect against injection, so "$TITLE" must be used instead.
