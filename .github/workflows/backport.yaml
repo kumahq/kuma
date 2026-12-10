@@ -207,10 +207,15 @@ jobs:
           git log -1 --format=%B > "${msg}"
           author_name=$(git log -1 --format=%an)
           author_email=$(git log -1 --format=%ae)
-          if [ "${author_email}" != "${bot_email}" ]; then
-            printf '\nCo-authored-by: %s <%s>\n' "${author_name}" "${author_email}" >> "${msg}"
+          # Credit the person unless the message already carries their address, and add the
+          # trailer in place so it joins the existing trailer block instead of starting a new
+          # paragraph that turns the person's own sign-off into body text.
+          if [ "${author_email}" != "${bot_email}" ] && ! grep -qiF "<${author_email}>" "${msg}"; then
+            git interpret-trailers --in-place --trailer "Co-authored-by: ${author_name} <${author_email}>" "${msg}"
           fi
-          git commit --amend --reset-author -s -F "${msg}"
+          # --allow-empty: the cherry-pick step creates an empty commit when the change is
+          # already on the target branch, and amending that without the flag aborts the job.
+          git commit --amend --reset-author -s --allow-empty -F "${msg}"
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           title: "${{ env.PR_TITLE }} (backport of #${{ env.PR_NUMBER }})"
