@@ -38,6 +38,8 @@ Clusters:
               sdsConfig:
                 ads: {}
                 resourceApiVersion: V3
+            tlsParams:
+              tlsMaximumProtocolVersion: TLSv1_3
           sni: api-service{mesh=default}
       type: EDS
     echo-service-6376c7d971a22370:
@@ -78,6 +80,8 @@ Clusters:
               sdsConfig:
                 ads: {}
                 resourceApiVersion: V3
+            tlsParams:
+              tlsMaximumProtocolVersion: TLSv1_3
           sni: echo-service{mesh=default}
       type: EDS
     external-tcp-httpbin-bcf553986bd60283:
@@ -118,6 +122,8 @@ Clusters:
               sdsConfig:
                 ads: {}
                 resourceApiVersion: V3
+            tlsParams:
+              tlsMaximumProtocolVersion: TLSv1_3
           sni: external-tcp-httpbin{mesh=default}
       type: EDS
 Endpoints:

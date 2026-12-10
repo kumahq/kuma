@@ -30,6 +30,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: a601e0c00295a9fbe.backend.80.default.ms
     type: EDS
     typedExtensionProtocolOptions:
@@ -68,6 +70,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: a4e00178bd7b60937.payments-mes-mirror.9090.default.mes
     type: EDS
     typedExtensionProtocolOptions:
@@ -106,6 +110,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: aad4a090772bd8489.payments-mirror.80.default.ms
     type: EDS
     typedExtensionProtocolOptions:
@@ -144,6 +150,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: a2df35fadf2df7e35.payments-mz-mirror.80.default.mzms
     type: EDS
     typedExtensionProtocolOptions:

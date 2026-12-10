@@ -72,6 +72,20 @@ Other changes:
 - Envoy now enforces the `keyUsage` extension of RSA certificates. Certificates issued by Kuma are not affected. Check certificates you supply yourself, and leaf certificates issued by Vault, ACM or cert-manager, which depend on your PKI.
 - With delta xDS (`KUMA_EXPERIMENTAL_DELTA_XDS` on the control plane on Kubernetes, `KUMA_DATAPLANE_RUNTIME_ENVOY_XDS_TRANSPORT_PROTOCOL_VARIANT=DELTA_GRPC` on `kuma-dp` on Universal), a data plane proxy from this version needs a control plane from this version or later. An older control plane closes its xDS stream with `Node ID cannot be changed after stream is initialized`, so the proxy never gets its configuration. Upgrade the control plane first, as usual, and don't roll it back below this version while these proxies run.
 
+### Outbound mTLS negotiates TLS 1.3
+
+Outbound mesh mTLS connections now allow TLS 1.3, whether mTLS comes from the `Mesh` resource or from a workload identity, and with or without a `MeshTLS` policy. Previously Envoy's client default capped them at TLS 1.2, so mesh traffic negotiated TLS 1.2 even though inbound listeners accepted TLS 1.3. A `MeshTLS` `tlsVersion.max` that is unset or `TLSAuto` now resolves to TLS 1.3 on the client side, which also fixes `min: TLS13` without `max` failing every connection with `NO_SUPPORTED_VERSIONS_ENABLED`.
+
+The same applies to a `MeshExternalService` that sets `tls.version`: an unset or `TLSAuto` `max` now resolves to TLS 1.3. A `MeshExternalService` without `tls.version` is not changed and stays capped at TLS 1.2.
+
+**Action required**
+
+None for most meshes. TLS 1.3 cipher suites are not configurable, so `tlsCiphers` no longer restricts connections that negotiate TLS 1.3.
+
+To keep mesh traffic on TLS 1.2, set `tlsVersion.max: TLS12` in a `MeshTLS` policy that targets the whole mesh (`targetRef.kind: Mesh`). Every inbound listener then refuses TLS 1.3. A policy that targets only some proxies does not cap all of their outbound connections: a cluster that picks its TLS settings per endpoint keeps the TLS 1.3 maximum.
+
+To keep a `MeshExternalService` on TLS 1.2, set `tls.version.max: TLS12` on it.
+
 ## Upgrade to `2.13.11`
 
 Patch releases normally do not require upgrade instructions. The entries below are included because they change behaviour existing deployments may rely on.

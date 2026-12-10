@@ -80,6 +80,10 @@ func CreateUpstreamTlsContext(mesh core_xds.IdentityCertRequest, upstreamMesh co
 	}
 	commonTlsContext := createCommonTlsContext(mesh, upstreamMesh, validationSANMatchers, unifiedResourceNaming, useMeshTrust)
 	commonTlsContext.AlpnProtocols = xds_tls.KumaALPNProtocols
+	// Envoy caps the client side at TLS 1.2 unless a maximum is set
+	commonTlsContext.TlsParams = &envoy_tls.TlsParameters{
+		TlsMaximumProtocolVersion: envoy_tls.TlsParameters_TLSv1_3,
+	}
 	return &envoy_tls.UpstreamTlsContext{
 		CommonTlsContext: commonTlsContext,
 		Sni:              sni,

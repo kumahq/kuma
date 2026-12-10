@@ -31,6 +31,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: db{mesh=demo}
     type: EDS
     typedExtensionProtocolOptions:
@@ -76,6 +78,8 @@ resources:
             sdsConfig:
               ads: {}
               resourceApiVersion: V3
+          tlsParams:
+            tlsMaximumProtocolVersion: TLSv1_3
         sni: elastic{mesh=demo}
     type: EDS
     typedExtensionProtocolOptions:
