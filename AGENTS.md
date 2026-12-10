@@ -152,6 +152,7 @@ Uses `mise` (config: `mise.toml`). Install via `make install`. Includes: buf, gi
 - **Cached resources are read-only**: `pkg/core/resources/manager/cache.go` returns shared instances. Never modify them
 - **`pkg/` cannot import `app/`**: architectural boundary enforced by depguard linter
 - **Git worktrees**: run `mise trust && make install` in a fresh worktree before any `make` target. Make reads `KUMA_DIR` from the environment (`KUMA_DIR ?= .` in `mk/dev.mk`), so if it's exported to another checkout, prefix targets with `KUMA_DIR=.`
+- **Container structure tests**: the parent project reuses `test/container-structure/*.yaml` for its UBI images (which ship a shell), so a new check there (e.g. "no `/bin/sh`") can break its builds
 - **kumactl flags**: adding or renaming a kumactl flag changes `app/kumactl/cmd/completion/testdata/bash.golden`. Run `make test TEST_PKG_LIST=./app/...`, not only the command's package
 
 ## Common issues
