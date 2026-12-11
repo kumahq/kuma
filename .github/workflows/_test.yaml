@@ -21,6 +21,13 @@ env:
   K8S_MIN_VERSION: v1.34.11-k3s1
   K8S_MAX_VERSION: v1.37.0-k3s1
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
+  # Docker Hub rate-limits anonymous pulls. Repositories in the Kong org get the pull user and
+  # token as two org secrets, others set the combined `user:token` secret.
+  DOCKERHUB_PULL_CREDENTIAL: >-
+    ${{ secrets.DOCKERHUB_PULL_CREDENTIAL
+    || (secrets.GHA_DOCKERHUB_PULL_USER && secrets.GHA_KONG_ORG_DOCKERHUB_PUBLIC_TOKEN
+    && format('{0}:{1}', secrets.GHA_DOCKERHUB_PULL_USER, secrets.GHA_KONG_ORG_DOCKERHUB_PUBLIC_TOKEN))
+    || '' }}
 jobs:
   test_unit:
     timeout-minutes: ${{ fromJSON(vars.KUMA_CI_UNIT_TEST_TIMEOUT || '30') }}
@@ -100,8 +107,15 @@ jobs:
               echo "No swap, limiting go test to ${parallel} packages at a time"
             fi
           fi
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_PULL_CREDENTIAL != '' }}
+        run: |
+          printf '%s' "${DOCKERHUB_PULL_CREDENTIAL#*:}" | docker login -u "${DOCKERHUB_PULL_CREDENTIAL%%:*}" --password-stdin
       - run: |
           make test
+      - name: Log out of Docker Hub
+        if: ${{ always() && env.DOCKERHUB_PULL_CREDENTIAL != '' }}
+        run: docker logout
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -205,7 +219,6 @@ jobs:
       fail-fast: false
     env:
       MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-      DOCKERHUB_PULL_CREDENTIAL: ${{ secrets.DOCKERHUB_PULL_CREDENTIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -233,7 +246,6 @@ jobs:
       fail-fast: false
     env:
       MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-      DOCKERHUB_PULL_CREDENTIAL: ${{ secrets.DOCKERHUB_PULL_CREDENTIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,7 +273,6 @@ jobs:
       fail-fast: false
     env:
       MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-      DOCKERHUB_PULL_CREDENTIAL: ${{ secrets.DOCKERHUB_PULL_CREDENTIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
