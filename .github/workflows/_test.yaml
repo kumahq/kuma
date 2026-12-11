@@ -21,8 +21,6 @@ env:
   K8S_MIN_VERSION: v1.34.11-k3s1
   K8S_MAX_VERSION: v1.37.0-k3s1
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-  # Docker Hub rate-limits anonymous pulls. Repositories in the Kong org get the pull user and
-  # token as two org secrets, others set the combined `user:token` secret.
   DOCKERHUB_PULL_CREDENTIAL: >-
     ${{ secrets.DOCKERHUB_PULL_CREDENTIAL
     || (secrets.GHA_DOCKERHUB_PULL_USER && secrets.GHA_KONG_ORG_DOCKERHUB_PUBLIC_TOKEN
