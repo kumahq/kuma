@@ -192,6 +192,9 @@ func buildRules[T interface {
 	common.Entry[ToEntry]
 }](list []T, reader kri.ResourceReader) (ResourceRules, error) {
 	rules := ResourceRules{}
+	if len(list) == 0 {
+		return rules, nil
+	}
 
 	Sort(list)
 
@@ -207,15 +210,48 @@ func buildRules[T interface {
 	for _, i := range resolvedItems {
 		indexed[i.rs.Identifier()] = i.rs.Resource
 	}
+	// Small target sets do not amortize the cost of building an index.
+	var byMesh map[string][]int
+	var byResource map[kri.Identifier][]int
+	if len(indexed) > 2 {
+		byMesh = map[string][]int{}
+		byResource = map[kri.Identifier][]int{}
+		for pos, i := range resolvedItems {
+			if i.rs.Resource.Descriptor().Name == core_mesh.MeshType {
+				byMesh[i.rs.Resource.GetMeta().GetName()] = append(byMesh[i.rs.Resource.GetMeta().GetName()], pos)
+			} else {
+				byResource[kri.From(i.rs.Resource)] = append(byResource[kri.From(i.rs.Resource)], pos)
+			}
+		}
+	}
 
 	// we could've built ResourceRule for all resources in the cluster, but we only need to build rules for resources
 	// that are part of the policy to reduce the size of the ResourceRules
 	for uri, resource := range indexed {
-		// take only policy items that have isRelevant conf for the resource
 		var relevant []T
-		for _, policyItem := range resolvedItems {
-			if policyItem.isRelevant(resource, uri.SectionName) {
-				relevant = append(relevant, policyItem.entry)
+		if len(indexed) <= 2 {
+			for _, policyItem := range resolvedItems {
+				if policyItem.isRelevant(resource, uri.SectionName) {
+					relevant = append(relevant, policyItem.entry)
+				}
+			}
+		} else {
+			mesh := resource.GetMeta().GetMesh()
+			if resource.Descriptor().Name == core_mesh.MeshType {
+				mesh = resource.GetMeta().GetName()
+			}
+			// Take relevant policy items in policy order.
+			meshItems, resourceItems := byMesh[mesh], byResource[kri.From(resource)]
+			for len(meshItems) > 0 || len(resourceItems) > 0 {
+				var pos int
+				if len(resourceItems) == 0 || len(meshItems) > 0 && meshItems[0] < resourceItems[0] {
+					pos, meshItems = meshItems[0], meshItems[1:]
+				} else {
+					pos, resourceItems = resourceItems[0], resourceItems[1:]
+				}
+				if policyItem := resolvedItems[pos]; policyItem.isRelevant(resource, uri.SectionName) {
+					relevant = append(relevant, policyItem.entry)
+				}
 			}
 		}
 
