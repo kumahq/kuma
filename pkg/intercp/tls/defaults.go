@@ -25,13 +25,13 @@ var _ component.Component = &DefaultsComponent{}
 func (e *DefaultsComponent) Start(stop <-chan struct{}) error {
 	ctx := user.Ctx(context.Background(), user.ControlPlane)
 	ctx = multitenant.WithTenant(ctx, multitenant.GlobalTenantID)
-	ctx, cancelFn := context.WithCancel(ctx)
+	ctx, cancelFn := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancelFn()
 	go func() {
 		<-stop
 		cancelFn()
 	}()
-	return retry.Do(ctx, retry.WithMaxDuration(10*time.Minute, retry.NewConstant(5*time.Second)), func(ctx context.Context) error {
+	return retry.Do(ctx, retry.NewConstant(5*time.Second), func(ctx context.Context) error {
 		if err := e.ensureInterCpCaExist(ctx); err != nil {
 			e.Log.V(1).Info("could not ensure that Inter CP CA exists. Retrying.", "err", err)
 			return retry.RetryableError(err)

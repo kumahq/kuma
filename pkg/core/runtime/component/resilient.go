@@ -37,7 +37,7 @@ func (r *resilientComponent) Start(stop <-chan struct{}) error {
 		lastSuccess    = time.Now()
 		nextSampledAt  time.Time
 		suppressedLogs uint64
-		// attempt counts restarts within the current outage and drives sampling.
+		// attempt counts restarts within the current outage and drives backoff and sampling.
 		// generationID stays monotonic across stable-run boundaries for cross-outage tracing.
 		attempt uint64
 	)
@@ -73,7 +73,6 @@ func (r *resilientComponent) Start(stop <-chan struct{}) error {
 		if time.Since(lastStart) > r.backoffMaxTime {
 			// Stable run ended: reset backoff, success baseline, and sampling
 			// state so a new outage starts fresh.
-			backoff = r.newBackoff()
 			lastSuccess = time.Now()
 			nextSampledAt = time.Time{}
 			suppressedLogs = 0
@@ -91,7 +90,7 @@ func (r *resilientComponent) Start(stop <-chan struct{}) error {
 				continue
 			}
 		}
-		dur, _ := backoff.Next()
+		dur, _ := backoff(attempt)
 		attempt++
 		if attempt <= resilientLogSampleAfterAttempt || !time.Now().Before(nextSampledAt) {
 			fields := []any{
