@@ -21,14 +21,14 @@ runs:
   using: composite
   steps:
     - name: "Free up disk space for the Runner"
-      uses: endersonmenezes/free-disk-space@8ffcdf1b35c974f0b10496711e9a22bcb0ff3790 # v4.0.2
+      uses: endersonmenezes/free-disk-space@24d3e2af1fe79ccdde8844605337a8835e20d012 # v4.1.0
       with:
         remove_android: true
         remove_dotnet: true
         remove_haskell: true
-    - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+    - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       with:
-        version: 2026.11.9
+        version: 2026.11.14
       env:
         GITHUB_TOKEN: ${{ github.token }}
         MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"

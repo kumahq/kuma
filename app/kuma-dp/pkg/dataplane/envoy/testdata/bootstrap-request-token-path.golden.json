@@ -25,7 +25,7 @@
  "operatingSystem": "linux",
  "features": null,
  "resources": {
-  "maxHeapSizeBytes": 0
+  "maxHeapSizeBytes": 2147483648
  },
  "workdir": "/tmp",
  "metricsResources": {

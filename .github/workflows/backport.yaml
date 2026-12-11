@@ -190,6 +190,32 @@ jobs:
             # empty draft still has to reach review.
             git -c core.editor=true cherry-pick --continue || git commit --allow-empty --no-edit
           fi
+      # create-pull-request's `signoff` only signs commits it creates itself, and the
+      # cherry-pick above already made this one, so backport PRs reached DCO unsigned.
+      # DCO compares the sign-off name as well as the email, against the author or the
+      # committer name, so reusing a sign-off carried by the cherry-picked message fails
+      # whenever the two names differ (they do: the author is a person, the committer is
+      # the bot). DCO skips commits whose GitHub author is a bot, so the bot always
+      # re-authors the commit, signs it, and keeps the person in a Co-authored-by trailer.
+      - name: sign-off
+        run: |
+          set -euo pipefail
+          # GH_EMAIL carries the angle brackets git wants in a header; %ae prints the bare
+          # address, so compare against the stripped form or every commit looks foreign.
+          bot_email="${GH_EMAIL//[<>]/}"
+          msg="${RUNNER_TEMP}/commit-msg"
+          git log -1 --format=%B > "${msg}"
+          author_name=$(git log -1 --format=%an)
+          author_email=$(git log -1 --format=%ae)
+          # Credit the person unless the message already carries their address, and add the
+          # trailer in place so it joins the existing trailer block instead of starting a new
+          # paragraph that turns the person's own sign-off into body text.
+          if [ "${author_email}" != "${bot_email}" ] && ! grep -qiF "<${author_email}>" "${msg}"; then
+            git interpret-trailers --in-place --trailer "Co-authored-by: ${author_name} <${author_email}>" "${msg}"
+          fi
+          # --allow-empty: the cherry-pick step creates an empty commit when the change is
+          # already on the target branch, and amending that without the flag aborts the job.
+          git commit --amend --reset-author -s --allow-empty -F "${msg}"
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           title: "${{ env.PR_TITLE }} (backport of #${{ env.PR_NUMBER }})"
