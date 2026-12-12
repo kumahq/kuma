@@ -271,7 +271,7 @@ K3D_NODE_IMAGES ?= $(K3S_IMAGE) registry:2
 .PHONY: k3d/docker/images/pull
 k3d/docker/images/pull:
 	$(Q)for image in $(K3D_NODE_IMAGES); do \
-	  docker image inspect "$$image" >/dev/null 2>&1 || docker pull "$$image" || exit 1; \
+	  docker image inspect "$$image" >/dev/null 2>&1 || docker pull --quiet "$$image" || exit 1; \
 	done
 
 # --- Cluster lifecycle ---
