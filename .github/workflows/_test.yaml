@@ -105,8 +105,15 @@ jobs:
               echo "No swap, limiting go test to ${parallel} packages at a time"
             fi
           fi
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_PULL_CREDENTIAL != '' }}
+        run: |
+          printf '%s' "${DOCKERHUB_PULL_CREDENTIAL#*:}" | docker login -u "${DOCKERHUB_PULL_CREDENTIAL%%:*}" --password-stdin
       - run: |
           make test
+      - name: Log out of Docker Hub
+        if: ${{ always() && env.DOCKERHUB_PULL_CREDENTIAL != '' }}
+        run: docker logout
       - name: Save Go build cache
         if: ${{ github.event_name == 'push' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
