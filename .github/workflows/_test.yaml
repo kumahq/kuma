@@ -35,6 +35,7 @@ env:
 jobs:
   test_unit:
     timeout-minutes: ${{ fromJSON(vars.KUMA_CI_UNIT_TEST_TIMEOUT || '30') }}
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       contents: read
       id-token: write
@@ -211,6 +212,7 @@ jobs:
     name: "e2e (default, ${{ matrix.k8sVersion }}, ${{ matrix.arch }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e
     timeout-minutes: 60
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       contents: read
       id-token: write
@@ -241,6 +243,7 @@ jobs:
     name: "e2e (gatewayapi, ${{ matrix.k8sVersion }}, ${{ matrix.arch }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e_gatewayapi
     timeout-minutes: 60
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       contents: read
       id-token: write
@@ -271,6 +274,7 @@ jobs:
     name: "e2e (${{ matrix.target }}, ${{ matrix.k8sVersion }}, ${{ matrix.arch }}${{ matrix.cniNetworkPlugin != 'flannel' && format(', {0}', matrix.cniNetworkPlugin) || '' }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e_env
     timeout-minutes: 60
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       contents: read
       id-token: write
