@@ -156,6 +156,7 @@ func DockerHubImage(image string) string {
 	}
 
 	mirror = strings.TrimSuffix(mirror, "/") + "/"
+	image = strings.TrimPrefix(image, "docker.io/")
 
 	first, _, hasNamespace := strings.Cut(image, "/")
 	switch {
