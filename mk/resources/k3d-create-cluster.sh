@@ -72,7 +72,7 @@ used_prefixes=$(
 
 port_prefix=""
 for candidate in $(seq 300 399); do
-  if ! printf '%s\n' "$used_prefixes" | grep -qx "$candidate"; then
+  if ! grep -qx "$candidate" <<< "$used_prefixes"; then
     port_prefix="$candidate"
     break
   fi
