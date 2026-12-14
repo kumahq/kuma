@@ -13,6 +13,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kumahq/kuma/v2/test/framework"
+	"github.com/kumahq/kuma/v2/test/framework/utils"
 )
 
 type universalDeployment struct {
@@ -41,7 +42,7 @@ func (u *universalDeployment) Deploy(cluster framework.Cluster) error {
 		OtherOptions:         append([]string{"--network", framework.DockerNetworkName}, u.publishPortsForDocker()...),
 		Logger:               u.logger,
 	}
-	container, err := u.dockerBackend.RunAndGetIDE(cluster.GetTesting(), "jaegertracing/all-in-one:1.67.0", &opts)
+	container, err := u.dockerBackend.RunAndGetIDE(cluster.GetTesting(), utils.DockerHubImage("jaegertracing/all-in-one:1.67.0"), &opts)
 	if err != nil {
 		return err
 	}

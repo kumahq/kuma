@@ -1,0 +1,31 @@
+name: Log in to the Docker Hub mirror
+description: |
+  Log in to the registry that mirrors Docker Hub, when DOCKERHUB_MIRROR is set. Does nothing otherwise.
+  The mirror is an Amazon ECR pull through cache, reached by assuming an AWS role with the GitHub OIDC token,
+  so the calling job needs the `id-token: write` permission.
+  Env vars from caller: DOCKERHUB_MIRROR, DOCKERHUB_MIRROR_AWS_ROLE, DOCKERHUB_MIRROR_AWS_REGION (all optional)
+runs:
+  using: composite
+  steps:
+    - id: aws-credentials
+      if: ${{ env.DOCKERHUB_MIRROR != '' }}
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      with:
+        role-to-assume: ${{ env.DOCKERHUB_MIRROR_AWS_ROLE }}
+        aws-region: ${{ env.DOCKERHUB_MIRROR_AWS_REGION }}
+        output-credentials: true
+        output-env-credentials: false
+        unset-current-credentials: true
+    - id: registry
+      if: ${{ env.DOCKERHUB_MIRROR != '' }}
+      shell: bash
+      run: echo "account=${DOCKERHUB_MIRROR%%.*}" >> "$GITHUB_OUTPUT"
+    - if: ${{ env.DOCKERHUB_MIRROR != '' }}
+      uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+      with:
+        registries: ${{ steps.registry.outputs.account }}
+      env:
+        AWS_REGION: ${{ env.DOCKERHUB_MIRROR_AWS_REGION }}
+        AWS_ACCESS_KEY_ID: ${{ steps.aws-credentials.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.aws-credentials.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.aws-credentials.outputs.aws-session-token }}
