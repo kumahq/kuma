@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -320,4 +321,23 @@ func joinNonEmptyWithHyphen(elems ...string) string {
 func Indent(pem string, padding int) string {
 	pad := strings.Repeat(" ", padding)
 	return pad + strings.ReplaceAll(pem, "\n", "\n"+pad)
+}
+
+func DockerHubImage(image string) string {
+	mirror := os.Getenv("DOCKERHUB_MIRROR")
+	if mirror == "" {
+		return image
+	}
+
+	mirror = strings.TrimSuffix(mirror, "/") + "/"
+
+	first, _, hasNamespace := strings.Cut(image, "/")
+	switch {
+	case !hasNamespace:
+		return mirror + "library/" + image
+	case strings.ContainsAny(first, ".:") || first == "localhost":
+		return image
+	default:
+		return mirror + image
+	}
 }

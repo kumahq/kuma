@@ -21,9 +21,23 @@ env:
   K8S_MIN_VERSION: v1.34.11-k3s1
   K8S_MAX_VERSION: v1.37.0-k3s1
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
+  DOCKERHUB_PULL_CREDENTIAL: >-
+    ${{ secrets.DOCKERHUB_PULL_CREDENTIAL
+    || (secrets.GHA_DOCKERHUB_PULL_USER && secrets.GHA_KONG_ORG_DOCKERHUB_PUBLIC_TOKEN
+    && format('{0}:{1}', secrets.GHA_DOCKERHUB_PULL_USER, secrets.GHA_KONG_ORG_DOCKERHUB_PUBLIC_TOKEN))
+    || '' }}
+  DOCKERHUB_MIRROR: >-
+    ${{ (github.event_name != 'pull_request'
+    || github.event.pull_request.head.repo.full_name == github.repository)
+    && vars.DOCKERHUB_MIRROR || '' }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 jobs:
   test_unit:
     timeout-minutes: ${{ fromJSON(vars.KUMA_CI_UNIT_TEST_TIMEOUT || '30') }}
+    permissions:
+      contents: read
+      id-token: write
     if: ${{ !(contains(github.event.pull_request.labels.*.name, 'ci/skip-test') || inputs.IS_RELEASE_TAG) }}
     runs-on: >-
       ${{ (github.event_name == 'pull_request'
@@ -41,9 +55,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.9
+          version: 2026.11.14
         env:
           GITHUB_TOKEN: ${{ github.token }}
       # Module contents are a pure function of go.sum, so one immutable entry
@@ -65,7 +79,9 @@ jobs:
             go-test-race-${{ runner.os }}-
       # /proc/meminfo reports the host, not the cgroup a containerised runner gets,
       # so without this the GC never pushes back and `go test -race` swaps instead.
-      - name: Set GOMEMLIMIT dynamically based on available memory
+      # Without swap, a spike is an OOM kill instead: every `-race` test binary links
+      # in its own process, so cap the package parallelism at one per 3 GiB as well.
+      - name: Set GOMEMLIMIT and test parallelism based on available memory
         run: |
           set -e
           available=$(($(grep MemTotal /proc/meminfo | awk '{print $2}') * 1024))
@@ -81,6 +97,24 @@ jobs:
           gomemlimit=$((available * 8 / 10))
           echo "GOMEMLIMIT=${gomemlimit}" >> "$GITHUB_ENV"
           echo "Setting GOMEMLIMIT to $(numfmt --to=iec "$gomemlimit")"
+          swap=$(grep SwapTotal /proc/meminfo | awk '{print $2}')
+          if [ "${swap:-0}" -eq 0 ]; then
+            # go test defaults -p to GOMAXPROCS, which follows the cgroup CPU quota, not nproc
+            cpus=$(nproc)
+            if [ -r /sys/fs/cgroup/cpu.max ]; then
+              read -r quota period < /sys/fs/cgroup/cpu.max
+            fi
+            if [ -n "${quota:-}" ] && [ "$quota" != "max" ]; then
+              cpus=$(((quota + period - 1) / period))
+            fi
+            parallel=$((available / (3 * 1024 * 1024 * 1024)))
+            [ "$parallel" -ge 1 ] || parallel=1
+            if [ "$parallel" -lt "$cpus" ]; then
+              echo "EXTRA_GOFLAGS=-p=${parallel}" >> "$GITHUB_ENV"
+              echo "No swap, limiting go test to ${parallel} packages at a time"
+            fi
+          fi
+      - uses: ./.github/actions/dockerhub-mirror-login
       - run: |
           make test
       - name: Save Go build cache
@@ -177,6 +211,9 @@ jobs:
     name: "e2e (default, ${{ matrix.k8sVersion }}, ${{ matrix.arch }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     runs-on: >-
       ${{ fromJSON(inputs.RUNNERS_BY_ARCH)[matrix.arch].lg
       || (matrix.arch == 'arm64' && 'ubuntu-latest-arm64-kong' || 'ubuntu-latest-kong') }}
@@ -186,7 +223,6 @@ jobs:
       fail-fast: false
     env:
       MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-      DOCKERHUB_PULL_CREDENTIAL: ${{ secrets.DOCKERHUB_PULL_CREDENTIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,6 +241,9 @@ jobs:
     name: "e2e (gatewayapi, ${{ matrix.k8sVersion }}, ${{ matrix.arch }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e_gatewayapi
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     runs-on: >-
       ${{ fromJSON(inputs.RUNNERS_BY_ARCH)[matrix.arch].lg
       || (matrix.arch == 'arm64' && 'ubuntu-latest-arm64-kong' || 'ubuntu-latest-kong') }}
@@ -214,7 +253,6 @@ jobs:
       fail-fast: false
     env:
       MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-      DOCKERHUB_PULL_CREDENTIAL: ${{ secrets.DOCKERHUB_PULL_CREDENTIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -233,6 +271,9 @@ jobs:
     name: "e2e (${{ matrix.target }}, ${{ matrix.k8sVersion }}, ${{ matrix.arch }}${{ matrix.cniNetworkPlugin != 'flannel' && format(', {0}', matrix.cniNetworkPlugin) || '' }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e_env
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     runs-on: >-
       ${{ fromJSON(inputs.RUNNERS_BY_ARCH)[matrix.arch].lg
       || (matrix.arch == 'arm64' && 'ubuntu-latest-arm64-kong' || 'ubuntu-latest-kong') }}
@@ -242,7 +283,6 @@ jobs:
       fail-fast: false
     env:
       MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
-      DOCKERHUB_PULL_CREDENTIAL: ${{ secrets.DOCKERHUB_PULL_CREDENTIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

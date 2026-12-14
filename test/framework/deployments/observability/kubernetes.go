@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"os"
+	"regexp"
+	"strings"
 	"text/template"
 
 	"github.com/gruntwork-io/terratest/modules/k8s"
@@ -16,6 +20,8 @@ import (
 var jaegerManifest string
 
 const jaegerComponent = "jaeger"
+
+var jaegerImageRE = regexp.MustCompile(`image: ([^\s@]+)(@\S+)?`)
 
 type k8SDeployment struct {
 	deploymentName  string
@@ -50,6 +56,19 @@ func (t *k8SDeployment) Deploy(cluster framework.Cluster) error {
 	if err != nil {
 		return err
 	}
+
+	if os.Getenv("DOCKERHUB_MIRROR") != "" {
+		image := jaegerImageRE.FindStringSubmatch(yaml)
+		if image == nil {
+			return errors.New("no image in the jaeger manifest")
+		}
+
+		yaml = strings.Replace(yaml, image[0], "image: "+image[1], 1)
+		if err := framework.PreloadDockerHubImages(image[1])(cluster); err != nil {
+			return err
+		}
+	}
+
 	err = k8s.KubectlApplyFromStringContextE(cluster.GetTesting(), context.Background(),
 		cluster.GetKubectlOptions(),
 		yaml)
