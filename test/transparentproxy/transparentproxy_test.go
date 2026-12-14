@@ -108,7 +108,7 @@ var _ = Describe("Transparent Proxy", func() {
 
 			// Given a container setup with specified image and settings
 			c, err := test_container.NewContainerSetup().
-				WithImage(tc.image).
+				WithImage(utils.DockerHubImage(tc.image)).
 				WithKumactlBinary(Config.KumactlLinuxBin).
 				WithFiles(tc.params.Files).
 				WithPostStart(tc.postStart).
@@ -141,7 +141,7 @@ var _ = Describe("Transparent Proxy", func() {
 
 			// Given a container setup with specified image and settings
 			c, err := test_container.NewContainerSetup().
-				WithImage(tc.image).
+				WithImage(utils.DockerHubImage(tc.image)).
 				WithKumactlBinary(Config.KumactlLinuxBin).
 				WithFiles(tc.params.Files).
 				WithPostStart(tc.postStart).

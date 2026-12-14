@@ -2,6 +2,7 @@ name: Run E2E
 description: |
   Build and run E2E tests for a specific configuration.
   Required env vars from caller: DOCKERHUB_PULL_CREDENTIAL (optional, for Docker Hub rate limit avoidance)
+  Optional env vars from caller: see .github/actions/dockerhub-mirror-login
 inputs:
   k8s_version:
     required: true
@@ -32,6 +33,7 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
         MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
+    - uses: ./.github/actions/dockerhub-mirror-login
     - run: make build
       shell: bash
     - run: make -j build/distributions
