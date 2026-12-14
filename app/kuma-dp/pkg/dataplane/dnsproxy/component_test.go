@@ -56,7 +56,7 @@ var _ = Describe("components", func() {
 		wg.Wait()
 	})
 	It("works with no local table", func() {
-		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+		f := func(req *dns.Msg) (*dns.Msg, error) {
 			response := new(dns.Msg)
 			response.SetRcode(req, dns.RcodeSuccess)
 			response.Authoritative = true
@@ -76,7 +76,7 @@ var _ = Describe("components", func() {
 		Expect(res.Answer[0].String()).To(ContainSubstring("17.0.0.1"))
 	})
 	It("serves queries over TCP", func() {
-		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+		f := func(req *dns.Msg) (*dns.Msg, error) {
 			response := new(dns.Msg)
 			response.SetRcode(req, dns.RcodeSuccess)
 			response.Authoritative = true
@@ -96,7 +96,7 @@ var _ = Describe("components", func() {
 		Expect(res.Answer[0].String()).To(ContainSubstring("17.0.0.1"))
 	})
 	It("failing upstream", func() {
-		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+		f := func(req *dns.Msg) (*dns.Msg, error) {
 			response := new(dns.Msg)
 			response.SetRcode(req, dns.RcodeServerFailure)
 			response.Authoritative = true
@@ -128,7 +128,7 @@ var _ = Describe("components", func() {
 		Expect(res).To(HaveField("Rcode", Equal(dns.RcodeServerFailure)))
 	})
 	It("hit the map", func() {
-		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+		f := func(req *dns.Msg) (*dns.Msg, error) {
 			if req.Question[0].Name == "example.com." {
 				Fail("should never call upstream for something in the map")
 			}
@@ -282,7 +282,7 @@ var _ = Describe("components", func() {
 		Expect(startErr).To(HaveOccurred())
 	})
 	It("proxies a record type it does not answer from the local map", func() {
-		f := func(req *dns.Msg) (*dns.Msg, error) { //nolint:unparam
+		f := func(req *dns.Msg) (*dns.Msg, error) {
 			response := new(dns.Msg)
 			response.SetRcode(req, dns.RcodeSuccess)
 			response.Answer = []dns.RR{

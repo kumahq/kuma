@@ -32,7 +32,7 @@ var _ = Describe("Resource Manager", func() {
 		return resManager.Create(context.Background(), &meshRes, store.CreateByKey(name, model.NoMesh))
 	}
 
-	createSampleResource := func(mesh string) (*meshexternalservice_api.MeshExternalServiceResource, error) {
+	createSampleResource := func(mesh string) error {
 		esRes := meshexternalservice_api.MeshExternalServiceResource{
 			Spec: &meshexternalservice_api.MeshExternalService{
 				Match: meshexternalservice_api.Match{
@@ -46,8 +46,7 @@ var _ = Describe("Resource Manager", func() {
 				}},
 			},
 		}
-		err := resManager.Create(context.Background(), &esRes, store.CreateByKey("tr-1", mesh))
-		return &esRes, err
+		return resManager.Create(context.Background(), &esRes, store.CreateByKey("tr-1", mesh))
 	}
 
 	Describe("Create()", func() {
@@ -57,7 +56,7 @@ var _ = Describe("Resource Manager", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// when
-			_, err = createSampleResource("mesh-1")
+			err = createSampleResource("mesh-1")
 
 			// then
 			Expect(err).ToNot(HaveOccurred())
@@ -67,7 +66,7 @@ var _ = Describe("Resource Manager", func() {
 			// given no mesh for resource
 
 			// when
-			_, err := createSampleResource("mesh-1")
+			err := createSampleResource("mesh-1")
 
 			// then
 			Expect(err.Error()).To(Equal("mesh of name mesh-1 is not found"))
@@ -79,9 +78,9 @@ var _ = Describe("Resource Manager", func() {
 			// setup
 			Expect(createSampleMesh("mesh-1")).To(Succeed())
 			Expect(createSampleMesh("mesh-2")).To(Succeed())
-			_, err := createSampleResource("mesh-1")
+			err := createSampleResource("mesh-1")
 			Expect(err).ToNot(HaveOccurred())
-			_, err = createSampleResource("mesh-2")
+			err = createSampleResource("mesh-2")
 			Expect(err).ToNot(HaveOccurred())
 
 			dpKey := model.ResourceKey{

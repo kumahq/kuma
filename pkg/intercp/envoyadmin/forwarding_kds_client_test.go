@@ -64,7 +64,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
-	createZoneInsightConnectedToGlobal := func(insight string, globalInstanceID string, offline bool) {
+	createZoneInsightConnectedToGlobal := func(globalInstanceID string, offline bool) {
 		zoneInsight := system.NewZoneInsightResource()
 		zoneInsight.Spec.EnvoyAdminStreams = &system_proto.EnvoyAdminStreams{
 			ConfigDumpGlobalInstanceId: globalInstanceID,
@@ -80,7 +80,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 			subscription.DisconnectTime = util_proto.MustTimestampProto(t1.Add(1 * time.Hour))
 		}
 		zoneInsight.Spec.Subscriptions = append(zoneInsight.Spec.Subscriptions, subscription)
-		err := resManager.Create(context.Background(), zoneInsight, core_store.CreateByKey(insight, model.NoMesh))
+		err := resManager.Create(context.Background(), zoneInsight, core_store.CreateByKey("east", model.NoMesh))
 		Expect(err).ToNot(HaveOccurred())
 	}
 
@@ -93,7 +93,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 	DescribeTable("when request for config dump is executed",
 		func(given testCase) {
 			// given
-			createZoneInsightConnectedToGlobal("east", given.globalInstanceID, false)
+			createZoneInsightConnectedToGlobal(given.globalInstanceID, false)
 
 			// when
 			_, err := forwardingClient.ConfigDump(context.Background(), dp, false)
@@ -118,7 +118,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 	DescribeTable("when request for stats is executed",
 		func(given testCase) {
 			// given
-			createZoneInsightConnectedToGlobal("east", given.globalInstanceID, false)
+			createZoneInsightConnectedToGlobal(given.globalInstanceID, false)
 
 			// when
 			_, err := forwardingClient.Stats(context.Background(), dp, mesh_proto.AdminOutputFormat_TEXT, false)
@@ -142,7 +142,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 
 	It("forwarded stats request preserves Format and UsedOnly", func() {
 		// given
-		createZoneInsightConnectedToGlobal("east", otherInstanceID, false)
+		createZoneInsightConnectedToGlobal(otherInstanceID, false)
 
 		// when
 		_, err := forwardingClient.Stats(context.Background(), dp, mesh_proto.AdminOutputFormat_JSON, true)
@@ -157,7 +157,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 	DescribeTable("when request for clusters is executed",
 		func(given testCase) {
 			// given
-			createZoneInsightConnectedToGlobal("east", given.globalInstanceID, false)
+			createZoneInsightConnectedToGlobal(given.globalInstanceID, false)
 
 			// when
 			_, err := forwardingClient.Clusters(context.Background(), dp, mesh_proto.AdminOutputFormat_TEXT)
@@ -181,7 +181,7 @@ var _ = Describe("Forwarding KDS Client", func() {
 
 	It("should return an error when zone is offline", func() {
 		// given
-		createZoneInsightConnectedToGlobal("east", thisInstanceID, true)
+		createZoneInsightConnectedToGlobal(thisInstanceID, true)
 
 		// when
 		_, err := forwardingClient.Clusters(context.Background(), dp, mesh_proto.AdminOutputFormat_TEXT)
