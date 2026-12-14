@@ -14,6 +14,7 @@ permissions:
   id-token: write
 jobs:
   test:
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     timeout-minutes: 60
     runs-on: >-
       ${{ fromJSON((github.event_name == 'pull_request' && vars.RUNNERS_PR_AMD64)

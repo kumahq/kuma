@@ -26,6 +26,7 @@ env:
 jobs:
   e2e:
     timeout-minutes: 60
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       contents: read
       id-token: write

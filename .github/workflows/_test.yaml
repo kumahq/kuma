@@ -26,6 +26,7 @@ env:
 jobs:
   test_unit:
     timeout-minutes: ${{ fromJSON(vars.KUMA_CI_UNIT_TEST_TIMEOUT || '30') }}
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       contents: read
       id-token: write
