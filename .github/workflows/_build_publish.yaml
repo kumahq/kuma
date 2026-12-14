@@ -45,6 +45,12 @@ env:
   GH_REPO: "charts"
   GITHUB_TOKEN: ${{ github.token }}
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold"
+  DOCKERHUB_MIRROR: >-
+    ${{ (github.event_name != 'pull_request'
+    || github.event.pull_request.head.repo.full_name == github.repository)
+    && vars.DOCKERHUB_MIRROR || '' }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 jobs:
   # One matrix leg per distribution: cross-compiling all four combos in a
   # single job serialized on one runner's CPUs, and its go.sum-keyed cache
@@ -302,9 +308,12 @@ jobs:
         if: ${{ fromJSON(inputs.FULL_MATRIX) }}
         run: |
           sudo apt-get update; sudo apt-get install -y qemu-user-static binfmt-support
+      - uses: ./.github/actions/dockerhub-mirror-login
       # Registry layer cache (DOCKER_BUILDX_OPTS in mk/docker.mk) needs the
       # container driver; the default docker driver cannot export cache.
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: ${{ env.DOCKERHUB_MIRROR && format('image={0}moby/buildkit:buildx-stable-1', env.DOCKERHUB_MIRROR) || '' }}
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
           # TODO: drop once https://github.com/jdx/mise/discussions/9889 is fixed (mise v2026.5.8 broke cosign public-key bundle verification).

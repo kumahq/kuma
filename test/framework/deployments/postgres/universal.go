@@ -11,6 +11,7 @@ import (
 
 	. "github.com/kumahq/kuma/v2/test/framework"
 	. "github.com/kumahq/kuma/v2/test/framework/deployments"
+	"github.com/kumahq/kuma/v2/test/framework/utils"
 )
 
 type universalDeployment struct {
@@ -32,7 +33,7 @@ func NewUniversalDeployment(cluster Cluster, name string) *universalDeployment {
 		WithContainerName(cluster.Name()+"_"+AppPostgres),
 		WithTestingT(cluster.GetTesting()),
 		WithNetwork(DockerNetworkName),
-		WithImage(PostgresImage),
+		WithImage(utils.DockerHubImage(PostgresImage)),
 		WithEnvVar(PostgresEnvVarUser, DefaultPostgresUser),
 		WithEnvVar(PostgresEnvVarPassword, DefaultPostgresPassword),
 		WithEnvVar(PostgresEnvVarDB, DefaultPostgresDBName),

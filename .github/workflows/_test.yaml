@@ -21,9 +21,18 @@ env:
   K8S_MIN_VERSION: v1.32.13-k3s1
   K8S_MAX_VERSION: v1.37.0-k3s1
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
+  DOCKERHUB_MIRROR: >-
+    ${{ (github.event_name != 'pull_request'
+    || github.event.pull_request.head.repo.full_name == github.repository)
+    && vars.DOCKERHUB_MIRROR || '' }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 jobs:
   test_unit:
     timeout-minutes: ${{ fromJSON(vars.KUMA_CI_UNIT_TEST_TIMEOUT || '30') }}
+    permissions:
+      contents: read
+      id-token: write
     if: ${{ !(contains(github.event.pull_request.labels.*.name, 'ci/skip-test') || inputs.IS_RELEASE_TAG) }}
     runs-on: >-
       ${{ (github.event_name == 'pull_request'
@@ -100,6 +109,7 @@ jobs:
               echo "No swap, limiting go test to ${parallel} packages at a time"
             fi
           fi
+      - uses: ./.github/actions/dockerhub-mirror-login
       - run: |
           make test
       - name: Save Go build cache
@@ -192,6 +202,9 @@ jobs:
     name: "e2e (default, ${{ matrix.k8sVersion }}, ${{ matrix.arch }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     runs-on: >-
       ${{ fromJSON(inputs.RUNNERS_BY_ARCH)[matrix.arch].lg
       || (matrix.arch == 'arm64' && 'cncf-ubuntu-8-32-arm' || 'cncf-ubuntu-8-32-x86') }}
@@ -220,6 +233,9 @@ jobs:
     name: "e2e (${{ matrix.target }}, ${{ matrix.k8sVersion }}, ${{ matrix.arch }}${{ matrix.cniNetworkPlugin != 'flannel' && format(', {0}', matrix.cniNetworkPlugin) || '' }}${{ matrix.sidecarContainers != '' && ', noSidecarContainers' || '' }})"
     if: fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e_env
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     runs-on: >-
       ${{ fromJSON(inputs.RUNNERS_BY_ARCH)[matrix.arch].lg
       || (matrix.arch == 'arm64' && 'cncf-ubuntu-8-32-arm' || 'cncf-ubuntu-8-32-x86') }}

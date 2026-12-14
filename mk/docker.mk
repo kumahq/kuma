@@ -64,7 +64,7 @@ image/base-root/$(1): ## Dev: Rebuild `kuma-base-root` Docker image
 
 .PHONY: image/envoy/$(1)
 image/envoy/$(1): build/artifacts-linux-$(1)/envoy ## Dev: Rebuild `envoy` Docker image
-	$(DOCKER_BUILD) $(DOCKER_BUILD_OPTS) $(call DOCKER_BUILDX_OPTS,envoy,$(1)) -t kumahq/envoy:no-push-$(1) --build-arg ARCH=$(1) --platform=linux/$(1) -f $(TOOLS_DIR)/releases/dockerfiles/envoy.Dockerfile .
+	$(DOCKER_BUILD) $(DOCKER_BUILD_OPTS) $(call DOCKER_BUILDX_OPTS,envoy,$(1)) -t kumahq/envoy:no-push-$(1) --build-arg ARCH=$(1) --build-arg DOCKERHUB_LIBRARY=$(call _dockerhub_image,) --platform=linux/$(1) -f $(TOOLS_DIR)/releases/dockerfiles/envoy.Dockerfile .
 
 .PHONY: image/kuma-cp/$(1)
 image/kuma-cp/$(1): image/static/$(1) build/artifacts-linux-$(1)/kuma-cp ## Dev: Rebuild `kuma-cp` Docker image
