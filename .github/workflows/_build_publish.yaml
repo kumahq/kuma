@@ -260,6 +260,7 @@ jobs:
       || vars.RUNNERS_AMD64
       || '{}').lg
       || 'ubuntu-24.04' }}
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     permissions:
       id-token: write # Required for image signing
       contents: write # needed to upload SBOM assets to GitHub releases
