@@ -7,10 +7,15 @@ env:
   CI_TOOLS_DIR: ${{ github.workspace }}/.ci_tools
   IPV6: "true"
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold"
+  DOCKERHUB_MIRROR: ${{ vars.DOCKERHUB_MIRROR }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 permissions:
   contents: read
+  id-token: write
 jobs:
   test:
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
     timeout-minutes: 60
     runs-on: >-
       ${{ fromJSON((github.event_name == 'pull_request' && vars.RUNNERS_PR_AMD64)
@@ -41,5 +46,6 @@ jobs:
           sudo service docker restart
           sudo modprobe ip6table_nat
           sudo modprobe ip6table_raw
+      - uses: ./.github/actions/dockerhub-mirror-login
       - run: |
           make test/transparentproxy
