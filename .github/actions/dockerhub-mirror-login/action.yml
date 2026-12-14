@@ -15,8 +15,15 @@ runs:
         aws-region: ${{ env.DOCKERHUB_MIRROR_AWS_REGION }}
         output-credentials: true
         output-env-credentials: false
+        unset-current-credentials: true
+    - id: registry
+      if: ${{ env.DOCKERHUB_MIRROR != '' }}
+      shell: bash
+      run: echo "account=${DOCKERHUB_MIRROR%%.*}" >> "$GITHUB_OUTPUT"
     - if: ${{ env.DOCKERHUB_MIRROR != '' }}
-      uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+      uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      with:
+        registries: ${{ steps.registry.outputs.account }}
       env:
         AWS_REGION: ${{ env.DOCKERHUB_MIRROR_AWS_REGION }}
         AWS_ACCESS_KEY_ID: ${{ steps.aws-credentials.outputs.aws-access-key-id }}
