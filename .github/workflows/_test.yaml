@@ -17,9 +17,19 @@ env:
   # This is automatically managed by CI
   K8S_MIN_VERSION: v1.31.12-k3s1
   K8S_MAX_VERSION: v1.37.0-k3s1
+  DOCKERHUB_MIRROR: >-
+    ${{ (github.event_name != 'pull_request'
+    || github.event.pull_request.head.repo.full_name == github.repository)
+    && vars.DOCKERHUB_MIRROR || '' }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 jobs:
   test_unit:
     timeout-minutes: ${{ fromJSON(vars.KUMA_CI_UNIT_TEST_TIMEOUT || '30') }}
+    environment: ${{ vars.DOCKERHUB_MIRROR_ENVIRONMENT }}
+    permissions:
+      contents: read
+      id-token: write
     if: ${{ !(contains(github.event.pull_request.labels.*.name, 'ci/skip-test') || inputs.IS_RELEASE_TAG) }}
     runs-on: >-
       ${{ (github.event_name == 'pull_request'
@@ -94,6 +104,7 @@ jobs:
               echo "No swap, limiting go test to ${parallel} packages at a time"
             fi
           fi
+      - uses: ./.github/actions/dockerhub-mirror-login
       - run: |
           make test
       - name: Save Go build cache
@@ -181,6 +192,9 @@ jobs:
       max-parallel: 5
       matrix: ${{ fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e }}
       fail-fast: false
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/_e2e.yaml
     with:
       matrix: ${{ toJSON(matrix) }}
@@ -195,6 +209,9 @@ jobs:
       max-parallel: 5
       matrix: ${{ fromJSON(needs.gen_e2e_matrix.outputs.matrix).test_e2e_env }}
       fail-fast: false
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/_e2e.yaml
     with:
       matrix: ${{ toJSON(matrix) }}

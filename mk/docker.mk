@@ -6,6 +6,15 @@ DOCKER_REGISTRY ?= $(DOCKER_SERVER)/kumahq
 DOCKER_USERNAME ?=
 DOCKER_API_KEY ?=
 
+DOCKERHUB_MIRROR ?=
+ifneq ($(DOCKERHUB_MIRROR),)
+override DOCKERHUB_MIRROR := $(patsubst %/,%,$(DOCKERHUB_MIRROR))/
+export DOCKERHUB_MIRROR
+endif
+
+_image_registry = $(foreach host,$(firstword $(subst /, ,$(1))),$(findstring .,$(host))$(findstring :,$(host))$(filter localhost,$(host)))
+_dockerhub_image = $(if $(DOCKERHUB_MIRROR),$(if $(findstring /,$(1)),$(if $(call _image_registry,$(1)),,$(DOCKERHUB_MIRROR)),$(DOCKERHUB_MIRROR)library/))$(1)
+
 define build_image
 $(addsuffix :$(BUILD_INFO_VERSION)$(if $(2),-$(2)),$(addprefix $(DOCKER_REGISTRY)/,$(1)))
 endef
@@ -64,7 +73,7 @@ image/base-root/$(1): ## Dev: Rebuild `kuma-base-root` Docker image
 
 .PHONY: image/envoy/$(1)
 image/envoy/$(1): build/artifacts-linux-$(1)/envoy ## Dev: Rebuild `envoy` Docker image
-	$(DOCKER_BUILD) $(DOCKER_BUILD_OPTS) $(call DOCKER_BUILDX_OPTS,envoy,$(1)) -t kumahq/envoy:no-push-$(1) --build-arg ARCH=$(1) --platform=linux/$(1) -f $(TOOLS_DIR)/releases/dockerfiles/envoy.Dockerfile .
+	$(DOCKER_BUILD) $(DOCKER_BUILD_OPTS) $(call DOCKER_BUILDX_OPTS,envoy,$(1)) -t kumahq/envoy:no-push-$(1) --build-arg ARCH=$(1) --build-arg DOCKERHUB_LIBRARY=$(call _dockerhub_image,) --platform=linux/$(1) -f $(TOOLS_DIR)/releases/dockerfiles/envoy.Dockerfile .
 
 .PHONY: image/kuma-cp/$(1)
 image/kuma-cp/$(1): image/static/$(1) build/artifacts-linux-$(1)/kuma-cp ## Dev: Rebuild `kuma-cp` Docker image

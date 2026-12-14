@@ -309,6 +309,9 @@ jobs:
           upload-sbom-release-assets: true
   test:
     needs: ["check"]
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/_test.yaml
     with:
       FULL_MATRIX: ${{ needs.check.outputs.FULL_MATRIX }}
