@@ -128,7 +128,7 @@ jobs:
 
       - name: "Free up disk space for E2E golden files"
         if: steps.parse-commands.outputs.golden_files_e2e == 'true'
-        uses: endersonmenezes/free-disk-space@24d3e2af1fe79ccdde8844605337a8835e20d012 # v4.1.0
+        uses: endersonmenezes/free-disk-space@4516616667e257a13e9a7738695253958f4bb4c6 # v4.1.1
         with:
           remove_android: true
           remove_dotnet: true
