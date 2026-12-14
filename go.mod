@@ -42,7 +42,7 @@ require (
 	github.com/miekg/dns v1.1.74
 	github.com/natefinch/atomic v1.0.1
 	github.com/onsi/ginkgo/v2 v2.35.0
-	github.com/onsi/gomega v1.44.0
+	github.com/onsi/gomega v1.45.0
 	github.com/patrickmn/go-cache v2.1.0+incompatible
 	github.com/pkg/errors v0.9.1
 	github.com/prometheus/client_golang v1.25.0
