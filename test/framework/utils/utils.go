@@ -329,6 +329,8 @@ func DockerHubImage(image string) string {
 		return image
 	}
 
+	mirror = strings.TrimSuffix(mirror, "/") + "/"
+
 	first, _, hasNamespace := strings.Cut(image, "/")
 	switch {
 	case !hasNamespace:

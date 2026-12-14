@@ -107,7 +107,7 @@ Runners that share one egress IP run into the Docker Hub pull rate limit. A repo
 
 | name | value |
 | --- | --- |
-| `DOCKERHUB_MIRROR` | registry prefix that replaces Docker Hub, with a trailing slash, e.g. `registry.example.com/dockerhub/` |
+| `DOCKERHUB_MIRROR` | registry prefix that replaces Docker Hub, e.g. `registry.example.com/dockerhub/` |
 | `DOCKERHUB_MIRROR_AWS_ROLE` | ARN of the AWS role allowed to pull from the mirror, assumed with the GitHub OIDC token |
 | `DOCKERHUB_MIRROR_AWS_REGION` | AWS region of the mirror |
 

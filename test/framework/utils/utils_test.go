@@ -299,4 +299,10 @@ var _ = Describe("DockerHubImage", func() {
 		Entry("other registry", "ghcr.io/spiffe/spire-server:1.16.0", "ghcr.io/spiffe/spire-server:1.16.0"),
 		Entry("registry with a port", "localhost:5000/kuma-cp:dev", "localhost:5000/kuma-cp:dev"),
 	)
+
+	It("accepts a mirror without a trailing slash", func() {
+		GinkgoT().Setenv("DOCKERHUB_MIRROR", "mirror.example.com/dockerhub")
+
+		Expect(utils.DockerHubImage("debian:13.8")).To(Equal("mirror.example.com/dockerhub/library/debian:13.8"))
+	})
 })

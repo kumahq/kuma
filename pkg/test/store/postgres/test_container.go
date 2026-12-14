@@ -86,7 +86,7 @@ func (v *PostgresContainer) Start() error {
 	buildArgs["UNIQUEID"] = &uniqueId
 
 	if mirror := os.Getenv("DOCKERHUB_MIRROR"); mirror != "" {
-		library := mirror + "library/"
+		library := strings.TrimSuffix(mirror, "/") + "/library/"
 		buildArgs["DOCKERHUB_LIBRARY"] = &library
 	}
 
