@@ -85,6 +85,11 @@ func (v *PostgresContainer) Start() error {
 	uniqueId := strconv.Itoa(GinkgoParallelProcess())
 	buildArgs["UNIQUEID"] = &uniqueId
 
+	if mirror := os.Getenv("DOCKERHUB_MIRROR"); mirror != "" {
+		library := mirror + "library/"
+		buildArgs["DOCKERHUB_LIBRARY"] = &library
+	}
+
 	req := testcontainers.ContainerRequest{
 		Context:    resourceDir(),
 		Dockerfile: "postgres.dockerfile",

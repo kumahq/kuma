@@ -45,6 +45,12 @@ env:
   GH_REPO: "charts"
   GITHUB_TOKEN: ${{ github.token }}
   MISE_DISABLE_TOOLS: "golangci-lint,skaffold"
+  DOCKERHUB_MIRROR: >-
+    ${{ (github.event_name != 'pull_request'
+    || github.event.pull_request.head.repo.full_name == github.repository)
+    && vars.DOCKERHUB_MIRROR || '' }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 jobs:
   # One matrix leg per distribution: cross-compiling all four combos in a
   # single job serialized on one runner's CPUs, and its go.sum-keyed cache
@@ -320,6 +326,7 @@ jobs:
           DOCKER_API_KEY: ${{ secrets.DOCKER_API_KEY }}
           DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
         run: make docker/login
+      - uses: ./.github/actions/dockerhub-mirror-login
       - id: image_meta
         env:
           REGISTRY: ${{ inputs.REGISTRY }}

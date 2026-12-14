@@ -16,6 +16,11 @@ Q := $(if $(V),,@)
 # (segfault) when evaluated during Makefile parsing in certain versions.
 _is_digits = $(if $(filter 1,$(words $(1))),$(if $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1))))))))))),,yes))
 
+# --- Docker Hub mirror ---
+
+DOCKERHUB_MIRROR ?=
+_dockerhub_image = $(if $(DOCKERHUB_MIRROR),$(DOCKERHUB_MIRROR)$(if $(findstring /,$(1)),,library/))$(1)
+
 # --- _retry ---
 
 # Reusable retry wrapper using Make-level loop unrolling.
