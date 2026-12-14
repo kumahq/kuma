@@ -100,3 +100,19 @@ The guard sits on the first job of each `push`-triggered workflow, so the jobs t
 # Unit test timeout
 
 Set the repository variable `KUMA_CI_UNIT_TEST_TIMEOUT` to change the `test_unit` job's timeout in minutes, for a repository whose runners are slower or start from a cold build cache. Unset, it stays at 30.
+
+# Docker Hub mirror
+
+Runners that share one egress IP run into the Docker Hub pull rate limit. A repository can point CI at a registry that mirrors Docker Hub instead, with three repository variables:
+
+| name | value |
+| --- | --- |
+| `DOCKERHUB_MIRROR` | registry prefix that replaces Docker Hub, e.g. `registry.example.com/dockerhub/` |
+| `DOCKERHUB_MIRROR_AWS_ROLE` | ARN of the AWS role allowed to pull from the mirror, assumed with the GitHub OIDC token |
+| `DOCKERHUB_MIRROR_AWS_REGION` | AWS region of the mirror |
+
+Nothing here is required: with `DOCKERHUB_MIRROR` unset, every image is pulled from Docker Hub as before. It is also ignored on pull requests from forks, which get no OIDC token.
+
+With a mirror set, `debian:13.8` is pulled as `<mirror>library/debian:13.8` and `rancher/k3s:<tag>` as `<mirror>rancher/k3s:<tag>`. The same `DOCKERHUB_MIRROR` environment variable works for local `make` runs against any registry Docker is already logged in to. The login in `.github/actions/dockerhub-mirror-login` supports an Amazon ECR pull through cache in the same account and region as the role. Any code a job runs can use that role, so it must allow pulling from the mirror and nothing else.
+
+The mirror covers the images pulled by Docker on the runner: base images of the image build, the buildx builder, cluster node images and test containers. The otel collector, jaeger and `alpine` e2e workloads are pulled on the runner and loaded into the cluster. Everything else a cluster node pulls on its own still comes from Docker Hub: the k3s system images, Calico, and released Kuma images in upgrade tests.

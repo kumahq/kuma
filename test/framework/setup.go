@@ -84,6 +84,17 @@ func YamlK8sObject(obj runtime.Object) InstallFunc {
 	}
 }
 
+func PreloadDockerHubImages(images ...string) InstallFunc {
+	return func(cluster Cluster) error {
+		k8sCluster, ok := cluster.(*K8sCluster)
+		if !ok || os.Getenv("DOCKERHUB_MIRROR") == "" {
+			return nil
+		}
+
+		return k8sCluster.PreloadImages(images...)
+	}
+}
+
 func YamlK8s(yamls ...string) InstallFunc {
 	return func(cluster Cluster) error {
 		_, err := retry.DoWithRetryContextE(cluster.GetTesting(), context.Background(), "install yaml resource", DefaultRetries, DefaultTimeout,
