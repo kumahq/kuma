@@ -208,7 +208,7 @@ func saveKeyPair(pair tls.KeyPair, dir workDir) (string, string, error) {
 			autoconfigureLog.Error(err, "failed to close TLS cert file")
 		}
 	}()
-	if err := os.WriteFile(crtFile.Name(), pair.CertPEM, os.ModeTemporary); err != nil { // #nosec G703 -- path from dir.Open, not user input
+	if err := os.WriteFile(crtFile.Name(), pair.CertPEM, 0o600); err != nil { // #nosec G703 -- path from dir.Open, not user input
 		return "", "", errors.Wrapf(err, "failed to save TLS cert into a file %q", crtFile.Name())
 	}
 
@@ -221,7 +221,7 @@ func saveKeyPair(pair tls.KeyPair, dir workDir) (string, string, error) {
 			autoconfigureLog.Error(err, "failed to close TLS key file")
 		}
 	}()
-	if err := os.WriteFile(keyFile.Name(), pair.KeyPEM, os.ModeTemporary); err != nil { // #nosec G703 -- path from dir.Open, not user input
+	if err := os.WriteFile(keyFile.Name(), pair.KeyPEM, 0o600); err != nil { // #nosec G703 -- path from dir.Open, not user input
 		return "", "", errors.Wrapf(err, "failed to save TLS key into a file %q", keyFile.Name())
 	}
 

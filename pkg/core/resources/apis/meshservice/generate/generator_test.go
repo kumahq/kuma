@@ -555,13 +555,12 @@ var _ = Describe("MeshService generator", func() {
 			).To(Succeed())
 		})
 
-		createDataplane := func(name, workload string, labels map[string]string, inbounds ...*builders.InboundBuilder) {
+		createDataplane := func(name, workload string, inbounds ...*builders.InboundBuilder) {
 			dp := builders.Dataplane().WithAddress("192.168.0.1").WithoutInbounds()
 			for _, inbound := range inbounds {
 				dp.AddInbound(inbound)
 			}
 			allLabels := map[string]string{}
-			maps.Copy(allLabels, labels)
 			if workload != "" {
 				allLabels[metadata.KumaWorkload] = workload
 			}
@@ -574,7 +573,7 @@ var _ = Describe("MeshService generator", func() {
 		}
 
 		It("should not generate MeshService for Dataplane without kuma.io/workload label", func() {
-			createDataplane("dp-1", "", nil,
+			createDataplane("dp-1", "",
 				builders.Inbound().WithPort(80).WithServicePort(8080).WithName("http"),
 			)
 
@@ -586,7 +585,7 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("should not generate MeshService for invalid kuma.io/workload label", func() {
-			createDataplane("dp-1", "Invalid_Workload", nil,
+			createDataplane("dp-1", "Invalid_Workload",
 				builders.Inbound().WithPort(80).WithServicePort(8080).WithName("http"),
 			)
 
@@ -598,7 +597,7 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("should generate one MeshService per workload with a port per inbound", func() {
-			createDataplane("dp-1", "backend", nil,
+			createDataplane("dp-1", "backend",
 				builders.Inbound().WithPort(80).WithServicePort(8080).WithName("http"),
 				builders.Inbound().WithPort(90).WithServicePort(9090).WithName("grpc"),
 			)
@@ -629,10 +628,10 @@ var _ = Describe("MeshService generator", func() {
 		})
 
 		It("should generate a single MeshService for many Dataplanes of one workload", func() {
-			createDataplane("dp-1", "backend", nil,
+			createDataplane("dp-1", "backend",
 				builders.Inbound().WithPort(80).WithServicePort(8080).WithName("http"),
 			)
-			createDataplane("dp-2", "backend", nil,
+			createDataplane("dp-2", "backend",
 				builders.Inbound().WithPort(80).WithServicePort(8080).WithName("http"),
 			)
 
