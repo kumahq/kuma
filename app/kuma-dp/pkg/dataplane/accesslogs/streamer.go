@@ -52,7 +52,7 @@ func (s *accessLogStreamer) Start(stop <-chan struct{}) error {
 	if err != nil {
 		return errors.Wrapf(err, "error creating fifo %s", s.address)
 	}
-	fd, err := os.OpenFile(s.address, os.O_CREATE, os.ModeNamedPipe)
+	fd, err := os.Open(s.address)
 	if err != nil {
 		return errors.Wrapf(err, "error opening fifo %s", s.address)
 	}

@@ -47,8 +47,8 @@ var _ = Describe("Zone Token authentication", func() {
 		return metadata.NewIncomingContext(context.Background(), md)
 	}
 
-	generate := func(zoneName string, scope ...string) string {
-		token, err := issuer.Generate(context.Background(), zone.Identity{Zone: zoneName, Scope: scope}, time.Hour)
+	generate := func(scope ...string) string {
+		token, err := issuer.Generate(context.Background(), zone.Identity{Zone: "zone-1", Scope: scope}, time.Hour)
 		Expect(err).ToNot(HaveOccurred())
 		return token
 	}
@@ -91,26 +91,26 @@ var _ = Describe("Zone Token authentication", func() {
 	})
 
 	It("should accept a token issued for the zone with cp scope", func() {
-		Expect(authenticate(incomingCtx("zone-1", generate("zone-1", zone.CPScope)))).To(Succeed())
+		Expect(authenticate(incomingCtx("zone-1", generate(zone.CPScope)))).To(Succeed())
 	})
 
 	It("should accept a token with cp among other scopes", func() {
-		Expect(authenticate(incomingCtx("zone-1", generate("zone-1", "other", zone.CPScope)))).To(Succeed())
+		Expect(authenticate(incomingCtx("zone-1", generate("other", zone.CPScope)))).To(Succeed())
 	})
 
 	It("should accept a token with Bearer prefix", func() {
-		Expect(authenticate(incomingCtx("zone-1", "Bearer "+generate("zone-1", zone.CPScope)))).To(Succeed())
+		Expect(authenticate(incomingCtx("zone-1", "Bearer "+generate(zone.CPScope)))).To(Succeed())
 	})
 
 	It("should reject a token issued for another zone", func() {
-		err := authenticate(incomingCtx("zone-2", generate("zone-1", zone.CPScope)))
+		err := authenticate(incomingCtx("zone-2", generate(zone.CPScope)))
 
 		Expect(err).To(MatchError(status.Error(codes.PermissionDenied, `token is signed for "zone-1" zone, but connected CP advertised as "zone-2"`)))
 	})
 
 	DescribeTable("should reject a token without cp scope",
 		func(scope []string) {
-			err := authenticate(incomingCtx("zone-1", generate("zone-1", scope...)))
+			err := authenticate(incomingCtx("zone-1", generate(scope...)))
 
 			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 			Expect(err).To(MatchError(ContainSubstring("cp is out of token's scope")))
@@ -134,7 +134,7 @@ var _ = Describe("Zone Token authentication", func() {
 	})
 
 	It("should reject a request with many tokens", func() {
-		token := generate("zone-1", zone.CPScope)
+		token := generate(zone.CPScope)
 
 		err := authenticate(incomingCtx("zone-1", token, token))
 

@@ -46,10 +46,10 @@ var _ = Describe("GRPCRouteReconciler", func() {
 		}
 	}
 
-	newGRPCRoute := func(namespace, name string, parentRefs ...gatewayapi.ParentReference) *gatewayapi.GRPCRoute {
+	newGRPCRoute := func(name string, parentRefs ...gatewayapi.ParentReference) *gatewayapi.GRPCRoute {
 		return &gatewayapi.GRPCRoute{
 			Name:      name,
-			Namespace: namespace,
+			Namespace: "kuma-demo",
 			Spec: gatewayapi.GRPCRouteSpec{
 				ParentRefs: parentRefs,
 				Rules: []gatewayapi.GRPCRouteRule{{
@@ -103,7 +103,7 @@ var _ = Describe("GRPCRouteReconciler", func() {
 	})
 
 	It("generates a MeshHTTPRoute and reports Accepted and ResolvedRefs on its parent", func() {
-		route := newGRPCRoute("kuma-demo", "my-route", newServiceParentRef("backend"))
+		route := newGRPCRoute("my-route", newServiceParentRef("backend"))
 		client := newClient(service, route)
 		grpcReconciler.Client = client
 
@@ -127,7 +127,7 @@ var _ = Describe("GRPCRouteReconciler", func() {
 	})
 
 	It("reports a missing parent service and unresolved backend refs in status", func() {
-		route := newGRPCRoute("kuma-demo", "missing-parent", newServiceParentRef("missing-parent"))
+		route := newGRPCRoute("missing-parent", newServiceParentRef("missing-parent"))
 		client := newClient(route)
 		grpcReconciler.Client = client
 
@@ -148,7 +148,7 @@ var _ = Describe("GRPCRouteReconciler", func() {
 	})
 
 	It("reports unsupported extension filters and removes generated routes", func() {
-		route := newGRPCRoute("kuma-demo", "extension-filter", newServiceParentRef("backend"))
+		route := newGRPCRoute("extension-filter", newServiceParentRef("backend"))
 		extensionGroup := gatewayapi.Group("example.com")
 		extensionKind := gatewayapi.Kind("AuthFilter")
 		route.Spec.Rules[0].Filters = []gatewayapi.GRPCRouteFilter{{
@@ -207,7 +207,7 @@ var _ = Describe("GRPCRouteReconciler", func() {
 				}},
 			},
 		}
-		grpcRoute := newGRPCRoute("kuma-demo", "shared", parentRef)
+		grpcRoute := newGRPCRoute("shared", parentRef)
 
 		client := newClient(service, httpRoute, grpcRoute)
 		httpReconciler.Client = client

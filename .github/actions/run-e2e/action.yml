@@ -2,6 +2,7 @@ name: Run E2E
 description: |
   Build and run E2E tests for a specific configuration.
   Required env vars from caller: DOCKERHUB_PULL_CREDENTIAL (optional, for Docker Hub rate limit avoidance)
+  Optional env vars from caller: see .github/actions/dockerhub-mirror-login
 inputs:
   k8s_version:
     required: true
@@ -21,17 +22,18 @@ runs:
   using: composite
   steps:
     - name: "Free up disk space for the Runner"
-      uses: endersonmenezes/free-disk-space@8ffcdf1b35c974f0b10496711e9a22bcb0ff3790 # v4.0.2
+      uses: endersonmenezes/free-disk-space@4516616667e257a13e9a7738695253958f4bb4c6 # v4.1.1
       with:
         remove_android: true
         remove_dotnet: true
         remove_haskell: true
-    - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+    - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       with:
-        version: 2026.11.9
+        version: 2026.12.0
       env:
         GITHUB_TOKEN: ${{ github.token }}
         MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
+    - uses: ./.github/actions/dockerhub-mirror-login
     - run: make build
       shell: bash
     - run: make -j build/distributions

@@ -38,14 +38,14 @@ var _ = Describe("Workload Label Validator", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
-	createMeshIdentity := func(name, mesh string, selector map[string]string, spiffePath *string) {
+	createMeshIdentity := func(name string, selector map[string]string, spiffePath *string) {
 		var spiffeID *meshidentity_api.SpiffeID
 		if spiffePath != nil {
 			spiffeID = &meshidentity_api.SpiffeID{Path: spiffePath}
 		}
 
 		mi := &meshidentity_api.MeshIdentityResource{
-			Meta: &test_model.ResourceMeta{Name: name, Mesh: mesh},
+			Meta: &test_model.ResourceMeta{Name: name, Mesh: core_model.DefaultMesh},
 			Spec: &meshidentity_api.MeshIdentity{
 				Selector: &meshidentity_api.Selector{
 					Dataplane: &common_api.LabelSelector{MatchLabels: &selector},
@@ -53,7 +53,7 @@ var _ = Describe("Workload Label Validator", func() {
 				SpiffeID: spiffeID,
 			},
 		}
-		err := resManager.Create(context.Background(), mi, core_store.CreateByKey(name, mesh))
+		err := resManager.Create(context.Background(), mi, core_store.CreateByKey(name, core_model.DefaultMesh))
 		Expect(err).ToNot(HaveOccurred())
 	}
 
@@ -112,7 +112,7 @@ var _ = Describe("Workload Label Validator", func() {
 		},
 		Entry("should allow connection when dataplane has workload label", testCase{
 			meshIdentities: func() {
-				createMeshIdentity("mi-with-workload-label", "default",
+				createMeshIdentity("mi-with-workload-label",
 					map[string]string{"kuma.io/display-name": "web"},
 					pointer.To(`/workload/{{ label "kuma.io/workload" }}`))
 			},
@@ -122,7 +122,7 @@ var _ = Describe("Workload Label Validator", func() {
 		}),
 		Entry("should deny connection when dataplane is missing workload label", testCase{
 			meshIdentities: func() {
-				createMeshIdentity("mi-with-workload-label", "default",
+				createMeshIdentity("mi-with-workload-label",
 					map[string]string{"kuma.io/display-name": "web"},
 					pointer.To(`/workload/{{ label "kuma.io/workload" }}`))
 			},
@@ -133,7 +133,7 @@ var _ = Describe("Workload Label Validator", func() {
 		}),
 		Entry("should allow connection when MeshIdentity does not use workload label", testCase{
 			meshIdentities: func() {
-				createMeshIdentity("mi-without-workload-label", "default",
+				createMeshIdentity("mi-without-workload-label",
 					map[string]string{"kuma.io/display-name": "backend"},
 					pointer.To(`/ns/{{ .Namespace }}/sa/{{ .ServiceAccount }}`))
 			},
@@ -149,7 +149,7 @@ var _ = Describe("Workload Label Validator", func() {
 		}),
 		Entry("should allow connection when MeshIdentity has nil SpiffeID", testCase{
 			meshIdentities: func() {
-				createMeshIdentity("mi-nil-spiffeid", "default",
+				createMeshIdentity("mi-nil-spiffeid",
 					map[string]string{"kuma.io/display-name": "test"}, nil)
 			},
 			dataplaneService: "test",
@@ -158,7 +158,7 @@ var _ = Describe("Workload Label Validator", func() {
 		}),
 		Entry("should allow connection when MeshIdentity has empty path", testCase{
 			meshIdentities: func() {
-				createMeshIdentity("mi-empty-path", "default",
+				createMeshIdentity("mi-empty-path",
 					map[string]string{"kuma.io/display-name": "empty"},
 					pointer.To(""))
 			},
@@ -168,7 +168,7 @@ var _ = Describe("Workload Label Validator", func() {
 		}),
 		Entry("should handle whitespace variations in workload label template", testCase{
 			meshIdentities: func() {
-				createMeshIdentity("mi-whitespace", "default",
+				createMeshIdentity("mi-whitespace",
 					map[string]string{"kuma.io/display-name": "whitespace-test"},
 					pointer.To(`/workload/{{  label  "kuma.io/workload"  }}`))
 			},
@@ -181,11 +181,11 @@ var _ = Describe("Workload Label Validator", func() {
 
 	Context("with multiple MeshIdentities", func() {
 		BeforeEach(func() {
-			createMeshIdentity("mi-less-specific", "default",
+			createMeshIdentity("mi-less-specific",
 				map[string]string{"kuma.io/display-name": "api"},
 				pointer.To(`/service/{{ label "kuma.io/display-name" }}`))
 
-			createMeshIdentity("mi-more-specific", "default",
+			createMeshIdentity("mi-more-specific",
 				map[string]string{"kuma.io/display-name": "api", "version": "v2"},
 				pointer.To(`/workload/{{ label "kuma.io/workload" }}`))
 		})
@@ -212,7 +212,7 @@ var _ = Describe("Workload Label Validator", func() {
 		It("should deny connection when MeshIdentity has no path and dataplane has no workload label", func() {
 			universalValidator := NewWorkloadLabelValidator(resManager, "zone-1", config_core.UniversalEnvironment)
 
-			createMeshIdentity("mi-default", "default",
+			createMeshIdentity("mi-default",
 				map[string]string{"kuma.io/display-name": "universal-svc"}, nil)
 
 			dp := createDataplane("universal-dp", "default", map[string]string{

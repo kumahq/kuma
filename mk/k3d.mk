@@ -264,6 +264,19 @@ k3d/docker/credentials/setup: $(K3D_REGISTRY_FILE)
 k3d/docker/credentials/cleanup:
 	$(Q)rm -f $(K3D_REGISTRY_FILE)
 
+K3D_NODE_IMAGES ?= $(K3S_IMAGE) registry:2
+
+.PHONY: k3d/docker/images/pull
+k3d/docker/images/pull:
+ifneq ($(DOCKERHUB_MIRROR),)
+	$(Q)$(foreach image,$(K3D_NODE_IMAGES),\
+	  docker image inspect "$(image)" >/dev/null 2>&1 || { \
+	    docker pull --quiet "$(call _dockerhub_image,$(image))" && \
+	    docker tag "$(call _dockerhub_image,$(image))" "$(image)"; \
+	  } || exit 1; \
+	)
+endif
+
 # --- Cluster lifecycle ---
 
 K3D_CREATE_CLUSTER ?= $(KUMA_DIR)/mk/resources/k3d-create-cluster.sh
@@ -285,6 +298,7 @@ k3d/cluster/stop:
 k3d/cluster/start:
 	$(Q)$(MAKE) k3d/docker/network/create
 	$(Q)$(MAKE) k3d/docker/credentials/setup
+	$(Q)$(MAKE) k3d/docker/images/pull
 	$(Q)$(MAKE) k3d/cluster/create
 	$(Q)$(MAKE) k3d/cluster/wait/api
 	$(Q)$(MAKE) k3d/cluster/cni/setup
