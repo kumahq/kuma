@@ -54,6 +54,7 @@ KUMA_SETTINGS_PREFIX ?=
 PORT_PREFIX := $$(($(patsubst 300-%,300+%-1,$(KIND_CLUSTER_NAME:kuma%=300%))))
 
 K3D_REGISTRY_FILE ?=
+K3D_NODE_IMAGES ?= rancher/k3s:$(CI_K3S_VERSION)
 K3D_CLUSTER_CREATE_OPTS ?= -i rancher/k3s:$(CI_K3S_VERSION) \
 	--k3s-arg '--disable=traefik@server:0' \
 	--k3s-arg '--disable=metrics-server@server:0' \
@@ -152,8 +153,20 @@ k3d/setup-docker-credentials:
 k3d/cleanup-docker-credentials:
 	@rm -f /tmp/.kuma-dev/k3d-registry.yaml
 
+.PHONY: k3d/docker/images/pull
+k3d/docker/images/pull:
+ifneq ($(DOCKERHUB_MIRROR),)
+	@$(foreach image,$(K3D_NODE_IMAGES),\
+	  docker image inspect "$(image)" >/dev/null 2>&1 || { \
+	    docker pull --quiet "$(call _dockerhub_image,$(image))" && \
+	    docker tag "$(call _dockerhub_image,$(image))" "$(image)"; \
+	  } || exit 1; \
+	)
+endif
+
 .PHONY: k3d/start
 k3d/start: ${KIND_KUBECONFIG_DIR} k3d/network/create k3d/setup-docker-credentials
+	@$(MAKE) k3d/docker/images/pull
 	@echo "PORT_PREFIX=$(PORT_PREFIX)"
 	@KUBECONFIG=$(KIND_KUBECONFIG) \
 		$(K3D_BIN) cluster create "$(KIND_CLUSTER_NAME)" $(K3D_CLUSTER_CREATE_OPTS)

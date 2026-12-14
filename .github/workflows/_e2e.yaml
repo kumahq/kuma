@@ -17,9 +17,18 @@ env:
   E2E_PARAM_SIDECAR_CONTAINERS: ${{ fromJSON(inputs.matrix).sidecarContainers }}
   E2E_PARAM_TARGET: ${{ fromJSON(inputs.matrix).target }}
   E2E_PARAM_PARALLELISM: ${{ fromJSON(inputs.matrix).parallelism }}
+  DOCKERHUB_MIRROR: >-
+    ${{ (github.event_name != 'pull_request'
+    || github.event.pull_request.head.repo.full_name == github.repository)
+    && vars.DOCKERHUB_MIRROR || '' }}
+  DOCKERHUB_MIRROR_AWS_ROLE: ${{ vars.DOCKERHUB_MIRROR_AWS_ROLE }}
+  DOCKERHUB_MIRROR_AWS_REGION: ${{ vars.DOCKERHUB_MIRROR_AWS_REGION }}
 jobs:
   e2e:
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     # can't use env vars here
     runs-on: ${{ fromJSON(inputs.runner) }}
     if: ${{ inputs.runner != '' }}
@@ -43,6 +52,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MISE_DISABLE_TOOLS: "golangci-lint,skaffold,aqua:stackrox/kube-linter"
+      - uses: ./.github/actions/dockerhub-mirror-login
       - run: |
           make build
       - run: |

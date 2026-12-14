@@ -40,7 +40,7 @@ kind/start: ${KUBECONFIG_DIR} kind/setup-docker-credentials
 		($(KIND) create cluster \
 			--name "$(KIND_CLUSTER_NAME)" \
 			--config "$(KUMA_DIR)/test/kind/cluster-$(if $(IPV6),ipv6-,)$(KIND_CLUSTER_NAME).yaml" \
-			--image=kindest/node:$(CI_KUBERNETES_VERSION) \
+			--image=$(call _dockerhub_image,kindest/node:$(CI_KUBERNETES_VERSION)) \
 			--kubeconfig $(KIND_KUBECONFIG) \
 			--quiet --wait 120s && \
 		KUBECONFIG=$(KIND_KUBECONFIG) $(KUBECTL) scale deployment --replicas 1 coredns --namespace kube-system && \

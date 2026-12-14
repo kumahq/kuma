@@ -43,6 +43,7 @@ spec:
   containers:
   - name: alpine-evict
     image: alpine
+    imagePullPolicy: IfNotPresent
     args:
     - /bin/ash
     - -c
@@ -55,6 +56,7 @@ spec:
         memory: 64Mi`
 
 		// when faulty pod is applied
+		Expect(kubernetes.Cluster.Install(PreloadDockerHubImages("alpine"))).To(Succeed())
 		Expect(kubernetes.Cluster.Install(YamlK8s(evictionPod))).To(Succeed())
 
 		// when it's evicted
