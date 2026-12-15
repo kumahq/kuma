@@ -69,7 +69,7 @@ The `env` context is not available in `runs-on`, which is why the default label 
 
 ### The e2e jobs
 
-`_test.yaml` runs the same job across architectures, so it cannot read `vars` per leg. `build-test-distribute.yaml` resolves the tiers for both architectures into one `RUNNERS_BY_ARCH` map, and each leg indexes the result by `matrix.arch` and then by size. That path additionally sends `master` to GitHub-hosted runners; the per-job sites above do not.
+`_test.yaml` runs the same job across architectures, so it cannot read `vars` per leg. `build-test-distribute.yaml` resolves the tiers for both architectures into one `RUNNERS_BY_ARCH` map, and each leg indexes the result by `matrix.arch` and then by size. That path additionally sends `master` to GitHub-hosted runners; the per-job sites above do not. Setting `RUNNERS_MASTER_<ARCH>` for either architecture turns that off, and the e2e jobs on `master` then follow the variables like on any other branch.
 
 ## Adding an architecture
 
