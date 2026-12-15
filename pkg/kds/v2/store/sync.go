@@ -359,12 +359,8 @@ func (s *syncResourceStore) retryConflictedUpdates(ctx context.Context, pending 
 	if len(pending) == 0 {
 		return nil, nil
 	}
-<<<<<<< HEAD:pkg/kds/v2/store/sync.go
-	backoff := retry.WithMaxRetries(updateConflictRetries, retry.WithJitterPercent(100, retry.NewConstant(updateConflictBackoff)))
-=======
 	var nackError error
-	backoff := retry.WithMaxRetries(updateConflictRetries, retry.WithFullJitter(retry.NewConstant(updateConflictBackoff)))
->>>>>>> b6cf016a3c (fix(kds): nack upstream updates the store rejects (#19597)):pkg/kds/store/sync.go
+	backoff := retry.WithMaxRetries(updateConflictRetries, retry.WithJitterPercent(100, retry.NewConstant(updateConflictBackoff)))
 	err := retry.Do(ctx, backoff, func(ctx context.Context) error {
 		for _, upd := range pending {
 			log.Info("resource was modified in another place while syncing, retrying with a fresh copy",

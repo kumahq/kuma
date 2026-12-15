@@ -9,12 +9,11 @@ import (
 	kube_core "k8s.io/api/core/v1"
 	kube_apierrs "k8s.io/apimachinery/pkg/api/errors"
 
-	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
-	"github.com/kumahq/kuma/v3/pkg/core/resources/labels"
-	"github.com/kumahq/kuma/v3/pkg/core/resources/store"
-	meshtimeout_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/api/v1alpha1"
-	_ "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtimeout/k8s/v1alpha1"
-	"github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
+	common_api "github.com/kumahq/kuma/v2/api/common/v1alpha1"
+	"github.com/kumahq/kuma/v2/pkg/core/resources/store"
+	meshtimeout_api "github.com/kumahq/kuma/v2/pkg/plugins/policies/meshtimeout/api/v1alpha1"
+	_ "github.com/kumahq/kuma/v2/pkg/plugins/policies/meshtimeout/k8s/v1alpha1"
+	"github.com/kumahq/kuma/v2/pkg/plugins/resources/k8s"
 )
 
 var _ = Describe("KubernetesStore objects the API server rejects", func() {
@@ -31,11 +30,11 @@ var _ = Describe("KubernetesStore objects the API server rejects", func() {
 	// whole sync, so the API server's verdict has to come back as ErrorInvalid.
 	It("should return ErrorInvalid for an update the API server rejects", func() {
 		// given
-		s, err := k8s.NewStore(k8sClient, k8sClientScheme, k8s.NewSimpleConverter(systemNamespace, labels.ControlPlane{}), systemNamespace, false)
+		s, err := k8s.NewStore(k8sClient, k8sClientScheme, k8s.NewSimpleConverter(systemNamespace), systemNamespace, false)
 		Expect(err).ToNot(HaveOccurred())
 		r := meshtimeout_api.NewMeshTimeoutResource()
 		r.Spec = &meshtimeout_api.MeshTimeout{
-			TargetRef: &common_api.TopLevelTargetRef{Kind: common_api.TopLevelTargetRefKindMesh},
+			TargetRef: &common_api.TargetRef{Kind: common_api.Mesh},
 		}
 		Expect(s.Create(context.Background(), r, store.CreateByKey("invalid-update."+systemNamespace, "default"))).To(Succeed())
 

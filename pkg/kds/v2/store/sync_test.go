@@ -28,6 +28,10 @@ import (
 	test_store "github.com/kumahq/kuma/v2/pkg/test/store"
 )
 
+// markerLabel stands in for a spec change: the syncer treats a label change as an
+// update just the same.
+const markerLabel = "test.kuma.io/marker"
+
 var meshBuilder = func(idx int) *mesh.MeshResource {
 	ca := fmt.Sprintf("ca-%d", idx)
 	meshName := fmt.Sprintf("mesh-%d", idx)
@@ -47,6 +51,14 @@ var meshBuilder = func(idx int) *mesh.MeshResource {
 			},
 		},
 	}
+}
+
+// changedMeshBuilder is meshBuilder(idx) the upstream changed, so syncing it
+// against the stored copy is an update rather than a create.
+var changedMeshBuilder = func(idx int) *mesh.MeshResource {
+	m := meshBuilder(idx)
+	m.Meta.(*model2.ResourceMeta).Labels = map[string]string{markerLabel: "changed"}
+	return m
 }
 
 var _ = Describe("SyncResourceStoreDelta", func() {
@@ -437,7 +449,7 @@ var _ = Describe("SyncResourceStoreDelta rejected resources", func() {
 		Expect(upstream.AddItem(meshBuilder(1))).To(Succeed())
 		Expect(upstream.AddItem(changedMeshBuilder(2))).To(Succeed())
 
-		err, nackError := syncer.Sync(context.Background(), kds_client.UpstreamResponse{
+		err, nackError := syncer.Sync(context.Background(), client_v2.UpstreamResponse{
 			Type:           upstream.GetItemType(),
 			AddedResources: upstream,
 		})
