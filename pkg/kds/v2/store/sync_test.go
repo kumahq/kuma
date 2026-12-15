@@ -342,6 +342,13 @@ func (r *rejectingStore) Create(ctx context.Context, res model.Resource, fs ...s
 	return r.ResourceStore.Create(ctx, res, fs...)
 }
 
+func (r *rejectingStore) Update(ctx context.Context, res model.Resource, fs ...store.UpdateOptionsFunc) error {
+	if res.GetMeta().GetName() == r.rejectName {
+		return r.rejectErr
+	}
+	return r.ResourceStore.Update(ctx, res, fs...)
+}
+
 var _ = Describe("SyncResourceStoreDelta rejected resources", func() {
 	var syncer sync_store.ResourceSyncer
 	var resourceStore *rejectingStore
@@ -417,6 +424,35 @@ var _ = Describe("SyncResourceStoreDelta rejected resources", func() {
 		Expect(resourceStore.Get(context.Background(), updated, store.GetByKey("mesh-3", model.NoMesh))).To(Succeed())
 		Expect(updated.Spec.SkipCreatingInitialPolicies).To(ConsistOf("policy-changed"))
 	})
+
+	It("should NACK a rejected update and apply the rest of the batch", func() {
+		// given a resource the store accepted before, whose new version it rejects,
+		// like an upstream on an older version sending what this version's
+		// validation refuses
+		rejected := meshBuilder(2)
+		Expect(resourceStore.ResourceStore.Create(context.Background(), rejected, store.CreateBy(model.MetaToResourceKey(rejected.GetMeta())))).To(Succeed())
+
+		// when the upstream changes it next to a new resource
+		upstream := &mesh.MeshResourceList{}
+		Expect(upstream.AddItem(meshBuilder(1))).To(Succeed())
+		Expect(upstream.AddItem(changedMeshBuilder(2))).To(Succeed())
+
+		err, nackError := syncer.Sync(context.Background(), kds_client.UpstreamResponse{
+			Type:           upstream.GetItemType(),
+			AddedResources: upstream,
+		})
+
+		// then the stream survives and the user gets a NACK
+		Expect(err).ToNot(HaveOccurred())
+		Expect(util.IsUserError(nackError)).To(BeTrue())
+		Expect(nackError).To(MatchError(ContainSubstring("limit reached")))
+
+		// and the new resource was created while the rejected one kept its old version
+		Expect(resourceStore.Get(context.Background(), mesh.NewMeshResource(), store.GetByKey("mesh-1", model.NoMesh))).To(Succeed())
+		stored := mesh.NewMeshResource()
+		Expect(resourceStore.Get(context.Background(), stored, store.GetByKey("mesh-2", model.NoMesh))).To(Succeed())
+		Expect(stored.GetMeta().GetLabels()).ToNot(HaveKeyWithValue(markerLabel, "changed"))
+	})
 })
 
 // conflictingStore simulates another writer winning the race on the first
@@ -429,6 +465,9 @@ type conflictingStore struct {
 	// mutate changes the record the winning writer leaves behind, on top of the
 	// version bump.
 	mutate func(model.Resource)
+	// rejectRetry is returned instead of applying the update once the conflicts
+	// are used up, like a store that refuses the rebased version.
+	rejectRetry error
 }
 
 func (c *conflictingStore) Update(ctx context.Context, r model.Resource, fs ...store.UpdateOptionsFunc) error {
@@ -449,6 +488,9 @@ func (c *conflictingStore) Update(ctx context.Context, r model.Resource, fs ...s
 			return err
 		}
 		return store.ErrorResourceConflict(r.Descriptor().Name, key.Name, key.Mesh)
+	}
+	if c.rejectRetry != nil {
+		return c.rejectRetry
 	}
 	return c.ResourceStore.Update(ctx, r, fs...)
 }
@@ -502,6 +544,19 @@ var _ = Describe("SyncResourceStoreDelta write conflicts", func() {
 		// create, then the concurrent writer, then the retried sync: without a
 		// rebase on the fresh copy the retry would carry version 1 and conflict again
 		Expect(actual.GetMeta().GetVersion()).To(Equal("3"))
+	})
+
+	It("should NACK an update the store rejects on retry", func() {
+		resourceStore.conflicts = 1
+		resourceStore.rejectRetry = store.ErrorInvalid("limit reached")
+
+		err, nackError := syncChangedMesh()
+
+		// then the stream survives and the user gets a NACK
+		Expect(err).ToNot(HaveOccurred())
+		Expect(util.IsUserError(nackError)).To(BeTrue())
+		Expect(nackError).To(MatchError(ContainSubstring("limit reached")))
+		Expect(resourceStore.updates).To(Equal(2))
 	})
 
 	It("should give up once the retries are exhausted and return the error", func() {

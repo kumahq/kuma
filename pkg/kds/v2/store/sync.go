@@ -317,6 +317,14 @@ func (s *syncResourceStore) Sync(syncCtx context.Context, upstreamResponse clien
 			// we set ModificationTime when we add to downstream store. This time is almost the same with ModificationTime
 			// from upstream store, because we update downstream only when resource have changed in upstream
 			if err := s.resourceStore.Update(ctx, upd.r, append(upd.opts, store.ModifiedAt(time.Now()))...); err != nil {
+				if store.IsInvalid(err) {
+					// Same as a rejected create: an upstream running an older version can
+					// send a resource that this version's validation refuses, and replaying
+					// it can never succeed, so NACK it and keep the rest of the batch.
+					log.Info("upstream resource update rejected by the store, sending NACK", "name", upd.r.GetMeta().GetName(), "mesh", upd.r.GetMeta().GetMesh(), "err", err)
+					nackError = std_errors.Join(util.ErrUserNack, nackError, err)
+					continue
+				}
 				if !store.IsConflict(err) {
 					return err
 				}
@@ -331,7 +339,11 @@ func (s *syncResourceStore) Sync(syncCtx context.Context, upstreamResponse clien
 	if err != nil {
 		return err, nackError
 	}
-	return s.retryConflictedUpdates(ctx, conflicted, opts, log), nackError
+	retryErr, retryNack := s.retryConflictedUpdates(ctx, conflicted, opts, log)
+	if retryNack != nil {
+		nackError = std_errors.Join(util.ErrUserNack, nackError, retryNack)
+	}
+	return retryErr, nackError
 }
 
 // retryConflictedUpdates reapplies updates that lost a write conflict, rebased on a
@@ -341,12 +353,18 @@ func (s *syncResourceStore) Sync(syncCtx context.Context, upstreamResponse clien
 // is no longer all-or-nothing, which is fine for a convergent reconciliation of a
 // single type, and the Kubernetes store has no transactions anyway. Exhausting the
 // retries returns the error and forces a resync; skipping would drift silently,
-// since delta xDS marks the resource delivered on send.
-func (s *syncResourceStore) retryConflictedUpdates(ctx context.Context, pending []OnUpdate, opts *SyncOption, log logr.Logger) error {
+// since delta xDS marks the resource delivered on send. An update the store
+// rejects as invalid is dropped and returned as the second error, to be NACKed.
+func (s *syncResourceStore) retryConflictedUpdates(ctx context.Context, pending []OnUpdate, opts *SyncOption, log logr.Logger) (error, error) {
 	if len(pending) == 0 {
-		return nil
+		return nil, nil
 	}
+<<<<<<< HEAD:pkg/kds/v2/store/sync.go
 	backoff := retry.WithMaxRetries(updateConflictRetries, retry.WithJitterPercent(100, retry.NewConstant(updateConflictBackoff)))
+=======
+	var nackError error
+	backoff := retry.WithMaxRetries(updateConflictRetries, retry.WithFullJitter(retry.NewConstant(updateConflictBackoff)))
+>>>>>>> b6cf016a3c (fix(kds): nack upstream updates the store rejects (#19597)):pkg/kds/store/sync.go
 	err := retry.Do(ctx, backoff, func(ctx context.Context) error {
 		for _, upd := range pending {
 			log.Info("resource was modified in another place while syncing, retrying with a fresh copy",
@@ -360,6 +378,11 @@ func (s *syncResourceStore) retryConflictedUpdates(ctx context.Context, pending 
 		if err := store.InTx(ctx, s.transactions, func(ctx context.Context) error {
 			for _, upd := range pending {
 				if err := s.resourceStore.Update(ctx, upd.r, append(upd.opts, store.ModifiedAt(time.Now()))...); err != nil {
+					if store.IsInvalid(err) {
+						log.Info("upstream resource update rejected by the store, sending NACK", "name", upd.r.GetMeta().GetName(), "mesh", upd.r.GetMeta().GetMesh(), "err", err)
+						nackError = std_errors.Join(nackError, err)
+						continue
+					}
 					if !store.IsConflict(err) {
 						return err
 					}
@@ -381,7 +404,7 @@ func (s *syncResourceStore) retryConflictedUpdates(ctx context.Context, pending 
 		log.Info("gave up syncing a resource that keeps being modified in another place, forcing a resync",
 			"name", pending[0].r.GetMeta().GetName(), "mesh", pending[0].r.GetMeta().GetMesh())
 	}
-	return err
+	return err, nackError
 }
 
 // refreshForUpdate re-reads the downstream copy and rebases the pending upstream

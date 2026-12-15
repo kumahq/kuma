@@ -125,6 +125,11 @@ func (s *KubernetesStore) Update(ctx context.Context, r core_model.Resource, fs 
 		if kube_apierrs.IsConflict(err) {
 			return store.ErrorResourceConflict(r.Descriptor().Name, r.GetMeta().GetName(), r.GetMeta().GetMesh())
 		}
+		// Same as in Create: the API server, or the validating webhook it calls,
+		// rejected the object itself, so the same bytes fail every time.
+		if kube_apierrs.IsInvalid(err) {
+			return store.ErrorInvalid(err.Error())
+		}
 		return errors.Wrap(err, "failed to update k8s resource")
 	}
 	err = s.Converter.ToCoreResource(obj, r)
