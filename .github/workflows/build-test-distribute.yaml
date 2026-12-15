@@ -132,7 +132,8 @@ jobs:
       FULL_MATRIX: ${{ env.FULL_MATRIX }}
       # Per-arch lookup, each side independent. See .github/workflows/README.md.
       #   1. fork PR                            -> free GitHub-hosted runners (security)
-      #   2. master (push, or PR targeting it)  -> free GitHub-hosted runners
+      #   2. master (push, or PR targeting it)  -> free GitHub-hosted runners, unless a
+      #      vars.RUNNERS_MASTER_<ARCH> is set
       #   3. vars.RUNNERS_PR_<ARCH>             -> pull_request runs, per-arch
       #   4. vars.RUNNERS_MASTER_<ARCH>    -> per-branch + per-arch override
       #   5. vars.RUNNERS_<ARCH>                -> global per-arch override
@@ -146,7 +147,8 @@ jobs:
       RUNNERS_BY_ARCH: >-
         ${{ ((github.event_name == 'pull_request'
         && github.event.pull_request.head.repo.full_name != github.repository)
-        || (github.base_ref || github.ref_name) == 'master')
+        || ((github.base_ref || github.ref_name) == 'master'
+        && !vars.RUNNERS_MASTER_AMD64 && !vars.RUNNERS_MASTER_ARM64))
         && '{"amd64":{"lg":["ubuntu-24.04"]},"arm64":{"lg":["ubuntu-24.04-arm"]}}'
         || format('{{"amd64":{0},"arm64":{1}}}',
         (github.event_name == 'pull_request' && vars.RUNNERS_PR_AMD64)
