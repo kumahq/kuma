@@ -8,6 +8,13 @@ does not have any particular instructions.
 
 ## Upgrade to `3.1.x`
 
+### A zone NACKs an upstream update it can't store
+
+When a zone control plane can't store an update from the global, for example because this version's validation rejects a policy the global still sends, it now NACKs that one resource and applies the rest of the batch.
+Before, the same update failed the sync of the whole resource type until the resource was fixed upstream.
+Creates already behaved this way; updates now do too, in the retry after a write conflict as well.
+An older zone keeps failing the sync, so avoid leaving zones on the previous version for long.
+
 ### Universal sidecars connect to the control plane over TLS 1.3
 
 On Universal, the sidecar's connection to the control plane (ADS) now allows TLS 1.3 instead of capping it at TLS 1.2, so it negotiates TLS 1.3 with post-quantum key exchange.
