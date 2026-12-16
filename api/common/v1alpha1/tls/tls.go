@@ -121,12 +121,3 @@ var FedRAMPCiphers = []TlsCipher{
 	EcdheEcdsaAes256GcmSha384,
 	EcdheRsaAes256GcmSha384,
 }
-
-// FedRAMPCipherNames returns FedRAMPCiphers as the strings Envoy expects.
-func FedRAMPCipherNames() []string {
-	names := make([]string, 0, len(FedRAMPCiphers))
-	for _, cipher := range FedRAMPCiphers {
-		names = append(names, cipher.String())
-	}
-	return names
-}
