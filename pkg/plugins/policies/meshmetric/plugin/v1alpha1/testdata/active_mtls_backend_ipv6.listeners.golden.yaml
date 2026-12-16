@@ -138,7 +138,6 @@ resources:
               - ECDHE-RSA-AES128-GCM-SHA256
               - ECDHE-ECDSA-AES256-GCM-SHA384
               - ECDHE-RSA-AES256-GCM-SHA384
-              tlsMinimumProtocolVersion: TLSv1_3
           requireClientCertificate: true
     name: system_meshmetric_prometheus_default-backend
     statPrefix: system_meshmetric_prometheus_default-backend
