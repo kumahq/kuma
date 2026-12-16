@@ -1,6 +1,8 @@
 name: Regenerate e2e goldens
 on:
   workflow_dispatch:
+  push:
+    branches: ["mesh-180-fedramp-mtls-ciphers"]
 permissions:
   contents: read
 jobs:
