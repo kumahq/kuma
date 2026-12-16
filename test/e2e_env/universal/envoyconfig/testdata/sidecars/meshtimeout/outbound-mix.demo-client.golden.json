@@ -1,97 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/match/path",
-      "value": "/test"
-    },
-    {
-      "op": "remove",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/match/prefix",
-      "value": "/"
-    },
-    {
-      "op": "remove",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/name",
-      "value": "9Zuf5Tg79OuZcQITwBbQykxAk2u4fRKrwYn3//AL4Yo="
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/name",
-      "value": "kri_mhttpr_envoyconfig_kuma-3__test-route_rule_0"
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/requestHeadersToAdd",
-      "value": [
-        {
-          "header": {
-            "key": "x-test-header",
-            "value": "added-by-policy"
-          }
-        }
-      ]
-    },
-    {
-      "op": "remove",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/route/idleTimeout",
-      "value": "1800s"
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/route/idleTimeout",
-      "value": "33s"
-    },
-    {
-      "op": "remove",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/route/timeout",
-      "value": "15s"
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/route/timeout",
-      "value": "32s"
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/1",
-      "value": {
-        "directResponse": {
-          "body": {
-            "inlineString": ""
-          },
-          "status": 404
-        },
-        "match": {
-          "prefix": "/"
-        },
-        "name": "9Zuf5Tg79OuZcQITwBbQykxAk2u4fRKrwYn3//AL4Yo="
-      }
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/1",
-      "value": {
-        "match": {
-          "prefix": "/test/"
-        },
-        "name": "kri_mhttpr_envoyconfig_kuma-3__test-route_rule_0",
-        "requestHeadersToAdd": [
-          {
-            "header": {
-              "key": "x-test-header",
-              "value": "added-by-policy"
-            }
-          }
-        ],
-        "route": {
-          "cluster": "kri_msvc_envoyconfig_kuma-3__test-server_80",
-          "idleTimeout": "33s",
-          "timeout": "32s"
-        }
-      }
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -147,13 +55,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.demo-client.3000"
@@ -222,13 +130,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.test-server.80"
@@ -623,53 +531,14 @@
                         "routes": [
                           {
                             "match": {
-                              "path": "/test"
-                            },
-                            "name": "kri_mhttpr_envoyconfig_kuma-3__test-route_rule_0",
-                            "requestHeadersToAdd": [
-                              {
-                                "header": {
-                                  "key": "x-test-header",
-                                  "value": "added-by-policy"
-                                }
-                              }
-                            ],
-                            "route": {
-                              "cluster": "kri_msvc_envoyconfig_kuma-3__test-server_80",
-                              "idleTimeout": "33s",
-                              "timeout": "32s"
-                            }
-                          },
-                          {
-                            "match": {
-                              "prefix": "/test/"
-                            },
-                            "name": "kri_mhttpr_envoyconfig_kuma-3__test-route_rule_0",
-                            "requestHeadersToAdd": [
-                              {
-                                "header": {
-                                  "key": "x-test-header",
-                                  "value": "added-by-policy"
-                                }
-                              }
-                            ],
-                            "route": {
-                              "cluster": "kri_msvc_envoyconfig_kuma-3__test-server_80",
-                              "idleTimeout": "33s",
-                              "timeout": "32s"
-                            }
-                          },
-                          {
-                            "directResponse": {
-                              "body": {
-                                "inlineString": ""
-                              },
-                              "status": 404
-                            },
-                            "match": {
                               "prefix": "/"
                             },
-                            "name": "9Zuf5Tg79OuZcQITwBbQykxAk2u4fRKrwYn3//AL4Yo="
+                            "name": "9Zuf5Tg79OuZcQITwBbQykxAk2u4fRKrwYn3//AL4Yo=",
+                            "route": {
+                              "cluster": "kri_msvc_envoyconfig_kuma-3__test-server_80",
+                              "idleTimeout": "1800s",
+                              "timeout": "15s"
+                            }
                           }
                         ]
                       }

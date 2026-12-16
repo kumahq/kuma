@@ -1,166 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/filters/0/typedConfig/httpFilters/1",
-      "value": {
-        "name": "kri_mfi_envoyconfig_kuma-3__mfi-1_",
-        "typedConfig": {
-          "@type": "type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher",
-          "extensionConfig": {
-            "name": "envoy.filters.http.fault",
-            "typedConfig": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault",
-              "delay": {
-                "fixedDelay": "5s",
-                "percentage": {
-                  "numerator": 5
-                }
-              }
-            }
-          },
-          "xdsMatcher": {
-            "matcherList": {
-              "matchers": [
-                {
-                  "onMatch": {
-                    "action": {
-                      "name": "skip",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter"
-                      }
-                    }
-                  },
-                  "predicate": {
-                    "notMatcher": {
-                      "singlePredicate": {
-                        "input": {
-                          "name": "envoy.matching.inputs.uri_san",
-                          "typedConfig": {
-                            "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.ssl.v3.UriSanInput"
-                          }
-                        },
-                        "valueMatch": {
-                          "prefix": "spiffe://default.default.mesh.local"
-                        }
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/filters/0/typedConfig/httpFilters/1",
-      "value": {
-        "name": "kri_mfi_envoyconfig_kuma-3__mfi-1_",
-        "typedConfig": {
-          "@type": "type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher",
-          "extensionConfig": {
-            "name": "envoy.filters.http.fault",
-            "typedConfig": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault",
-              "abort": {
-                "httpStatus": 500,
-                "percentage": {
-                  "numerator": 10
-                }
-              }
-            }
-          },
-          "xdsMatcher": {
-            "matcherList": {
-              "matchers": [
-                {
-                  "onMatch": {
-                    "action": {
-                      "name": "skip",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter"
-                      }
-                    }
-                  },
-                  "predicate": {
-                    "notMatcher": {
-                      "singlePredicate": {
-                        "input": {
-                          "name": "envoy.matching.inputs.uri_san",
-                          "typedConfig": {
-                            "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.ssl.v3.UriSanInput"
-                          }
-                        },
-                        "valueMatch": {
-                          "prefix": "spiffe://default.default.mesh.local"
-                        }
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/filters/0/typedConfig/httpFilters/1",
-      "value": {
-        "name": "kri_mfi_envoyconfig_kuma-3__mfi-1_",
-        "typedConfig": {
-          "@type": "type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher",
-          "extensionConfig": {
-            "name": "envoy.filters.http.fault",
-            "typedConfig": {
-              "@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault",
-              "abort": {
-                "httpStatus": 500,
-                "percentage": {
-                  "denominator": "TEN_THOUSAND",
-                  "numerator": 250
-                }
-              }
-            }
-          },
-          "xdsMatcher": {
-            "matcherList": {
-              "matchers": [
-                {
-                  "onMatch": {
-                    "action": {
-                      "name": "skip",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter"
-                      }
-                    }
-                  },
-                  "predicate": {
-                    "notMatcher": {
-                      "singlePredicate": {
-                        "input": {
-                          "name": "envoy.matching.inputs.uri_san",
-                          "typedConfig": {
-                            "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.ssl.v3.UriSanInput"
-                          }
-                        },
-                        "valueMatch": {
-                          "prefix": "spiffe://default.default.mesh.local"
-                        }
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -216,13 +55,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.demo-client.3000"
@@ -291,13 +130,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.test-server.80"
@@ -695,14 +534,6 @@
                   "requestHeadersTimeout": "0s",
                   "routeConfig": {
                     "name": "kri_msvc_envoyconfig_kuma-3__test-server_80",
-                    "requestHeadersToAdd": [
-                      {
-                        "header": {
-                          "key": "x-kuma-tags",
-                          "value": "&instance=1&&kuma.io/display-name=test-server&&kuma.io/env=universal&&kuma.io/mesh=envoyconfig&&kuma.io/origin=zone&&kuma.io/workload=test-server&&kuma.io/zone=kuma-3&&service=test-server&&team=server-owners&&version=v1&"
-                        }
-                      }
-                    ],
                     "validateClusters": false,
                     "virtualHosts": [
                       {
@@ -806,154 +637,6 @@
                                 "name": "default"
                               }
                             }
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "name": "kri_mfi_envoyconfig_kuma-3__mfi-1_",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher",
-                        "extensionConfig": {
-                          "name": "envoy.filters.http.fault",
-                          "typedConfig": {
-                            "@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault",
-                            "abort": {
-                              "httpStatus": 500,
-                              "percentage": {
-                                "denominator": "TEN_THOUSAND",
-                                "numerator": 250
-                              }
-                            }
-                          }
-                        },
-                        "xdsMatcher": {
-                          "matcherList": {
-                            "matchers": [
-                              {
-                                "onMatch": {
-                                  "action": {
-                                    "name": "skip",
-                                    "typedConfig": {
-                                      "@type": "type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter"
-                                    }
-                                  }
-                                },
-                                "predicate": {
-                                  "notMatcher": {
-                                    "singlePredicate": {
-                                      "input": {
-                                        "name": "envoy.matching.inputs.uri_san",
-                                        "typedConfig": {
-                                          "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.ssl.v3.UriSanInput"
-                                        }
-                                      },
-                                      "valueMatch": {
-                                        "prefix": "spiffe://default.default.mesh.local"
-                                      }
-                                    }
-                                  }
-                                }
-                              }
-                            ]
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "name": "kri_mfi_envoyconfig_kuma-3__mfi-1_",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher",
-                        "extensionConfig": {
-                          "name": "envoy.filters.http.fault",
-                          "typedConfig": {
-                            "@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault",
-                            "abort": {
-                              "httpStatus": 500,
-                              "percentage": {
-                                "numerator": 10
-                              }
-                            }
-                          }
-                        },
-                        "xdsMatcher": {
-                          "matcherList": {
-                            "matchers": [
-                              {
-                                "onMatch": {
-                                  "action": {
-                                    "name": "skip",
-                                    "typedConfig": {
-                                      "@type": "type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter"
-                                    }
-                                  }
-                                },
-                                "predicate": {
-                                  "notMatcher": {
-                                    "singlePredicate": {
-                                      "input": {
-                                        "name": "envoy.matching.inputs.uri_san",
-                                        "typedConfig": {
-                                          "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.ssl.v3.UriSanInput"
-                                        }
-                                      },
-                                      "valueMatch": {
-                                        "prefix": "spiffe://default.default.mesh.local"
-                                      }
-                                    }
-                                  }
-                                }
-                              }
-                            ]
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "name": "kri_mfi_envoyconfig_kuma-3__mfi-1_",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.common.matching.v3.ExtensionWithMatcher",
-                        "extensionConfig": {
-                          "name": "envoy.filters.http.fault",
-                          "typedConfig": {
-                            "@type": "type.googleapis.com/envoy.extensions.filters.http.fault.v3.HTTPFault",
-                            "delay": {
-                              "fixedDelay": "5s",
-                              "percentage": {
-                                "numerator": 5
-                              }
-                            }
-                          }
-                        },
-                        "xdsMatcher": {
-                          "matcherList": {
-                            "matchers": [
-                              {
-                                "onMatch": {
-                                  "action": {
-                                    "name": "skip",
-                                    "typedConfig": {
-                                      "@type": "type.googleapis.com/envoy.extensions.filters.common.matcher.action.v3.SkipFilter"
-                                    }
-                                  }
-                                },
-                                "predicate": {
-                                  "notMatcher": {
-                                    "singlePredicate": {
-                                      "input": {
-                                        "name": "envoy.matching.inputs.uri_san",
-                                        "typedConfig": {
-                                          "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.ssl.v3.UriSanInput"
-                                        }
-                                      },
-                                      "valueMatch": {
-                                        "prefix": "spiffe://default.default.mesh.local"
-                                      }
-                                    }
-                                  }
-                                }
-                              }
-                            ]
                           }
                         }
                       }

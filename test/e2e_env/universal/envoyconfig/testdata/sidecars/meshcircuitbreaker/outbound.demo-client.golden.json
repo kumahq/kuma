@@ -1,41 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/commonLbConfig",
-      "value": {
-        "healthyPanicThreshold": {
-          "value": 20
-        }
-      }
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/outlierDetection",
-      "value": {
-        "baseEjectionTime": "30s",
-        "consecutive5xx": 10,
-        "consecutiveGatewayFailure": 10,
-        "consecutiveLocalOriginFailure": 10,
-        "enforcingConsecutive5xx": 100,
-        "enforcingConsecutiveGatewayFailure": 100,
-        "enforcingConsecutiveLocalOriginFailure": 100,
-        "enforcingFailurePercentage": 100,
-        "enforcingFailurePercentageLocalOrigin": 100,
-        "enforcingLocalOriginSuccessRate": 100,
-        "enforcingSuccessRate": 100,
-        "failurePercentageMinimumHosts": 5,
-        "failurePercentageRequestVolume": 10,
-        "failurePercentageThreshold": 85,
-        "interval": "5s",
-        "maxEjectionPercent": 20,
-        "splitExternalLocalOriginErrors": true,
-        "successRateMinimumHosts": 5,
-        "successRateRequestVolume": 10,
-        "successRateStdevFactor": 1900000
-      }
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -91,13 +55,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.demo-client.3000"
@@ -121,11 +85,6 @@
             }
           ]
         },
-        "commonLbConfig": {
-          "healthyPanicThreshold": {
-            "value": 20
-          }
-        },
         "connectTimeout": "5s",
         "edsClusterConfig": {
           "edsConfig": {
@@ -134,28 +93,6 @@
           }
         },
         "name": "kri_msvc_envoyconfig_kuma-3__test-server_80",
-        "outlierDetection": {
-          "baseEjectionTime": "30s",
-          "consecutive5xx": 10,
-          "consecutiveGatewayFailure": 10,
-          "consecutiveLocalOriginFailure": 10,
-          "enforcingConsecutive5xx": 100,
-          "enforcingConsecutiveGatewayFailure": 100,
-          "enforcingConsecutiveLocalOriginFailure": 100,
-          "enforcingFailurePercentage": 100,
-          "enforcingFailurePercentageLocalOrigin": 100,
-          "enforcingLocalOriginSuccessRate": 100,
-          "enforcingSuccessRate": 100,
-          "failurePercentageMinimumHosts": 5,
-          "failurePercentageRequestVolume": 10,
-          "failurePercentageThreshold": 85,
-          "interval": "5s",
-          "maxEjectionPercent": 20,
-          "splitExternalLocalOriginErrors": true,
-          "successRateMinimumHosts": 5,
-          "successRateRequestVolume": 10,
-          "successRateStdevFactor": 1900000
-        },
         "transportSocket": {
           "name": "envoy.transport_sockets.tls",
           "typedConfig": {
@@ -193,13 +130,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.test-server.80"

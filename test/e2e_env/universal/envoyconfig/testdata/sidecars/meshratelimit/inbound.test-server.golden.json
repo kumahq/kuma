@@ -1,56 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/filters/0/typedConfig/httpFilters/1",
-      "value": {
-        "name": "envoy.filters.http.local_ratelimit",
-        "typedConfig": {
-          "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
-          "statPrefix": "STAT_PREFIX_REDACTED"
-        }
-      }
-    },
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/typedPerFilterConfig",
-      "value": {
-        "envoy.filters.http.local_ratelimit": {
-          "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
-          "filterEnabled": {
-            "defaultValue": {
-              "numerator": 100
-            },
-            "runtimeKey": "local_rate_limit_enabled"
-          },
-          "filterEnforced": {
-            "defaultValue": {
-              "numerator": 100
-            },
-            "runtimeKey": "local_rate_limit_enforced"
-          },
-          "responseHeadersToAdd": [
-            {
-              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
-              "header": {
-                "key": "x-kuma-rate-limited",
-                "value": "true"
-              }
-            }
-          ],
-          "statPrefix": "STAT_PREFIX_REDACTED",
-          "status": {
-            "code": "Locked"
-          },
-          "tokenBucket": {
-            "fillInterval": "10s",
-            "maxTokens": 5,
-            "tokensPerFill": 5
-          }
-        }
-      }
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -106,13 +55,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.demo-client.3000"
@@ -181,13 +130,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3",
                 "cipherSuites": [
                   "ECDHE-ECDSA-AES128-GCM-SHA256",
                   "ECDHE-RSA-AES128-GCM-SHA256",
                   "ECDHE-ECDSA-AES256-GCM-SHA384",
                   "ECDHE-RSA-AES256-GCM-SHA384"
-                ]
+                ],
+                "tlsMaximumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.test-server.80"
@@ -693,13 +642,6 @@
                       }
                     },
                     {
-                      "name": "envoy.filters.http.local_ratelimit",
-                      "typedConfig": {
-                        "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
-                        "statPrefix": "STAT_PREFIX_REDACTED"
-                      }
-                    },
-                    {
                       "name": "envoy.filters.http.router",
                       "typedConfig": {
                         "@type": "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router"
@@ -748,41 +690,6 @@
                               "cluster": "self_inbound_dp_80",
                               "idleTimeout": "3600s",
                               "timeout": "0s"
-                            },
-                            "typedPerFilterConfig": {
-                              "envoy.filters.http.local_ratelimit": {
-                                "@type": "type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit",
-                                "filterEnabled": {
-                                  "defaultValue": {
-                                    "numerator": 100
-                                  },
-                                  "runtimeKey": "local_rate_limit_enabled"
-                                },
-                                "filterEnforced": {
-                                  "defaultValue": {
-                                    "numerator": 100
-                                  },
-                                  "runtimeKey": "local_rate_limit_enforced"
-                                },
-                                "responseHeadersToAdd": [
-                                  {
-                                    "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
-                                    "header": {
-                                      "key": "x-kuma-rate-limited",
-                                      "value": "true"
-                                    }
-                                  }
-                                ],
-                                "statPrefix": "STAT_PREFIX_REDACTED",
-                                "status": {
-                                  "code": "Locked"
-                                },
-                                "tokenBucket": {
-                                  "fillInterval": "10s",
-                                  "maxTokens": 5,
-                                  "tokensPerFill": 5
-                                }
-                              }
                             }
                           }
                         ]
