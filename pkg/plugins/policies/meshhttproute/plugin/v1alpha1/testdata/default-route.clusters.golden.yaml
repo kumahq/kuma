@@ -37,7 +37,6 @@ resources:
             - ECDHE-ECDSA-AES256-GCM-SHA384
             - ECDHE-RSA-AES256-GCM-SHA384
             tlsMaximumProtocolVersion: TLSv1_3
-            tlsMinimumProtocolVersion: TLSv1_3
         sni: sni.extsvc.default.external-service.8085
     type: EDS
     typedExtensionProtocolOptions:

@@ -39,8 +39,8 @@ With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp dra
 
 ### TLS 1.3 minimum and FedRAMP cipher suites
 
-Mesh mTLS data plane connections now require TLS 1.3 on both sides: inbound and outbound `MeshTLS` connections negotiate `TLSv1_3` unless a `MeshTLS` policy sets a `tlsVersion.min` to `TLS12`, and zone proxy mTLS listeners and route backend clusters pin it as well.
-For mesh mTLS, an unset `tlsVersion.min`, or `TLSAuto`, now resolves to TLS 1.3 instead of leaving the choice to Envoy, which meant TLS 1.2.
+An inbound mesh mTLS listener now requires TLS 1.3: an unset `tlsVersion.min`, or `TLSAuto`, resolves to `TLSv1_3` instead of leaving the choice to Envoy, which meant TLS 1.2, and zone proxy mTLS listeners pin it as well.
+An outbound mesh mTLS connection keeps `TLSv1_2` as its floor, so a peer whose own policy caps it lower stays reachable, and it negotiates TLS 1.3 with every peer that uses the default.
 This cannot fail a mesh connection on upgrade: both ends of mesh mTLS are Envoy proxies that Kuma itself distributes, and every Envoy Kuma has ever shipped supports TLS 1.3.
 Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites), and the `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP and the diagnostics server is that same list.
 `general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
@@ -51,8 +51,9 @@ Set `general.tlsMinVersion: TLSv1_3` to require TLS 1.3 on the control plane; `g
 **Action required**
 
 None for an existing installation.
-A mesh with a `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2: the default minimum follows the maximum.
+A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides: the default minimum follows the maximum.
 A `MeshTLS` policy that asks for TLS 1.0 or 1.1 keeps Envoy's default cipher list, because the FedRAMP suites only exist from TLS 1.2.
+A `MeshTLS` policy that caps the maximum below TLS 1.3 on the outbound side cannot reach a peer that requires TLS 1.3: lower the peers' `tlsVersion.min` with a Mesh-wide policy, or drop the cap.
 A scraper of a meshmetric mTLS listener needs TLS 1.3, which any Prometheus built on Go 1.13 or newer has.
 To follow the FedRAMP baseline, keep `tlsCiphers` inside the ECDHE AES-GCM list and `tlsVersion.min` at `TLS12` or higher, and note that TLS 1.3 cipher suites are not configurable, so `tlsCiphers` only affects connections that negotiate TLS 1.2.
 

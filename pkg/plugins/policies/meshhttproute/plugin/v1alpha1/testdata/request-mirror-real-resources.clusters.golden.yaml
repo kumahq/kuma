@@ -37,7 +37,6 @@ resources:
             - ECDHE-ECDSA-AES256-GCM-SHA384
             - ECDHE-RSA-AES256-GCM-SHA384
             tlsMaximumProtocolVersion: TLSv1_3
-            tlsMinimumProtocolVersion: TLSv1_3
         sni: sni.extsvc.default.payments-mes-mirror.9090
     type: EDS
     typedExtensionProtocolOptions:
@@ -111,7 +110,6 @@ resources:
             - ECDHE-ECDSA-AES256-GCM-SHA384
             - ECDHE-RSA-AES256-GCM-SHA384
             tlsMaximumProtocolVersion: TLSv1_3
-            tlsMinimumProtocolVersion: TLSv1_3
         sni: sni.mzsvc.default.payments-mz-mirror.80
     type: EDS
     typedExtensionProtocolOptions:
