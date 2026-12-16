@@ -53,9 +53,10 @@ A `MeshTLS` policy still accepts every cipher suite and every TLS version it acc
 
 None for an installation whose `MeshTLS` policies leave `tlsCiphers` unset, because Envoy's default list contains the four FedRAMP suites.
 None for a control plane client that offers fewer suites, as long as it offers an ECDHE AES-GCM one: Envoy and Go clients already do.
-A TLS 1.2 client limited to a CBC suite or to the `TLS_RSA_*` key exchange, which Go servers accepted before this change, no longer reaches the control plane servers: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
+A TLS 1.2 client limited to an ECDHE CBC suite no longer reaches the control plane servers, since the shipped list carries AES-GCM alone: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
+A client that needs the `TLS_RSA_*` key exchange was already refused before this change, because Go dropped those suites from its server defaults in 1.22.
 A `MeshTLS` policy that lists only suites outside the FedRAMP list, for example the two ChaCha20-Poly1305 suites, can no longer reach a peer whose policy leaves `tlsCiphers` unset: add one of the FedRAMP suites to that policy's `tlsCiphers`.
-The suites only decide the connection when it negotiates TLS 1.2, so this bites a policy that caps itself at TLS 1.2 or a peer that has not been upgraded to 3.0.1 yet; two default peers negotiate TLS 1.3, where the list does not apply.
+The suites only decide the connection when it negotiates TLS 1.2, so this bites a policy that caps itself at TLS 1.2 or a peer older than 3.0, which is when the outbound maximum moved to TLS 1.3; two 3.0.1 or newer proxies negotiate TLS 1.3, where the list does not apply.
 A policy whose `targetRef` matches only the destination sets the receiving side, while the connecting side takes its list from the `MeshTLS` policy that matches that data plane, normally the default one: give that policy the suite the destination pins, otherwise the two lists share nothing and those TLS 1.2 connections fail.
 A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides, with Envoy's TLS 1.2 floor and the FedRAMP suite list.
 A `MeshTLS` policy that asks for TLS 1.0 or 1.1 and leaves `tlsCiphers` unset keeps Envoy's default cipher list, because the FedRAMP suites only exist from TLS 1.2.
