@@ -393,7 +393,7 @@ func waitConfigStable(mesh, dpp string) {
 // for the data planes pinned here, so the wait is only a settle.
 func waitForShadowPolicyEffect(input, mesh string, dpps ...string) {
 	GinkgoHelper()
-	if os.Getenv("UPDATE_GOLDEN_FILES") != "true" || !strings.Contains(input, "kind: Mesh") {
+	if os.Getenv("UPDATE_GOLDEN_FILES") != "true" || !strings.Contains(input, "kuma.io/effect: shadow") {
 		return
 	}
 	previous := map[string]string{}

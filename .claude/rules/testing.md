@@ -28,7 +28,8 @@ Update all golden files: `UPDATE_GOLDEN_FILES=true make test`
 
 E2E goldens under `test/e2e_env/**/testdata/` are generated, never hand-written: regenerate them with `make test/e2e-golden-files-universal UPDATE_GOLDEN_FILES=true GINKGO_E2E_TEST_FLAGS="--focus-file=<suite>"`.
 Each one carries a generated `diff` patch next to the xDS content, so a hand edit is lost on the next regeneration.
-Regenerate one control spec first and compare it with the committed file: a local universal run can drop the shadow-policy `diff` content the committed goldens carry, and a green run then asserts nothing.
+An update run that writes a golden before the control plane has seen the `kuma.io/effect: shadow` policy pins the pre-policy state, with `"diff": []`.
+Check that a shadow-policy spec still carries a non-empty `diff` before committing a batch: with an empty one the spec passes while asserting nothing.
 
 ## Table-driven tests
 

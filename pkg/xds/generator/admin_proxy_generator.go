@@ -219,7 +219,7 @@ func (g AdminProxyGenerator) generateIdentityReadiness(resources *core_xds.Resou
 				bldrs_tls.TlsCertificateSdsSecretConfigs([]*bldrs_common.Builder[envoy_tls.SdsSecretConfig]{
 					bldrs_tls.NewTlsCertificateSdsSecretConfigs().Configure(secretSource()),
 				}),
-			),
+			).Configure(bldrs_tls.CipherSuites(common_tls.FedRAMPCiphers)),
 		)).Build()
 	if err != nil {
 		return err

@@ -32,7 +32,7 @@ The cipher list the FedRAMP baseline asks for is TLS 1.2 ECDHE with AES-GCM (no 
 Chosen: the pinned cipher list, with the version range left alone.
 
 Every mesh mTLS context lists the four ECDHE AES-GCM suites: the inbound listener, the outbound connection, the zone proxy listeners and the route backend clusters.
-The data plane admin listener the control plane dials over mTLS for readiness lists them too.
+The data plane admin listener the control plane dials over mTLS for readiness lists them too, as do the workload identity readiness listener and the merged-metrics mTLS listener.
 TLS 1.3 is already what two default data plane proxies negotiate, because the `MeshTLS` plugin has raised the outbound maximum to TLS 1.3 since 3.0 and Envoy's server maximum is TLS 1.3 by default; this decision does not change the version range.
 No minimum is raised above `TLSv1_2`, so a rolling upgrade cannot drop a peer: a proxy that has not restarted on this version yet still caps itself at TLS 1.2, and it negotiates TLS 1.2 with the new suite list, because Envoy's default client list already offers all four of those suites.
 Requiring TLS 1.3 stays a policy field (`tlsVersion.min: TLS13`), set once every proxy runs a version that offers TLS 1.3.
