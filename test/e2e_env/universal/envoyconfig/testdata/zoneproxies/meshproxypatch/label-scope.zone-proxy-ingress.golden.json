@@ -1,15 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/mpp-ingress-only-cluster",
-      "value": {
-        "connectTimeout": "4s",
-        "name": "mpp-ingress-only-cluster",
-        "type": "STATIC"
-      }
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000": {
@@ -47,11 +37,6 @@
         },
         "name": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server_80",
         "type": "EDS"
-      },
-      "mpp-ingress-only-cluster": {
-        "connectTimeout": "4s",
-        "name": "mpp-ingress-only-cluster",
-        "type": "STATIC"
       },
       "system_envoy_admin": {
         "circuitBreakers": {

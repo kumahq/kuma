@@ -1,39 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_extsvc_envoyconfig-zoneproxies_kuma-3__mes-zone-proxy_80/healthChecks",
-      "value": [
-        {
-          "healthyThreshold": 1,
-          "httpHealthCheck": {
-            "expectedStatuses": [
-              {
-                "end": "201",
-                "start": "200"
-              },
-              {
-                "end": "202",
-                "start": "201"
-              }
-            ],
-            "path": "/health",
-            "requestHeadersToAdd": [
-              {
-                "header": {
-                  "key": "x-kuma-tags",
-                  "value": "&kuma.io/display-name=zone-proxy-egress&&kuma.io/env=universal&&kuma.io/listener-zoneegress=enabled&&kuma.io/mesh=envoyconfig-zoneproxies&&kuma.io/origin=zone&&kuma.io/workload=zone-proxy-egress&&kuma.io/zone=kuma-3&"
-                }
-              }
-            ]
-          },
-          "interval": "10s",
-          "timeout": "2s",
-          "unhealthyThreshold": 3
-        }
-      ]
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_extsvc_envoyconfig-zoneproxies_kuma-3__mes-zone-proxy_80": {
@@ -45,35 +11,6 @@
           ]
         },
         "connectTimeout": "5s",
-        "healthChecks": [
-          {
-            "healthyThreshold": 1,
-            "httpHealthCheck": {
-              "expectedStatuses": [
-                {
-                  "end": "201",
-                  "start": "200"
-                },
-                {
-                  "end": "202",
-                  "start": "201"
-                }
-              ],
-              "path": "/health",
-              "requestHeadersToAdd": [
-                {
-                  "header": {
-                    "key": "x-kuma-tags",
-                    "value": "&kuma.io/display-name=zone-proxy-egress&&kuma.io/env=universal&&kuma.io/listener-zoneegress=enabled&&kuma.io/mesh=envoyconfig-zoneproxies&&kuma.io/origin=zone&&kuma.io/workload=zone-proxy-egress&&kuma.io/zone=kuma-3&"
-                  }
-                }
-              ]
-            },
-            "interval": "10s",
-            "timeout": "2s",
-            "unhealthyThreshold": 3
-          }
-        ],
         "loadAssignment": {
           "clusterName": "kri_extsvc_envoyconfig-zoneproxies_kuma-3__mes-zone-proxy_80",
           "endpoints": [

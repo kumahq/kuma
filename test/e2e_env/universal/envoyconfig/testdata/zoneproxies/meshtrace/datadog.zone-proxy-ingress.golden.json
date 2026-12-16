@@ -1,41 +1,5 @@
 {
-  "diff": [
-    {
-      "op": "add",
-      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/system_meshtrace_datadog_http---datadog-example-com-8126",
-      "value": {
-        "circuitBreakers": {
-          "thresholds": [
-            {
-              "trackRemaining": true
-            }
-          ]
-        },
-        "connectTimeout": "5s",
-        "loadAssignment": {
-          "clusterName": "system_meshtrace_datadog_http---datadog-example-com-8126",
-          "endpoints": [
-            {
-              "lbEndpoints": [
-                {
-                  "endpoint": {
-                    "address": {
-                      "socketAddress": {
-                        "address": "datadog.example.com",
-                        "portValue": 8126
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        "name": "system_meshtrace_datadog_http---datadog-example-com-8126",
-        "type": "STRICT_DNS"
-      }
-    }
-  ],
+  "diff": [],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000": {
@@ -104,37 +68,6 @@
         },
         "name": "system_envoy_admin",
         "type": "STATIC"
-      },
-      "system_meshtrace_datadog_http---datadog-example-com-8126": {
-        "circuitBreakers": {
-          "thresholds": [
-            {
-              "trackRemaining": true
-            }
-          ]
-        },
-        "connectTimeout": "5s",
-        "loadAssignment": {
-          "clusterName": "system_meshtrace_datadog_http---datadog-example-com-8126",
-          "endpoints": [
-            {
-              "lbEndpoints": [
-                {
-                  "endpoint": {
-                    "address": {
-                      "socketAddress": {
-                        "address": "datadog.example.com",
-                        "portValue": 8126
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        "name": "system_meshtrace_datadog_http---datadog-example-com-8126",
-        "type": "STRICT_DNS"
       },
       "system_probe_readiness": {
         "circuitBreakers": {
