@@ -31,7 +31,8 @@ The cipher list the FedRAMP baseline asks for is TLS 1.2 ECDHE with AES-GCM (no 
 
 Chosen: TLS 1.3 minimum plus the pinned cipher list as the default.
 
-Mesh mTLS contexts built by the `MeshTLS` plugin, the route backend upstream contexts and the zone proxy mTLS listeners now pin `TLSv1_3` as the minimum and the maximum, and list the four ECDHE AES-GCM suites.
+Mesh mTLS contexts built by the `MeshTLS` plugin and the route backend upstream contexts pin `TLSv1_3` as the minimum and the maximum, and list the four ECDHE AES-GCM suites.
+The zone proxy mTLS listener pins the same minimum and list; its maximum is Envoy's server default, which is already TLS 1.3.
 Pinning TLS 1.3 there cannot break an upgrade, because both ends of mesh mTLS are Envoy proxies distributed by Kuma, and every Envoy Kuma has shipped supports TLS 1.3; an external peer such as Prometheus scraping a meshmetric listener uses a modern Go TLS stack.
 Every Kuma server keeps `tlsMinVersion: TLSv1_2` as its default, so a control plane client that cannot negotiate TLS 1.3 keeps connecting, and each server's own `tlsCipherSuites` default is the same suite list.
 `general.tlsCipherSuites` stays empty on purpose: a non-empty default there would override the per-server list an operator set, so only an explicit `general` value overrides the servers.
