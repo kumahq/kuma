@@ -54,7 +54,8 @@ A `MeshTLS` policy still accepts every cipher suite and every TLS version it acc
 None for an installation whose `MeshTLS` policies leave `tlsCiphers` unset, because Envoy's default list contains the four FedRAMP suites.
 None for a control plane client that offers fewer suites, as long as it offers an ECDHE AES-GCM one: Envoy and Go clients already do.
 A TLS 1.2 client limited to an ECDHE CBC suite no longer reaches the control plane servers, since the shipped list carries AES-GCM alone: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
-A client that needs the `TLS_RSA_*` key exchange was already refused before this change, because Go dropped those suites from its server defaults in 1.22.
+A client that needs the `TLS_RSA_*` key exchange was already refused before this change, because Go does not offer those suites by default.
+A `general.tlsMinVersion` above a per-server `tlsMaxVersion` now stops the control plane at startup instead of leaving that server with a range no handshake can satisfy.
 A `MeshTLS` policy that lists only suites outside the FedRAMP list, for example the two ChaCha20-Poly1305 suites, can no longer reach a peer whose policy leaves `tlsCiphers` unset: add one of the FedRAMP suites to that policy's `tlsCiphers`.
 The suites only decide the connection when it negotiates TLS 1.2, so this bites a policy that caps itself at TLS 1.2 or a peer older than 3.0, which is when the outbound maximum moved to TLS 1.3; two 3.0.1 or newer proxies negotiate TLS 1.3, where the list does not apply.
 A policy whose `targetRef` matches only the destination sets the receiving side, while the connecting side takes its list from the `MeshTLS` policy that matches that data plane, normally the default one: give that policy the suite the destination pins, otherwise the two lists share nothing and those TLS 1.2 connections fail.

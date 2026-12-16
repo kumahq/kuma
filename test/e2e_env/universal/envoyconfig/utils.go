@@ -2,6 +2,7 @@ package envoyconfig
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"regexp"
 	"slices"
@@ -37,9 +38,20 @@ func waitMeshServiceReady(mesh, name string, spiffeIDs ...string) {
 }
 
 func getConfig(mesh, dpp string) string {
+	cfg, err := getConfigE(mesh, dpp)
+	Expect(err).ToNot(HaveOccurred())
+	return cfg
+}
+
+// getConfigE returns the inspect output and its error instead of asserting, so
+// a poll loop can retry a transient kumactl or dataplane-insight failure
+// instead of failing the spec that calls it.
+func getConfigE(mesh, dpp string) (string, error) {
 	output, err := universal.Cluster.GetKumactlOptions().
 		RunKumactlAndGetOutput("inspect", "dataplane", dpp, "--type", "config", "--mesh", mesh, "--shadow", "--include=diff")
-	Expect(err).ToNot(HaveOccurred())
+	if err != nil {
+		return "", err
+	}
 	redacted := redactDnsLookupFamily(
 		redactStatPrefixes(
 			redactIPs(
@@ -53,8 +65,12 @@ func getConfig(mesh, dpp string) string {
 	)
 
 	response := types.GetDataplaneXDSConfigResponse{}
-	Expect(json.Unmarshal([]byte(redacted), &response)).To(Succeed())
-	Expect(response.Diff).ToNot(BeNil())
+	if err := json.Unmarshal([]byte(redacted), &response); err != nil {
+		return "", err
+	}
+	if response.Diff == nil {
+		return "", errors.New("inspect output carries no diff")
+	}
 	response.Diff = pointer.To(slices.DeleteFunc(*response.Diff, func(item api_common.JsonPatchItem) bool {
 		// Drop Test ops (they only assert preconditions) and any standalone
 		// maxDirectResponseBodySizeBytes op. The byte count is just len(body);
@@ -93,8 +109,10 @@ func getConfig(mesh, dpp string) string {
 	})
 
 	result, err := json.MarshalIndent(response, "", "  ")
-	Expect(err).ToNot(HaveOccurred())
-	return string(result)
+	if err != nil {
+		return "", err
+	}
+	return string(result), nil
 }
 
 func jsonPatchArrayPath(path string) bool {
@@ -402,7 +420,14 @@ func waitForShadowPolicyEffect(input, mesh string, dpps ...string) {
 	for time.Now().Before(deadline) {
 		allHaveEffect, anyHasEffect, allStable := true, false, true
 		for _, dpp := range dpps {
-			cfg := getConfig(mesh, dpp)
+			cfg, err := getConfigE(mesh, dpp)
+			if err != nil {
+				// a transient inspect failure says nothing about the policy,
+				// so retry instead of failing the spec that is updating goldens
+				allHaveEffect, allStable = false, false
+				time.Sleep(2 * time.Second)
+				continue
+			}
 			var parsed struct {
 				Diff []json.RawMessage `json:"diff"`
 			}
