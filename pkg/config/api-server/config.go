@@ -249,7 +249,7 @@ func DefaultApiServerConfig() *ApiServerConfig {
 			TlsCertFile:     "", // autoconfigured
 			TlsKeyFile:      "", // autoconfigured
 			TlsMinVersion:   "TLSv1_2",
-			TlsCipherSuites: []string{},
+			TlsCipherSuites: config_types.FedRAMPCiphers,
 		},
 		Authn: ApiServerAuthn{
 			Type:             "tokens",

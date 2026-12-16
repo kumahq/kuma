@@ -57,6 +57,6 @@ func DefaultDiagnosticsConfig() *DiagnosticsConfig {
 		DebugEndpoints:  false,
 		TlsEnabled:      false,
 		TlsMinVersion:   "TLSv1_2",
-		TlsCipherSuites: []string{},
+		TlsCipherSuites: config_types.FedRAMPCiphers,
 	}
 }

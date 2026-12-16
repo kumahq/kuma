@@ -20,7 +20,7 @@ func DefaultMonitoringAssignmentServerConfig() *MonitoringAssignmentServerConfig
 		ApiVersions:               []mads.ApiVersion{mads.API_V1},
 		AssignmentRefreshInterval: config_types.Duration{Duration: 1 * time.Second},
 		TlsMinVersion:             "TLSv1_2",
-		TlsCipherSuites:           []string{},
+		TlsCipherSuites:           config_types.FedRAMPCiphers,
 	}
 }
 

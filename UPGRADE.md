@@ -38,9 +38,11 @@ With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp dra
 `cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
 ### TLS 1.3 minimum and FedRAMP cipher suites
 
-Mesh mTLS now requires TLS 1.3 on both sides: inbound and outbound `MeshTLS` connections negotiate `TLSv1_3` unless a `MeshTLS` policy sets a `tlsVersion.min`, and zone proxy mTLS listeners pin it as well.
+Mesh mTLS data plane connections now require TLS 1.3 on both sides: inbound and outbound `MeshTLS` connections negotiate `TLSv1_3` unless a `MeshTLS` policy sets a `tlsVersion.min` to `TLS12`, and zone proxy mTLS listeners and route backend clusters pin it as well.
+An unset `tlsVersion.min`, or `TLSAuto`, now resolves to TLS 1.3 instead of leaving the choice to Envoy, which meant TLS 1.2.
 This cannot fail a mesh connection on upgrade: both ends of mesh mTLS are Envoy proxies that Kuma itself distributes, and every Envoy Kuma has ever shipped supports TLS 1.3.
-Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites), and every Kuma server defaults to that same list through `general.tlsCipherSuites`.
+Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites), and the `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP and the diagnostics server is that same list.
+`general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
 A `MeshTLS` policy still accepts every cipher suite and every TLS version it accepted before, so an existing policy keeps validating and keeps its effect; the new list only applies where nothing is configured.
 The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting, and it negotiates TLS 1.3 whenever the client supports it.
 Set `general.tlsMinVersion: TLSv1_3` (or the same on a single server) to require TLS 1.3 on the control plane.

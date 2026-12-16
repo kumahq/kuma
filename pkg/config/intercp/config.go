@@ -20,7 +20,7 @@ func DefaultInterCpConfig() InterCpConfig {
 		Server: InterCpServerConfig{
 			Port:            5683,
 			TlsMinVersion:   "TLSv1_2",
-			TlsCipherSuites: []string{},
+			TlsCipherSuites: config_types.FedRAMPCiphers,
 		},
 	}
 }
