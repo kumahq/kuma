@@ -89,6 +89,7 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.ApiServer.HTTPS.TlsMinVersion = cfg.General.TlsMinVersion
 		cfg.MonitoringAssignmentServer.TlsMinVersion = cfg.General.TlsMinVersion
 		cfg.InterCp.Server.TlsMinVersion = cfg.General.TlsMinVersion
+		cfg.Runtime.Kubernetes.AdmissionServer.TlsMinVersion = cfg.General.TlsMinVersion
 	}
 	if cfg.General.TlsMaxVersion != "" {
 		cfg.Diagnostics.TlsMaxVersion = cfg.General.TlsMaxVersion
@@ -97,6 +98,7 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.ApiServer.HTTPS.TlsMaxVersion = cfg.General.TlsMaxVersion
 		cfg.MonitoringAssignmentServer.TlsMaxVersion = cfg.General.TlsMaxVersion
 		cfg.InterCp.Server.TlsMaxVersion = cfg.General.TlsMaxVersion
+		cfg.Runtime.Kubernetes.AdmissionServer.TlsMaxVersion = cfg.General.TlsMaxVersion
 	}
 	if len(cfg.General.TlsCipherSuites) > 0 {
 		cfg.Diagnostics.TlsCipherSuites = cfg.General.TlsCipherSuites
@@ -105,6 +107,7 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.ApiServer.HTTPS.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.MonitoringAssignmentServer.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.InterCp.Server.TlsCipherSuites = cfg.General.TlsCipherSuites
+		cfg.Runtime.Kubernetes.AdmissionServer.TlsCipherSuites = cfg.General.TlsCipherSuites
 	}
 }
 

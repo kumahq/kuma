@@ -36,6 +36,7 @@ TLS 1.3 is already what two default data plane proxies negotiate, because the `M
 No minimum is raised above `TLSv1_2`, so a rolling upgrade cannot drop a peer: a proxy that has not restarted on this version yet still caps itself at TLS 1.2, and it negotiates TLS 1.2 with the new suite list, which contains every suite Envoy offers by default.
 Requiring TLS 1.3 stays a policy field (`tlsVersion.min: TLS13`), set once every proxy runs a version that offers TLS 1.3.
 Every Kuma server keeps `tlsMinVersion: TLSv1_2` and its own `tlsCipherSuites` default is the same suite list, so the list applies to the TLS 1.2 connections those servers accept.
+That includes the Kubernetes admission webhook server, which is built through `controller-runtime` and until now served Go's defaults; `general.tlsMinVersion`, `general.tlsMaxVersion` and `general.tlsCipherSuites` reach it the same way they reach the other servers.
 `general.tlsCipherSuites` stays empty on purpose: a non-empty default there would override the per-server list an operator set, so only an explicit `general` value overrides the servers.
 An unset `tlsVersion.min`, or `TLSAuto`, keeps Envoy's TLS 1.2 floor, except when the policy caps the maximum below that: the minimum then follows the maximum, so a policy that only sets `tlsVersion.max: TLS11` keeps a valid range.
 A `MeshTLS` policy keeps accepting every cipher suite and TLS version it accepted before, and it keeps its effect; the suite list only applies where nothing is configured.

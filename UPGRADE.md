@@ -40,7 +40,7 @@ With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp dra
 ### FedRAMP cipher suites for mesh mTLS and the control plane
 
 Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites): the inbound listener, the outbound connection, the zone proxy listeners and the route backend clusters.
-The `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP and the diagnostics server is that same list.
+The `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP, the diagnostics server and the Kubernetes admission webhook server is that same list.
 `general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
 TLS 1.3 is what a default pair of data plane proxies already negotiates, and this change leaves the version range alone: no minimum moves above `TLSv1_2`, so a peer that has not restarted on this version yet keeps connecting, and a proxy older than 3.0 that caps itself at TLS 1.2 negotiates TLS 1.2 with the new suite list.
 The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting.

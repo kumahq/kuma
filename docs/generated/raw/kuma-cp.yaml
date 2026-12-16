@@ -268,6 +268,16 @@ runtime:
       # TLS certificate file must be named `tls.crt`.
       # TLS key file must be named `tls.key`.
       certDir: # ENV: kuma_runtime_kubernetes_admission_server_cert_dir
+      # TlsMinVersion defines the minimum TLS version to be used
+      tlsMinVersion: "TLSv1_2" # ENV: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_MIN_VERSION
+      # TlsMaxVersion defines the maximum TLS version to be used
+      tlsMaxVersion: # ENV: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_MAX_VERSION
+      # TlsCipherSuites defines the list of ciphers to use
+      tlsCipherSuites: # ENV: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_CIPHER_SUITES
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
     # Injector defines configuration of a Kuma Sidecar Injector.
     injector:
       # if true runs kuma-cp in CNI compatible mode
