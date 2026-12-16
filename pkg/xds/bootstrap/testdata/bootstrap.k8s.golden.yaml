@@ -98,6 +98,11 @@ staticResources:
         '@type': type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         commonTlsContext:
           tlsParams:
+            cipherSuites:
+            - ECDHE-ECDSA-AES128-GCM-SHA256
+            - ECDHE-RSA-AES128-GCM-SHA256
+            - ECDHE-ECDSA-AES256-GCM-SHA384
+            - ECDHE-RSA-AES256-GCM-SHA384
             tlsMaximumProtocolVersion: TLSv1_3
             tlsMinimumProtocolVersion: TLSv1_2
           validationContextSdsSecretConfig:
