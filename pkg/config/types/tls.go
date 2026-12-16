@@ -40,6 +40,17 @@ var versions = map[string]uint16{
 	"TLSv1_3": tls.VersionTLS13,
 }
 
+// FedRAMPCiphers are the TLS 1.2 cipher suites the FedRAMP cryptography
+// baseline allows: ECDHE key exchange with AES-GCM, no ChaCha20-Poly1305 and
+// no TLS_RSA_* suites. Names come from crypto/tls so they match what TLSCiphers
+// accepts.
+var FedRAMPCiphers = []string{
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256),
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256),
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384),
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384),
+}
+
 var (
 	versionNames         []string
 	secureCiphers        map[string]uint16

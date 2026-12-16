@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	"github.com/kumahq/kuma/v3/pkg/core/system_names"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
@@ -190,6 +191,7 @@ func genConfig(parameters configParameters, enableReloadableTokens bool, _ *core
 					TlsParams: &envoy_tls.TlsParameters{
 						TlsMinimumProtocolVersion: envoy_tls.TlsParameters_TLSv1_2,
 						TlsMaximumProtocolVersion: envoy_tls.TlsParameters_TLSv1_3,
+						CipherSuites:              common_tls.FedRAMPCipherNames(),
 					},
 					ValidationContextType: &envoy_tls.CommonTlsContext_ValidationContextSdsSecretConfig{
 						ValidationContextSdsSecretConfig: &envoy_tls.SdsSecretConfig{

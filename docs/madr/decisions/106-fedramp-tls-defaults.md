@@ -1,0 +1,46 @@
+---
+title: TLS 1.3 minimum and FedRAMP cipher suites for mesh mTLS and Kuma servers
+status: accepted
+date: 2026-12-16
+tags: [tls, mtls, meshtls, fips, fedramp, xds, config]
+summary: Mesh mTLS and every Kuma server default to TLS 1.3 and to the FedRAMP TLS 1.2 suite list; `MeshTLS` keeps TLS 1.2 as the lowest allowed minimum and drops the ChaCha20-Poly1305 suites, because TLS 1.3 suites cannot be restricted through Envoy or Go.
+related: [067-meshtls]
+---
+
+# TLS 1.3 minimum and FedRAMP cipher suites for mesh mTLS and Kuma servers
+
+* Status: accepted
+* Date: 2026-12-16
+
+## Context and Problem Statement
+
+A FedRAMP cryptography scan of the mesh repositories found two gaps in the TLS configuration the mesh generates and serves:
+
+* mesh mTLS let Envoy pick the TLS version and the TLS 1.2 cipher suites, so a connection could negotiate ChaCha20-Poly1305, which is not FIPS approved and not part of the FedRAMP cipher list;
+* the Kuma servers defaulted to `tlsMinVersion: TLSv1_2` with no cipher list, so the Go servers could also pick ChaCha20-Poly1305.
+
+The cipher list the FedRAMP baseline asks for is TLS 1.2 ECDHE with AES-GCM (no ChaCha20-Poly1305, no `TLS_RSA_*`), with TLS 1.3 allowed.
+
+## Considered Options
+
+* Keep the current defaults and rely on a `MeshTLS` policy and per-server config in the FedRAMP deployment.
+* Raise the minimum to TLS 1.3 only.
+* Default mesh mTLS and the servers to TLS 1.3, keep TLS 1.2 as a floor a policy can lower to, and pin the TLS 1.2 cipher list.
+
+## Decision Outcome
+
+Chosen: TLS 1.3 minimum plus the pinned cipher list as the default.
+
+Mesh mTLS contexts built by the `MeshTLS` plugin, the route backend upstream contexts and the zone proxy mTLS listeners now pin `TLSv1_3` as the minimum and the maximum, and list the four ECDHE AES-GCM suites.
+Pinning TLS 1.3 there cannot break an upgrade, because both ends of mesh mTLS are Envoy proxies distributed by Kuma, and every Envoy Kuma has shipped supports TLS 1.3; an external peer such as Prometheus scraping a meshmetric listener uses a modern Go TLS stack.
+Every Kuma server keeps `tlsMinVersion: TLSv1_2` as its default, so a control plane client that cannot negotiate TLS 1.3 keeps connecting, and defaults `general.tlsCipherSuites` to the same suite list.
+A `MeshTLS` policy keeps accepting every cipher suite and TLS version it accepted before, so an existing policy keeps validating and keeps its effect: the stricter values are the default, not a restriction.
+
+TLS 1.3 only would not have worked on its own: Envoy documents `cipher_suites` as having no effect when negotiating TLS 1.3, and Go does not let a program choose TLS 1.3 suites, so ChaCha20-Poly1305 stays negotiable in a non-FIPS build either way.
+A build whose crypto module is FIPS (`BoringCrypto` Envoy, `GOFIPS140` Go) removes those suites at the library level, and the pinned list covers TLS 1.2 for every other build.
+
+## Consequences
+
+* An existing `MeshTLS` policy that sets `tlsVersion.min` below 1.3, or lists a ChaCha20-Poly1305 suite, keeps working unchanged; it only departs from the FedRAMP baseline where its author asked it to.
+* A control plane client that cannot do TLS 1.3 keeps negotiating TLS 1.2, and requiring 1.3 stays an explicit `general.tlsMinVersion: TLSv1_3`.
+* `tlsCiphers` only affects connections that negotiate TLS 1.2, because TLS 1.3 suites are fixed by the crypto library.

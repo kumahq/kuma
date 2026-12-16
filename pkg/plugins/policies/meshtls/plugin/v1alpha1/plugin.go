@@ -182,6 +182,27 @@ func allIncomingTrafficConf(policies core_xds.TypedMatchingPolicies) (api.Conf, 
 	return rules_inbound.MatchesAllIncomingTraffic[api.Conf](rules), nil
 }
 
+// meshCiphers returns the cipher suites for a mesh mTLS context: the
+// policy's tlsCiphers when set, the FedRAMP baseline list otherwise. A policy
+// may still select a suite outside the list, so an existing policy keeps its
+// effect on upgrade.
+func meshCiphers(conf api.Conf) []common_tls.TlsCipher {
+	if ciphers := pointer.Deref(conf.TlsCiphers); len(ciphers) > 0 {
+		return ciphers
+	}
+	return common_tls.FedRAMPCiphers
+}
+
+// meshMinVersion returns the minimum version for a mesh mTLS context: the
+// policy's tlsVersion.min when it names a version, TLS 1.3 otherwise. TLSAuto
+// keeps the kuma default rather than falling back to Envoy's.
+func meshMinVersion(conf api.Conf) *common_tls.TlsVersion {
+	if version := pointer.Deref(conf.TlsVersion).Min; version != nil && *version != common_tls.TLSVersionAuto {
+		return version
+	}
+	return pointer.To(common_tls.TLSVersion13)
+}
+
 func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 	if cluster.TransportSocket.GetName() != wellknown.TransportSocketTLS {
 		// we only want to configure TLS Version on listeners protected by Kuma's TLS
@@ -194,19 +215,15 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 	}
 
 	version := pointer.Deref(conf.TlsVersion)
-	ciphers := pointer.Deref(conf.TlsCiphers)
+	ciphers := meshCiphers(conf)
 
 	if dst.CommonTlsContext.TlsParams == nil {
 		dst.CommonTlsContext.TlsParams = &envoy_tls.TlsParameters{}
 	}
 
-	if len(ciphers) > 0 {
-		dst.CommonTlsContext.TlsParams.CipherSuites = util_slices.Map(ciphers, common_tls.TlsCipher.String)
-	}
+	dst.CommonTlsContext.TlsParams.CipherSuites = util_slices.Map(ciphers, common_tls.TlsCipher.String)
 
-	if version.Min != nil {
-		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(version.Min)
-	}
+	dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(meshMinVersion(conf))
 
 	dst.CommonTlsContext.TlsParams.TlsMaximumProtocolVersion = common_tls.ToUpstreamMaxTlsVersion(version.Max)
 
@@ -351,8 +368,8 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 		Configure(
 			bldrs_tls.DownstreamCommonTlsContext(
 				bldrs_tls.NewCommonTlsContext().
-					Configure(bldrs_common.IfNotNil(conf.TlsCiphers, bldrs_tls.CipherSuites)).
-					Configure(bldrs_common.If(tlsVersion.Min != nil, bldrs_tls.TlsMinVersion(tlsVersion.Min))).
+					Configure(bldrs_tls.CipherSuites(meshCiphers(conf))).
+					Configure(bldrs_tls.TlsMinVersion(meshMinVersion(conf))).
 					Configure(bldrs_common.If(tlsVersion.Max != nil, bldrs_tls.TlsMaxVersion(tlsVersion.Max))).
 					Configure(
 						bldrs_tls.CombinedCertificateValidationContext(

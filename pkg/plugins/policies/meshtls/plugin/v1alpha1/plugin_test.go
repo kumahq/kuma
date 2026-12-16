@@ -230,6 +230,11 @@ var _ = Describe("MeshTLS", func() {
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
 		}),
+		Entry("strict with empty ciphers and auto min = FedRAMP defaults", testCase{
+			caseName:         "strict-with-empty-ciphers",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+		}),
 
 		Entry("permissive = raw buffer, TLS and kuma TLS filter chains", testCase{
 			caseName:         "permissive",

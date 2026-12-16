@@ -36,6 +36,19 @@ They now fail with `executable file not found`, and a failed `preStop` hook only
 Check your `ContainerPatch` resources and custom probes or hooks, and switch them to `httpGet`/`tcpSocket` probes or the native `sleep` lifecycle action.
 With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp drain` instead of `killall -USR2 kuma-dp`, so a custom sidecar image must be at least this version.
 `cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
+### TLS 1.3 minimum and FedRAMP cipher suites
+
+Mesh mTLS now requires TLS 1.3 on both sides: inbound and outbound `MeshTLS` connections negotiate `TLSv1_3` unless a `MeshTLS` policy sets a `tlsVersion.min`, and zone proxy mTLS listeners pin it as well.
+This cannot fail a mesh connection on upgrade: both ends of mesh mTLS are Envoy proxies that Kuma itself distributes, and every Envoy Kuma has ever shipped supports TLS 1.3.
+Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites), and every Kuma server defaults to that same list through `general.tlsCipherSuites`.
+A `MeshTLS` policy still accepts every cipher suite and every TLS version it accepted before, so an existing policy keeps validating and keeps its effect; the new list only applies where nothing is configured.
+The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting, and it negotiates TLS 1.3 whenever the client supports it.
+Set `general.tlsMinVersion: TLSv1_3` (or the same on a single server) to require TLS 1.3 on the control plane.
+
+**Action required**
+
+None for an existing installation.
+To follow the FedRAMP baseline, keep `tlsCiphers` inside the ECDHE AES-GCM list and `tlsVersion.min` at `TLS12` or higher, and note that TLS 1.3 cipher suites are not configurable, so `tlsCiphers` only affects connections that negotiate TLS 1.2.
 
 ## Upgrade to `3.0.0`
 

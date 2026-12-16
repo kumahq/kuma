@@ -441,7 +441,7 @@ func DefaultGeneralConfig() *GeneralConfig {
 	return &GeneralConfig{
 		DNSCacheTTL:                            config_types.Duration{Duration: 10 * time.Second},
 		WorkDir:                                "",
-		TlsCipherSuites:                        []string{},
+		TlsCipherSuites:                        config_types.FedRAMPCiphers,
 		TlsMinVersion:                          "TLSv1_2",
 		ResilientComponentBaseBackoff:          config_types.Duration{Duration: 5 * time.Second},
 		ResilientComponentMaxBackoff:           config_types.Duration{Duration: 1 * time.Minute},
