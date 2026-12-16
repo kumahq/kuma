@@ -61,7 +61,6 @@ resources:
               - ECDHE-RSA-AES128-GCM-SHA256
               - ECDHE-ECDSA-AES256-GCM-SHA384
               - ECDHE-RSA-AES256-GCM-SHA384
-              tlsMinimumProtocolVersion: TLSv1_3
           requireClientCertificate: true
     listenerFilters:
     - name: envoy.filters.listener.tls_inspector
@@ -136,7 +135,6 @@ resources:
               - ECDHE-RSA-AES128-GCM-SHA256
               - ECDHE-ECDSA-AES256-GCM-SHA384
               - ECDHE-RSA-AES256-GCM-SHA384
-              tlsMinimumProtocolVersion: TLSv1_3
           requireClientCertificate: true
     listenerFilters:
     - name: envoy.filters.listener.tls_inspector

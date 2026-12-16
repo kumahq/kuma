@@ -198,38 +198,23 @@ func meshCiphers(conf api.Conf, minVersion *common_tls.TlsVersion) []common_tls.
 	return common_tls.FedRAMPCiphers
 }
 
-// meshServerMinVersion returns the minimum version for an inbound mesh mTLS
-// context, which is what enforces the floor: TLS 1.3 unless the policy sets a
-// minimum, and never above the policy's maximum so the range stays valid.
-func meshServerMinVersion(conf api.Conf) *common_tls.TlsVersion {
+// meshMinVersion returns the minimum version for a mesh mTLS context: the
+// policy's minimum when set, and otherwise the policy's maximum when that is
+// below TLS 1.2, so a max-only policy keeps a valid range. Otherwise it returns
+// nil and Envoy's floor of TLS 1.2 applies. Kuma leaves the floor alone rather
+// than raising it to TLS 1.3, because a peer that has not restarted on this
+// version yet still caps itself at TLS 1.2. TLS 1.3 is still what two default
+// peers negotiate, since the outbound maximum is TLS 1.3.
+func meshMinVersion(conf api.Conf) *common_tls.TlsVersion {
 	version := pointer.Deref(conf.TlsVersion)
 	if version.Min != nil && *version.Min != common_tls.TLSVersionAuto {
 		return version.Min
 	}
-	max := version.Max
-	if max == nil || *max == common_tls.TLSVersionAuto {
-		return pointer.To(common_tls.TLSVersion13)
+	if version.Max != nil && *version.Max != common_tls.TLSVersionAuto &&
+		common_tls.TlsVersionOrder[*version.Max] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
+		return version.Max
 	}
-	if common_tls.TlsVersionOrder[*max] < common_tls.TlsVersionOrder[common_tls.TLSVersion13] {
-		return max
-	}
-	return pointer.To(common_tls.TLSVersion13)
-}
-
-// meshClientMinVersion returns the minimum version for an outbound mesh mTLS
-// context. The serving side enforces TLS 1.3, so the client keeps TLS 1.2 as
-// its floor: a peer whose own policy caps it below that stays reachable, and a
-// policy that sets a minimum still wins.
-func meshClientMinVersion(conf api.Conf) *common_tls.TlsVersion {
-	version := pointer.Deref(conf.TlsVersion)
-	if version.Min != nil && *version.Min != common_tls.TLSVersionAuto {
-		return version.Min
-	}
-	if max := version.Max; max != nil && *max != common_tls.TLSVersionAuto &&
-		common_tls.TlsVersionOrder[*max] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
-		return max
-	}
-	return pointer.To(common_tls.TLSVersion12)
+	return nil
 }
 
 func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
@@ -244,7 +229,7 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 	}
 
 	version := pointer.Deref(conf.TlsVersion)
-	minVersion := meshClientMinVersion(conf)
+	minVersion := meshMinVersion(conf)
 	ciphers := meshCiphers(conf, minVersion)
 
 	if dst.CommonTlsContext.TlsParams == nil {
@@ -259,7 +244,9 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 		dst.CommonTlsContext.TlsParams.CipherSuites = nil
 	}
 
-	dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(minVersion)
+	if minVersion != nil {
+		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(minVersion)
+	}
 
 	dst.CommonTlsContext.TlsParams.TlsMaximumProtocolVersion = common_tls.ToUpstreamMaxTlsVersion(version.Max)
 
@@ -399,7 +386,7 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 	}
 
 	tlsVersion := pointer.Deref(conf.TlsVersion)
-	minVersion := meshServerMinVersion(conf)
+	minVersion := meshMinVersion(conf)
 	ciphers := meshCiphers(conf, minVersion)
 
 	return bldrs_tls.NewDownstreamTLSContext().

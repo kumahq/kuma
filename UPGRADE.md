@@ -37,25 +37,23 @@ Check your `ContainerPatch` resources and custom probes or hooks, and switch the
 With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp drain` instead of `killall -USR2 kuma-dp`, so a custom sidecar image must be at least this version.
 `cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
 
-### TLS 1.3 minimum and FedRAMP cipher suites
+### TLS 1.3 by default and FedRAMP cipher suites
 
-An inbound mesh mTLS listener now requires TLS 1.3: an unset `tlsVersion.min`, or `TLSAuto`, resolves to `TLSv1_3` instead of leaving the choice to Envoy, which meant TLS 1.2, and zone proxy mTLS listeners pin it as well.
-An outbound mesh mTLS connection keeps `TLSv1_2` as its floor, so a peer whose own policy caps it lower stays reachable, and it negotiates TLS 1.3 with every peer that uses the default.
-This cannot fail a mesh connection on upgrade: both ends of mesh mTLS are Envoy proxies that Kuma itself distributes, and every Envoy Kuma has ever shipped supports TLS 1.3.
+Mesh mTLS now negotiates TLS 1.3 by default: an outbound mesh mTLS connection raises its maximum to `TLSv1_3`, where Envoy capped clients at `TLSv1_2`, so two peers on this version always settle on TLS 1.3.
+Kuma does not raise the minimum above `TLSv1_2` anywhere, on the mesh listeners or on the zone proxy listeners, because a peer that has not restarted on this version yet still caps itself at TLS 1.2 and would stop connecting mid-rollout.
+To require TLS 1.3 once every proxy runs this version, set `tlsVersion.min: TLS13` in a `MeshTLS` policy.
 Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites), and the `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP and the diagnostics server is that same list.
 `general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
-A `MeshTLS` policy still accepts every cipher suite and every TLS version it accepted before, so an existing policy keeps validating and keeps its effect; the new list only applies where nothing is configured.
 The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting, and it negotiates TLS 1.3 whenever the client supports it.
 Set `general.tlsMinVersion: TLSv1_3` to require TLS 1.3 on the control plane; `general` overrides every server, so set `general.tlsMinVersion: ""` first when you want per-server values.
+A `MeshTLS` policy still accepts every cipher suite and every TLS version it accepted before, so an existing policy keeps validating and keeps its effect; the new list only applies where nothing is configured.
 
 **Action required**
 
 None for an existing installation.
-A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides: the default minimum follows the maximum.
+A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides and gets a `TLS12` minimum, so the range stays valid.
 A `MeshTLS` policy that asks for TLS 1.0 or 1.1 keeps Envoy's default cipher list, because the FedRAMP suites only exist from TLS 1.2.
-A `MeshTLS` policy that caps the maximum below TLS 1.3 on the outbound side cannot reach a peer that requires TLS 1.3: lower the peers' `tlsVersion.min` with a Mesh-wide policy, or drop the cap.
-A scraper of a meshmetric mTLS listener needs TLS 1.3, which any Prometheus built on Go 1.13 or newer has.
-To follow the FedRAMP baseline, keep `tlsCiphers` inside the ECDHE AES-GCM list and `tlsVersion.min` at `TLS12` or higher, and note that TLS 1.3 cipher suites are not configurable, so `tlsCiphers` only affects connections that negotiate TLS 1.2.
+To follow the FedRAMP baseline, keep `tlsCiphers` inside the ECDHE AES-GCM list and set `tlsVersion.min` to `TLS13` once every proxy is upgraded, and note that TLS 1.3 cipher suites are not configurable, so `tlsCiphers` only affects connections that negotiate TLS 1.2.
 
 ## Upgrade to `3.0.0`
 
