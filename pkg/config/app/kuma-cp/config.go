@@ -431,6 +431,9 @@ func (g *GeneralConfig) Validate() error {
 	if _, err := config_types.TLSVersion(g.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
 	}
+	if err := config_types.ValidateTLSVersionRange(g.TlsMinVersion, g.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
+	}
 	if _, err := config_types.TLSCiphers(g.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}

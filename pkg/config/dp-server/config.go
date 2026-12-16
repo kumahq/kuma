@@ -74,6 +74,9 @@ func (a *DpServerConfig) Validate() error {
 	if _, err := config_types.TLSVersion(a.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
 	}
+	if err := config_types.ValidateTLSVersionRange(a.TlsMinVersion, a.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
+	}
 	if _, err := config_types.TLSCiphers(a.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}

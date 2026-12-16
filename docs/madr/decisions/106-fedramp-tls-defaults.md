@@ -43,7 +43,7 @@ An unset `tlsVersion.min`, or `TLSAuto`, keeps Envoy's TLS 1.2 floor, except whe
 A `MeshTLS` policy keeps accepting every cipher suite and TLS version it accepted before, and it keeps its effect; the suite list only applies where nothing is configured.
 Only the serving side needs the list: a client that offers more suites still negotiates one of the four, so the KDS, MADS and inter-CP clients keep their Go or Envoy defaults and the server decides the suite.
 
-A policy that lists only suites outside the FedRAMP list narrows the connection to them, and the peer's listener now accepts only the FedRAMP list, so a policy that lists the two ChaCha20-Poly1305 suites and nothing else no longer reaches a default peer.
+A policy that lists only suites outside the FedRAMP list narrows the connection to them, and the peer's listener now accepts only the FedRAMP list, so a policy that lists the two ChaCha20-Poly1305 suites and nothing else no longer reaches a default peer when the connection negotiates TLS 1.2, which is the case when the policy caps itself at TLS 1.2 or the peer predates 3.0.1.
 A policy scoped to the destination only sets the receiving side, so the connecting side keeps whatever its own matching policy says, and the two lists have to intersect.
 The alternative, leaving the listener on Envoy's default list, would keep that policy working and leave ChaCha20-Poly1305 negotiable on TLS 1.2, which is the gap the FedRAMP scan reports.
 

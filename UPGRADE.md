@@ -55,9 +55,11 @@ None for an installation whose `MeshTLS` policies leave `tlsCiphers` unset, beca
 None for a control plane client that offers fewer suites, as long as it offers an ECDHE AES-GCM one: Envoy and Go clients already do.
 A TLS 1.2 client limited to a CBC suite or to the `TLS_RSA_*` key exchange, which Go servers accepted before this change, no longer reaches the control plane servers: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
 A `MeshTLS` policy that lists only suites outside the FedRAMP list, for example the two ChaCha20-Poly1305 suites, can no longer reach a peer whose policy leaves `tlsCiphers` unset: add one of the FedRAMP suites to that policy's `tlsCiphers`.
-A policy whose `targetRef` matches only the destination sets the receiving side, while the connecting side takes its list from the `MeshTLS` policy that matches that data plane, normally the default one: give that policy the suite the destination pins, otherwise the two lists share nothing and those connections fail.
+The suites only decide the connection when it negotiates TLS 1.2, so this bites a policy that caps itself at TLS 1.2 or a peer that has not been upgraded to 3.0.1 yet; two default peers negotiate TLS 1.3, where the list does not apply.
+A policy whose `targetRef` matches only the destination sets the receiving side, while the connecting side takes its list from the `MeshTLS` policy that matches that data plane, normally the default one: give that policy the suite the destination pins, otherwise the two lists share nothing and those TLS 1.2 connections fail.
 A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides, with Envoy's TLS 1.2 floor and the FedRAMP suite list.
 A `MeshTLS` policy that asks for TLS 1.0 or 1.1 and leaves `tlsCiphers` unset keeps Envoy's default cipher list, because the FedRAMP suites only exist from TLS 1.2.
+The range is valid now instead of contradicting itself, but Envoy's default list carries no suite for a version below 1.2, so a connection capped that low fails either way.
 To keep the audit list narrow, put `tlsCiphers` inside the ECDHE AES-GCM list, and note that `tlsCiphers` only affects connections that negotiate TLS 1.2.
 
 ## Upgrade to `3.0.0`
