@@ -185,22 +185,41 @@ func allIncomingTrafficConf(policies core_xds.TypedMatchingPolicies) (api.Conf, 
 // meshCiphers returns the cipher suites for a mesh mTLS context: the
 // policy's tlsCiphers when set, the FedRAMP baseline list otherwise. A policy
 // may still select a suite outside the list, so an existing policy keeps its
-// effect on upgrade.
+// effect on upgrade. A policy that negotiates below TLS 1.2 gets no list at
+// all: the FedRAMP suites only exist for TLS 1.2 and up, and narrowing them to
+// an older version would leave nothing to negotiate.
 func meshCiphers(conf api.Conf) []common_tls.TlsCipher {
 	if ciphers := pointer.Deref(conf.TlsCiphers); len(ciphers) > 0 {
 		return ciphers
 	}
+	if min := meshMinVersion(conf); min != nil && common_tls.TlsVersionOrder[*min] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
+		return nil
+	}
 	return common_tls.FedRAMPCiphers
 }
 
-// meshMinVersion returns the minimum version for a mesh mTLS context: the
-// policy's tlsVersion.min when it names a version, TLS 1.3 otherwise. TLSAuto
-// keeps the kuma default rather than falling back to Envoy's.
+// meshMinVersion returns the minimum version for a mesh mTLS context. A
+// policy value other than TLSAuto wins; otherwise the minimum is TLS 1.3, or
+// the policy's max when that is lower, so a policy that sets only
+// tlsVersion.max keeps a valid range. A max below TLS 1.2 returns nil and
+// leaves the version to Envoy, as it did before.
 func meshMinVersion(conf api.Conf) *common_tls.TlsVersion {
-	if version := pointer.Deref(conf.TlsVersion).Min; version != nil && *version != common_tls.TLSVersionAuto {
-		return version
+	version := pointer.Deref(conf.TlsVersion)
+	if version.Min != nil && *version.Min != common_tls.TLSVersionAuto {
+		return version.Min
 	}
-	return pointer.To(common_tls.TLSVersion13)
+	max := version.Max
+	if max == nil || *max == common_tls.TLSVersionAuto {
+		max = pointer.To(common_tls.TLSVersion13)
+	}
+	switch {
+	case common_tls.TlsVersionOrder[*max] >= common_tls.TlsVersionOrder[common_tls.TLSVersion13]:
+		return pointer.To(common_tls.TLSVersion13)
+	case *max == common_tls.TLSVersion12:
+		return pointer.To(common_tls.TLSVersion12)
+	default:
+		return nil
+	}
 }
 
 func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
@@ -216,14 +235,25 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 
 	version := pointer.Deref(conf.TlsVersion)
 	ciphers := meshCiphers(conf)
+	minVersion := meshMinVersion(conf)
 
 	if dst.CommonTlsContext.TlsParams == nil {
 		dst.CommonTlsContext.TlsParams = &envoy_tls.TlsParameters{}
 	}
 
-	dst.CommonTlsContext.TlsParams.CipherSuites = util_slices.Map(ciphers, common_tls.TlsCipher.String)
+	if len(ciphers) > 0 {
+		dst.CommonTlsContext.TlsParams.CipherSuites = util_slices.Map(ciphers, common_tls.TlsCipher.String)
+	} else {
+		// leave Envoy's defaults, a policy that negotiates below TLS 1.2 asks
+		// for suites the FedRAMP list does not have
+		dst.CommonTlsContext.TlsParams.CipherSuites = nil
+	}
 
-	dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(meshMinVersion(conf))
+	if minVersion != nil {
+		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(minVersion)
+	} else {
+		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = envoy_tls.TlsParameters_TLS_AUTO
+	}
 
 	dst.CommonTlsContext.TlsParams.TlsMaximumProtocolVersion = common_tls.ToUpstreamMaxTlsVersion(version.Max)
 
@@ -363,13 +393,15 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 	}
 
 	tlsVersion := pointer.Deref(conf.TlsVersion)
+	ciphers := meshCiphers(conf)
+	minVersion := meshMinVersion(conf)
 
 	return bldrs_tls.NewDownstreamTLSContext().
 		Configure(
 			bldrs_tls.DownstreamCommonTlsContext(
 				bldrs_tls.NewCommonTlsContext().
-					Configure(bldrs_tls.CipherSuites(meshCiphers(conf))).
-					Configure(bldrs_tls.TlsMinVersion(meshMinVersion(conf))).
+					Configure(bldrs_common.If(len(ciphers) > 0, bldrs_tls.CipherSuites(ciphers))).
+					Configure(bldrs_common.If(minVersion != nil, bldrs_tls.TlsMinVersion(minVersion))).
 					Configure(bldrs_common.If(tlsVersion.Max != nil, bldrs_tls.TlsMaxVersion(tlsVersion.Max))).
 					Configure(
 						bldrs_tls.CombinedCertificateValidationContext(

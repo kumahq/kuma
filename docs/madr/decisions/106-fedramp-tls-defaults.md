@@ -35,7 +35,7 @@ Mesh mTLS contexts built by the `MeshTLS` plugin, the route backend upstream con
 Pinning TLS 1.3 there cannot break an upgrade, because both ends of mesh mTLS are Envoy proxies distributed by Kuma, and every Envoy Kuma has shipped supports TLS 1.3; an external peer such as Prometheus scraping a meshmetric listener uses a modern Go TLS stack.
 Every Kuma server keeps `tlsMinVersion: TLSv1_2` as its default, so a control plane client that cannot negotiate TLS 1.3 keeps connecting, and each server's own `tlsCipherSuites` default is the same suite list.
 `general.tlsCipherSuites` stays empty on purpose: a non-empty default there would override the per-server list an operator set, so only an explicit `general` value overrides the servers.
-An unset `tlsVersion.min`, or `TLSAuto`, resolves to TLS 1.3 rather than leaving the version to Envoy.
+An unset `tlsVersion.min`, or `TLSAuto`, resolves to TLS 1.3 rather than leaving the version to Envoy, except when the policy caps the maximum below that: the default minimum then follows the maximum, so a policy that only sets `tlsVersion.max: TLS12` keeps a valid range.
 A `MeshTLS` policy keeps accepting every cipher suite and TLS version it accepted before, so an existing policy keeps validating and keeps its effect: the stricter values are the default, not a restriction.
 
 TLS 1.3 only would not have worked on its own: Envoy documents `cipher_suites` as having no effect when negotiating TLS 1.3, and Go does not let a program choose TLS 1.3 suites, so ChaCha20-Poly1305 stays negotiable in a non-FIPS build either way.
@@ -46,4 +46,5 @@ A build whose crypto module is FIPS (`BoringCrypto` Envoy, `GOFIPS140` Go) remov
 * An existing `MeshTLS` policy that sets `tlsVersion.min` below 1.3, or lists a ChaCha20-Poly1305 suite, keeps working unchanged; it only departs from the FedRAMP baseline where its author asked it to.
 * A control plane client that cannot do TLS 1.3 keeps negotiating TLS 1.2, and requiring 1.3 stays an explicit `general.tlsMinVersion: TLSv1_3`.
 * A `MeshTLS` policy that sets `tlsVersion.min: TLSAuto` or leaves it unset now negotiates TLS 1.3, and sets `tlsVersion.min: TLS12` to step back.
+* A policy that negotiates below TLS 1.2 keeps Envoy's default cipher list, because the FedRAMP suites only exist for TLS 1.2 and up.
 * `tlsCiphers` only affects connections that negotiate TLS 1.2, because TLS 1.3 suites are fixed by the crypto library.
