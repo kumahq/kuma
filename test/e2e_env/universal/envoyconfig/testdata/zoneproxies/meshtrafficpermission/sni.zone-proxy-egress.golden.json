@@ -1,5 +1,34 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_zoneegress_dp_zone-proxy-egress/filterChains/0/filters/0/typedConfig/httpFilters/0/typedConfig/matcher/matcherList/matchers/1",
+      "value": {
+        "onMatch": {
+          "action": {
+            "name": "envoy.filters.rbac.action",
+            "typedConfig": {
+              "@type": "type.googleapis.com/envoy.config.rbac.v3.Action",
+              "name": "kri_mtp_envoyconfig-zoneproxies_kuma-3__mtp-zone-proxy_"
+            }
+          }
+        },
+        "predicate": {
+          "singlePredicate": {
+            "input": {
+              "name": "envoy.matching.inputs.server_name",
+              "typedConfig": {
+                "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.ServerNameInput"
+              }
+            },
+            "valueMatch": {
+              "exact": "sni.extsvc.envoyconfig-zoneproxies.kuma-3.mes-zone-proxy.80"
+            }
+          }
+        }
+      }
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_extsvc_envoyconfig-zoneproxies_kuma-3__mes-zone-proxy_80": {
@@ -218,6 +247,30 @@
                                     },
                                     "valueMatch": {
                                       "prefix": "spiffe://envoyconfig-zoneproxies.kuma-3.mesh.local"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "onMatch": {
+                                  "action": {
+                                    "name": "envoy.filters.rbac.action",
+                                    "typedConfig": {
+                                      "@type": "type.googleapis.com/envoy.config.rbac.v3.Action",
+                                      "name": "kri_mtp_envoyconfig-zoneproxies_kuma-3__mtp-zone-proxy_"
+                                    }
+                                  }
+                                },
+                                "predicate": {
+                                  "singlePredicate": {
+                                    "input": {
+                                      "name": "envoy.matching.inputs.server_name",
+                                      "typedConfig": {
+                                        "@type": "type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.ServerNameInput"
+                                      }
+                                    },
+                                    "valueMatch": {
+                                      "exact": "sni.extsvc.envoyconfig-zoneproxies.kuma-3.mes-zone-proxy.80"
                                     }
                                   }
                                 }
@@ -583,7 +636,15 @@
                         "resourceApiVersion": "V3"
                       }
                     }
-                  ]
+                  ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  }
                 }
               }
             }

@@ -1,5 +1,15 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/mpp-added-cluster",
+      "value": {
+        "connectTimeout": "7s",
+        "name": "mpp-added-cluster",
+        "type": "STATIC"
+      }
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000": {
@@ -37,6 +47,11 @@
         },
         "name": "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-test-server_80",
         "type": "EDS"
+      },
+      "mpp-added-cluster": {
+        "connectTimeout": "7s",
+        "name": "mpp-added-cluster",
+        "type": "STATIC"
       },
       "system_envoy_admin": {
         "circuitBreakers": {
@@ -502,7 +517,15 @@
                         "resourceApiVersion": "V3"
                       }
                     }
-                  ]
+                  ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  }
                 }
               }
             }

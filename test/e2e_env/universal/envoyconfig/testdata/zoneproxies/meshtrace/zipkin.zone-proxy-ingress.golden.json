@@ -1,5 +1,41 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
+      "value": {
+        "circuitBreakers": {
+          "thresholds": [
+            {
+              "trackRemaining": true
+            }
+          ]
+        },
+        "connectTimeout": "5s",
+        "loadAssignment": {
+          "clusterName": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
+          "endpoints": [
+            {
+              "lbEndpoints": [
+                {
+                  "endpoint": {
+                    "address": {
+                      "socketAddress": {
+                        "address": "zipkin.example.com",
+                        "portValue": 9411
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "name": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
+        "type": "STRICT_DNS"
+      }
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig-zoneproxies_kuma-3__zone-proxy-demo-client_3000": {
@@ -68,6 +104,37 @@
         },
         "name": "system_envoy_admin",
         "type": "STATIC"
+      },
+      "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans": {
+        "circuitBreakers": {
+          "thresholds": [
+            {
+              "trackRemaining": true
+            }
+          ]
+        },
+        "connectTimeout": "5s",
+        "loadAssignment": {
+          "clusterName": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
+          "endpoints": [
+            {
+              "lbEndpoints": [
+                {
+                  "endpoint": {
+                    "address": {
+                      "socketAddress": {
+                        "address": "zipkin.example.com",
+                        "portValue": 9411
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "name": "system_meshtrace_zipkin_http---zipkin-example-com-9411-api-v2-spans",
+        "type": "STRICT_DNS"
       },
       "system_probe_readiness": {
         "circuitBreakers": {
@@ -502,7 +569,15 @@
                         "resourceApiVersion": "V3"
                       }
                     }
-                  ]
+                  ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  }
                 }
               }
             }
