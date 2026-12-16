@@ -32,9 +32,10 @@ func DirectResponse(virtualHostName string, endpoints []v3.DirectResponseEndpoin
 	})
 }
 
-func ServerSideStaticMTLS(mtlsCerts core_xds.ServerSideMTLSCerts) FilterChainBuilderOpt {
+func ServerSideStaticMTLS(mtlsCerts core_xds.ServerSideMTLSCerts, cipherSuites []string) FilterChainBuilderOpt {
 	return AddFilterChainConfigurer(&v3.ServerSideStaticMTLSConfigurer{
-		MTLSCerts: mtlsCerts,
+		MTLSCerts:    mtlsCerts,
+		CipherSuites: cipherSuites,
 	})
 }
 

@@ -1,5 +1,29 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/lbPolicy",
+      "value": "MAGLEV"
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/maglevLbConfig",
+      "value": {
+        "tableSize": "17"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/route/hashPolicy",
+      "value": [
+        {
+          "cookie": {
+            "name": "session_id"
+          }
+        }
+      ]
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -91,6 +115,10 @@
             "ads": {},
             "resourceApiVersion": "V3"
           }
+        },
+        "lbPolicy": "MAGLEV",
+        "maglevLbConfig": {
+          "tableSize": "17"
         },
         "name": "kri_msvc_envoyconfig_kuma-3__test-server_80",
         "transportSocket": {
@@ -549,6 +577,13 @@
                             "name": "9Zuf5Tg79OuZcQITwBbQykxAk2u4fRKrwYn3//AL4Yo=",
                             "route": {
                               "cluster": "kri_msvc_envoyconfig_kuma-3__test-server_80",
+                              "hashPolicy": [
+                                {
+                                  "cookie": {
+                                    "name": "session_id"
+                                  }
+                                }
+                              ],
                               "idleTimeout": "1800s",
                               "timeout": "15s"
                             }
@@ -1016,6 +1051,14 @@
                       }
                     }
                   ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  },
                   "validationContext": {
                     "matchTypedSubjectAltNames": [
                       {

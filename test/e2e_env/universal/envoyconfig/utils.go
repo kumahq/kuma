@@ -2,9 +2,11 @@ package envoyconfig
 
 import (
 	"encoding/json"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	. "github.com/onsi/ginkgo/v2"
@@ -378,4 +380,50 @@ func waitConfigStable(mesh, dpp string) {
 		prev = cur
 		g.Expect(stable).To(BeNumerically(">=", 2), "dataplane %s xDS not yet stable", dpp)
 	}, "30s", "1s").Should(Succeed())
+}
+
+// waitForShadowPolicyEffect blocks the golden update until the shadow
+// policies installed by the input have reached the control plane. Writing a
+// golden on the first inspect after an install captures the pre-policy
+// config: the resource exists in the API server but the CP has not seen the
+// watch event yet, so the shadow xDS equals the running config, diff is empty
+// and the golden silently stops asserting anything.
+//
+// It never fails the spec: some inputs install a policy that changes nothing
+// for the data planes pinned here, so the wait is only a settle.
+func waitForShadowPolicyEffect(input, mesh string, dpps ...string) {
+	GinkgoHelper()
+	if os.Getenv("UPDATE_GOLDEN_FILES") != "true" || !strings.Contains(input, "kind: Mesh") {
+		return
+	}
+	previous := map[string]string{}
+	stable := map[string]int{}
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		allHaveEffect, anyHasEffect, allStable := true, false, true
+		for _, dpp := range dpps {
+			cfg := getConfig(mesh, dpp)
+			var parsed struct {
+				Diff []json.RawMessage `json:"diff"`
+			}
+			if json.Unmarshal([]byte(cfg), &parsed) != nil || len(parsed.Diff) == 0 {
+				allHaveEffect = false
+			} else {
+				anyHasEffect = true
+			}
+			if cfg == previous[dpp] {
+				stable[dpp]++
+			} else {
+				stable[dpp] = 0
+			}
+			previous[dpp] = cfg
+			if stable[dpp] < 5 {
+				allStable = false
+			}
+		}
+		if allHaveEffect || (anyHasEffect && allStable) {
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
 }

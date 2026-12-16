@@ -41,6 +41,7 @@ With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp dra
 
 Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites): the inbound listener, the outbound connection, the zone proxy listeners and the route backend clusters.
 The `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP, the diagnostics server and the Kubernetes admission webhook server is that same list.
+The data plane admin listener that the control plane dials over mTLS for readiness also lists it.
 `general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
 TLS 1.3 is what a default pair of data plane proxies already negotiates, and this change leaves the version range alone: no minimum moves above `TLSv1_2`, so a peer that has not restarted on this version yet keeps connecting, and a proxy older than 3.0 that caps itself at TLS 1.2 negotiates TLS 1.2 with the new suite list.
 The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting.
@@ -51,7 +52,10 @@ A `MeshTLS` policy still accepts every cipher suite and every TLS version it acc
 **Action required**
 
 None for an installation whose `MeshTLS` policies leave `tlsCiphers` unset, because Envoy's default list contains the four FedRAMP suites.
+None for a control plane client that offers fewer suites, as long as it offers an ECDHE AES-GCM one: Envoy and Go clients already do.
+A TLS 1.2 client limited to a CBC suite or to the `TLS_RSA_*` key exchange, which Go servers accepted before this change, no longer reaches the control plane servers: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
 A `MeshTLS` policy that lists only suites outside the FedRAMP list, for example the two ChaCha20-Poly1305 suites, can no longer reach a peer whose policy leaves `tlsCiphers` unset: add one of the FedRAMP suites to that policy's `tlsCiphers`.
+A policy whose `targetRef` matches only the destination sets the receiving side, while the connecting side takes its list from the `MeshTLS` policy that matches that data plane, normally the default one: give that policy the suite the destination pins, otherwise the two lists share nothing and those connections fail.
 A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides, with Envoy's TLS 1.2 floor and the FedRAMP suite list.
 A `MeshTLS` policy that asks for TLS 1.0 or 1.1 and leaves `tlsCiphers` unset keeps Envoy's default cipher list, because the FedRAMP suites only exist from TLS 1.2.
 To keep the audit list narrow, put `tlsCiphers` inside the ECDHE AES-GCM list, and note that `tlsCiphers` only affects connections that negotiate TLS 1.2.

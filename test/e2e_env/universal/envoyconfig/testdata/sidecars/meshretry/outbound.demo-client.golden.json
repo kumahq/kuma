@@ -1,5 +1,18 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/kri_msvc_envoyconfig_kuma-3__test-server_80/filterChains/0/filters/0/typedConfig/routeConfig/virtualHosts/0/routes/0/route/retryPolicy",
+      "value": {
+        "numRetries": 2,
+        "retryBackOff": {
+          "baseInterval": "3s",
+          "maxInterval": "240s"
+        },
+        "retryOn": "5xx"
+      }
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -537,6 +550,14 @@
                             "route": {
                               "cluster": "kri_msvc_envoyconfig_kuma-3__test-server_80",
                               "idleTimeout": "1800s",
+                              "retryPolicy": {
+                                "numRetries": 2,
+                                "retryBackOff": {
+                                  "baseInterval": "3s",
+                                  "maxInterval": "240s"
+                                },
+                                "retryOn": "5xx"
+                              },
                               "timeout": "15s"
                             }
                           }
@@ -940,6 +961,14 @@
                       }
                     }
                   ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  },
                   "validationContext": {
                     "matchTypedSubjectAltNames": [
                       {

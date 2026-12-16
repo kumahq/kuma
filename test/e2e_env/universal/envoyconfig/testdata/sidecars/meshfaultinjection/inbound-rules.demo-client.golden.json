@@ -521,6 +521,14 @@
                   "requestHeadersTimeout": "0s",
                   "routeConfig": {
                     "name": "kri_msvc_envoyconfig_kuma-3__test-server_80",
+                    "requestHeadersToAdd": [
+                      {
+                        "header": {
+                          "key": "x-kuma-tags",
+                          "value": "\u0026kuma.io/display-name=demo-client\u0026\u0026kuma.io/env=universal\u0026\u0026kuma.io/mesh=envoyconfig\u0026\u0026kuma.io/origin=zone\u0026\u0026kuma.io/workload=demo-client\u0026\u0026kuma.io/zone=kuma-3\u0026\u0026service=demo-client\u0026\u0026team=client-owners\u0026"
+                        }
+                      }
+                    ],
                     "validateClusters": false,
                     "virtualHosts": [
                       {
@@ -940,6 +948,14 @@
                       }
                     }
                   ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  },
                   "validationContext": {
                     "matchTypedSubjectAltNames": [
                       {

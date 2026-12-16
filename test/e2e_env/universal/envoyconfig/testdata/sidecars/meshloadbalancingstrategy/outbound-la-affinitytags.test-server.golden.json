@@ -1,5 +1,25 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/commonLbConfig",
+      "value": {
+        "localityWeightedLbConfig": {}
+      }
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.endpoint.v3.ClusterLoadAssignment/kri_msvc_envoyconfig_kuma-3__test-server_80/endpoints/0/loadBalancingWeight",
+      "value": 1
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.endpoint.v3.ClusterLoadAssignment/kri_msvc_envoyconfig_kuma-3__test-server_80/policy",
+      "value": {
+        "overprovisioningFactor": 200
+      }
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -84,6 +104,9 @@
               "trackRemaining": true
             }
           ]
+        },
+        "commonLbConfig": {
+          "localityWeightedLbConfig": {}
         },
         "connectTimeout": "5s",
         "edsClusterConfig": {
@@ -442,11 +465,15 @@
                 }
               }
             ],
+            "loadBalancingWeight": 1,
             "locality": {
               "zone": "kuma-3"
             }
           }
-        ]
+        ],
+        "policy": {
+          "overprovisioningFactor": 200
+        }
       }
     },
     "type.googleapis.com/envoy.config.listener.v3.Listener": {
@@ -1016,6 +1043,14 @@
                       }
                     }
                   ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  },
                   "validationContext": {
                     "matchTypedSubjectAltNames": [
                       {

@@ -17,6 +17,22 @@ func TLSVersion(minVersion string) (uint16, error) {
 	return v, nil
 }
 
+// ValidateTLSVersionRange rejects a minimum above the maximum. crypto/tls
+// accepts such a tls.Config and then fails every handshake, which on a server
+// the API server dials is a failure with no signal at startup.
+func ValidateTLSVersionRange(minVersion, maxVersion string) error {
+	min, minErr := TLSVersion(minVersion)
+	max, maxErr := TLSVersion(maxVersion)
+	if minErr != nil || maxErr != nil || min == 0 || max == 0 {
+		// each value on its own is reported by its own check
+		return nil
+	}
+	if min > max {
+		return fmt.Errorf("minimum version %s is above maximum version %s", minVersion, maxVersion)
+	}
+	return nil
+}
+
 func TLSCiphers(ciphers []string) ([]uint16, error) {
 	if len(ciphers) == 0 {
 		return nil, nil

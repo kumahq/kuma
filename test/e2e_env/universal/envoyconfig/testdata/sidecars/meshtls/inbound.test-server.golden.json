@@ -1,5 +1,71 @@
 {
-  "diff": [],
+  "diff": [
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__demo-client_3000/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/0",
+      "value": "ECDHE-ECDSA-AES128-GCM-SHA256"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__demo-client_3000/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/0",
+      "value": "ECDHE-RSA-AES128-GCM-SHA256"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__demo-client_3000/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/1",
+      "value": "ECDHE-RSA-AES256-GCM-SHA384"
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__demo-client_3000/transportSocket/typedConfig/commonTlsContext/tlsParams/tlsMinimumProtocolVersion",
+      "value": "TLSv1_3"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/0",
+      "value": "ECDHE-ECDSA-AES128-GCM-SHA256"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/0",
+      "value": "ECDHE-RSA-AES128-GCM-SHA256"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/1",
+      "value": "ECDHE-RSA-AES256-GCM-SHA384"
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.cluster.v3.Cluster/kri_msvc_envoyconfig_kuma-3__test-server_80/transportSocket/typedConfig/commonTlsContext/tlsParams/tlsMinimumProtocolVersion",
+      "value": "TLSv1_3"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/0",
+      "value": "ECDHE-ECDSA-AES128-GCM-SHA256"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/0",
+      "value": "ECDHE-RSA-AES128-GCM-SHA256"
+    },
+    {
+      "op": "remove",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/transportSocket/typedConfig/commonTlsContext/tlsParams/cipherSuites/1",
+      "value": "ECDHE-RSA-AES256-GCM-SHA384"
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/transportSocket/typedConfig/commonTlsContext/tlsParams/tlsMaximumProtocolVersion",
+      "value": "TLSv1_3"
+    },
+    {
+      "op": "add",
+      "path": "/type.googleapis.com~1envoy.config.listener.v3.Listener/self_inbound_dp_80/filterChains/0/transportSocket/typedConfig/commonTlsContext/tlsParams/tlsMinimumProtocolVersion",
+      "value": "TLSv1_3"
+    }
+  ],
   "xds": {
     "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
       "kri_msvc_envoyconfig_kuma-3__demo-client_3000": {
@@ -56,12 +122,10 @@
               ],
               "tlsParams": {
                 "cipherSuites": [
-                  "ECDHE-ECDSA-AES128-GCM-SHA256",
-                  "ECDHE-RSA-AES128-GCM-SHA256",
-                  "ECDHE-ECDSA-AES256-GCM-SHA384",
-                  "ECDHE-RSA-AES256-GCM-SHA384"
+                  "ECDHE-ECDSA-AES256-GCM-SHA384"
                 ],
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "tlsMinimumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.demo-client.3000"
@@ -131,12 +195,10 @@
               ],
               "tlsParams": {
                 "cipherSuites": [
-                  "ECDHE-ECDSA-AES128-GCM-SHA256",
-                  "ECDHE-RSA-AES128-GCM-SHA256",
-                  "ECDHE-ECDSA-AES256-GCM-SHA384",
-                  "ECDHE-RSA-AES256-GCM-SHA384"
+                  "ECDHE-ECDSA-AES256-GCM-SHA384"
                 ],
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "tlsMinimumProtocolVersion": "TLSv1_3"
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.test-server.80"
@@ -739,11 +801,10 @@
                   ],
                   "tlsParams": {
                     "cipherSuites": [
-                      "ECDHE-ECDSA-AES128-GCM-SHA256",
-                      "ECDHE-RSA-AES128-GCM-SHA256",
-                      "ECDHE-ECDSA-AES256-GCM-SHA384",
-                      "ECDHE-RSA-AES256-GCM-SHA384"
-                    ]
+                      "ECDHE-ECDSA-AES256-GCM-SHA384"
+                    ],
+                    "tlsMaximumProtocolVersion": "TLSv1_3",
+                    "tlsMinimumProtocolVersion": "TLSv1_3"
                   }
                 },
                 "requireClientCertificate": true
@@ -1016,6 +1077,14 @@
                       }
                     }
                   ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  },
                   "validationContext": {
                     "matchTypedSubjectAltNames": [
                       {
