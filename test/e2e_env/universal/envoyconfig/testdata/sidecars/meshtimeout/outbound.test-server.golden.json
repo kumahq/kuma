@@ -116,7 +116,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "cipherSuites": [
+                  "ECDHE-ECDSA-AES128-GCM-SHA256",
+                  "ECDHE-RSA-AES128-GCM-SHA256",
+                  "ECDHE-ECDSA-AES256-GCM-SHA384",
+                  "ECDHE-RSA-AES256-GCM-SHA384"
+                ]
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.demo-client.3000"
@@ -185,7 +191,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "cipherSuites": [
+                  "ECDHE-ECDSA-AES128-GCM-SHA256",
+                  "ECDHE-RSA-AES128-GCM-SHA256",
+                  "ECDHE-ECDSA-AES256-GCM-SHA384",
+                  "ECDHE-RSA-AES256-GCM-SHA384"
+                ]
               }
             },
             "sni": "sni.msvc.envoyconfig.kuma-3.test-server.80"
@@ -785,7 +797,15 @@
                         "resourceApiVersion": "V3"
                       }
                     }
-                  ]
+                  ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  }
                 },
                 "requireClientCertificate": true
               }

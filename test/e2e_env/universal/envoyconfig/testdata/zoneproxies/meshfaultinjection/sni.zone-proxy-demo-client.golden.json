@@ -55,7 +55,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "cipherSuites": [
+                  "ECDHE-ECDSA-AES128-GCM-SHA256",
+                  "ECDHE-RSA-AES128-GCM-SHA256",
+                  "ECDHE-ECDSA-AES256-GCM-SHA384",
+                  "ECDHE-RSA-AES256-GCM-SHA384"
+                ]
               }
             },
             "sni": "sni.extsvc.envoyconfig-zoneproxies.kuma-3.mes-zone-proxy.80"
@@ -129,7 +135,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "cipherSuites": [
+                  "ECDHE-ECDSA-AES128-GCM-SHA256",
+                  "ECDHE-RSA-AES128-GCM-SHA256",
+                  "ECDHE-ECDSA-AES256-GCM-SHA384",
+                  "ECDHE-RSA-AES256-GCM-SHA384"
+                ]
               }
             },
             "sni": "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-demo-client.3000"
@@ -198,7 +210,13 @@
                 }
               ],
               "tlsParams": {
-                "tlsMaximumProtocolVersion": "TLSv1_3"
+                "tlsMaximumProtocolVersion": "TLSv1_3",
+                "cipherSuites": [
+                  "ECDHE-ECDSA-AES128-GCM-SHA256",
+                  "ECDHE-RSA-AES128-GCM-SHA256",
+                  "ECDHE-ECDSA-AES256-GCM-SHA384",
+                  "ECDHE-RSA-AES256-GCM-SHA384"
+                ]
               }
             },
             "sni": "sni.msvc.envoyconfig-zoneproxies.kuma-3.zone-proxy-test-server.80"
@@ -593,7 +611,7 @@
                       {
                         "header": {
                           "key": "x-kuma-tags",
-                          "value": "\u0026kuma.io/display-name=zone-proxy-demo-client\u0026\u0026kuma.io/env=universal\u0026\u0026kuma.io/mesh=envoyconfig-zoneproxies\u0026\u0026kuma.io/origin=zone\u0026\u0026kuma.io/workload=zone-proxy-demo-client\u0026\u0026kuma.io/zone=kuma-3\u0026\u0026service=zone-proxy-demo-client\u0026\u0026team=client-owners\u0026"
+                          "value": "&kuma.io/display-name=zone-proxy-demo-client&&kuma.io/env=universal&&kuma.io/mesh=envoyconfig-zoneproxies&&kuma.io/origin=zone&&kuma.io/workload=zone-proxy-demo-client&&kuma.io/zone=kuma-3&&service=zone-proxy-demo-client&&team=client-owners&"
                         }
                       }
                     ],
@@ -726,7 +744,7 @@
                       {
                         "header": {
                           "key": "x-kuma-tags",
-                          "value": "\u0026kuma.io/display-name=zone-proxy-demo-client\u0026\u0026kuma.io/env=universal\u0026\u0026kuma.io/mesh=envoyconfig-zoneproxies\u0026\u0026kuma.io/origin=zone\u0026\u0026kuma.io/workload=zone-proxy-demo-client\u0026\u0026kuma.io/zone=kuma-3\u0026\u0026service=zone-proxy-demo-client\u0026\u0026team=client-owners\u0026"
+                          "value": "&kuma.io/display-name=zone-proxy-demo-client&&kuma.io/env=universal&&kuma.io/mesh=envoyconfig-zoneproxies&&kuma.io/origin=zone&&kuma.io/workload=zone-proxy-demo-client&&kuma.io/zone=kuma-3&&service=zone-proxy-demo-client&&team=client-owners&"
                         }
                       }
                     ],
@@ -871,7 +889,15 @@
                         "resourceApiVersion": "V3"
                       }
                     }
-                  ]
+                  ],
+                  "tlsParams": {
+                    "cipherSuites": [
+                      "ECDHE-ECDSA-AES128-GCM-SHA256",
+                      "ECDHE-RSA-AES128-GCM-SHA256",
+                      "ECDHE-ECDSA-AES256-GCM-SHA384",
+                      "ECDHE-RSA-AES256-GCM-SHA384"
+                    ]
+                  }
                 },
                 "requireClientCertificate": true
               }
