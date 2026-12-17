@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -88,10 +89,10 @@ func handshake(serverConf, clientConf *tls.Config) (tls.ConnectionState, error) 
 
 	serverErr := make(chan error, 1)
 	go func() {
-		serverErr <- tls.Server(serverConn, serverConf).Handshake()
+		serverErr <- tls.Server(serverConn, serverConf).HandshakeContext(context.Background())
 	}()
 	client := tls.Client(clientConn, clientConf)
-	err := client.Handshake()
+	err := client.HandshakeContext(context.Background())
 	if err != nil {
 		<-serverErr
 		return tls.ConnectionState{}, err
