@@ -146,12 +146,16 @@ Uses `mise` (config: `mise.toml`). Install via `make install`. Includes: buf, gi
 
 ## Gotchas
 
+- **e2e goldens**: regenerate `test/e2e_env/**/testdata/*.golden.json` only with `make test/e2e-golden-files-universal UPDATE_GOLDEN_FILES=true GINKGO_E2E_TEST_FLAGS="--focus-file=<suite>"`, never by hand - the `diff` array is generated.
+- **e2e goldens, shadow policies**: an update run that writes a golden before the control plane has seen the `kuma.io/effect: shadow` policy pins the pre-policy state, with `"diff": []`; check that a shadow-policy spec still carries a non-empty `diff` before committing a batch, because the spec then passes while asserting nothing.
+- **Stale `GOROOT`**: with `GOROOT` exported to an older mise Go, every `make` build dies with `compile: version "goX" does not match go tool version "goY"`; run `env -u GOROOT make ...`.
 - **RBAC gate**: if `deployments/` RBAC manifests change, `UPGRADE.md` must also be updated or `make check` fails
 - **`UPGRADE.md` sections**: never add notes to a released version's section (check `git tag -l 'v*'`). On `master`, use the next minor as `## Upgrade to \`X.Y.x\`` (e.g. `3.1.x` after `3.0.0` ships), creating it above the newest section if missing
 - **Import aliases required**: `.golangci.yml` enforces `core_mesh`, `mesh_proto`, `core_model`, `common_api`, etc. See `.claude/rules/linting.md`
 - **Cached resources are read-only**: `pkg/core/resources/manager/cache.go` returns shared instances. Never modify them
 - **`pkg/` cannot import `app/`**: architectural boundary enforced by depguard linter
 - **Git worktrees**: run `mise trust && make install` in a fresh worktree before any `make` target. Make reads `KUMA_DIR` from the environment (`KUMA_DIR ?= .` in `mk/dev.mk`), so if it's exported to another checkout, prefix targets with `KUMA_DIR=.`
+- **Container structure tests**: the parent project reuses `test/container-structure/*.yaml` for its UBI images (which ship a shell), so a new check there (e.g. "no `/bin/sh`") can break its builds
 - **kumactl flags**: adding or renaming a kumactl flag changes `app/kumactl/cmd/completion/testdata/bash.golden`. Run `make test TEST_PKG_LIST=./app/...`, not only the command's package
 
 ## Common issues

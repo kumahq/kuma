@@ -13,10 +13,12 @@ import (
 	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	"github.com/pkg/errors"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	bldrs_common "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
 	bldrs_tls "github.com/kumahq/kuma/v3/pkg/envoy/builders/tls"
 	util_maps "github.com/kumahq/kuma/v3/pkg/util/maps"
+	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/dynconf"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
@@ -140,7 +142,10 @@ func (g AdminProxyGenerator) Generate(ctx context.Context, _ *core_xds.ResourceS
 		filterChains = append(filterChains, envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
 			Configure(envoy_listeners.MatchTransportProtocol("tls")).
 			Configure(envoy_listeners.StaticEndpoints(proxy.Metadata.GetIPv6Enabled(), envoyAdminListenerName, staticTlsEndpointPaths)).
-			Configure(envoy_listeners.ServerSideStaticMTLS(proxy.EnvoyAdminMTLSCerts)),
+			Configure(envoy_listeners.ServerSideStaticMTLS(
+				proxy.EnvoyAdminMTLSCerts,
+				util_slices.Map(common_tls.FedRAMPCiphers, common_tls.TlsCipher.String),
+			)),
 		))
 
 		listener, err := envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, g.getAddress(proxy), adminPort, core_xds.SocketAddressProtocolTCP).
@@ -214,7 +219,7 @@ func (g AdminProxyGenerator) generateIdentityReadiness(resources *core_xds.Resou
 				bldrs_tls.TlsCertificateSdsSecretConfigs([]*bldrs_common.Builder[envoy_tls.SdsSecretConfig]{
 					bldrs_tls.NewTlsCertificateSdsSecretConfigs().Configure(secretSource()),
 				}),
-			),
+			).Configure(bldrs_tls.CipherSuites(common_tls.FedRAMPCiphers)),
 		)).Build()
 	if err != nil {
 		return err

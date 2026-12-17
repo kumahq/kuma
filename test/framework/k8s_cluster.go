@@ -43,6 +43,7 @@ import (
 	"github.com/kumahq/kuma/v3/test/framework/envoy_admin/tunnel"
 	"github.com/kumahq/kuma/v3/test/framework/kumactl"
 	"github.com/kumahq/kuma/v3/test/framework/portforward"
+	"github.com/kumahq/kuma/v3/test/framework/utils"
 )
 
 type K8sNetworkingState struct {
@@ -1760,22 +1761,27 @@ func (c *K8sCluster) PreloadImages(images ...string) error {
 			} else if exec.CommandContext(pullCtx, "docker", "image", "inspect", img).Run() == nil {
 				return
 			}
+			source := utils.DockerHubImage(img)
 			_, err := retry.DoWithRetryContextE(c.GetTesting(), context.Background(), "pull image "+img, 5, 5*time.Second, func() (string, error) {
-				pullCmd := exec.CommandContext(pullCtx, "docker", "pull", "--quiet", img)
+				pullCmd := exec.CommandContext(pullCtx, "docker", "pull", "--quiet", source)
 				out, err := pullCmd.CombinedOutput()
 				return strings.TrimSpace(string(out)), err
 			})
 			if err != nil {
-				pullErrs[i] = errors.Wrapf(err, "docker pull %s", img)
+				pullErrs[i] = errors.Wrapf(err, "docker pull %s", source)
 				return
 			}
 			// If the image is digest-pinned, also tag it locally as the bare
 			// `<repo>:<tag>` form so that `docker save` / `k3d image import`
 			// preserves the tag in the cluster's containerd image store.
-			tagged, digestRef, ok := splitDigestRef(img)
+			tagged, _, ok := splitDigestRef(img)
 			if !ok {
+				if source != img {
+					pullErrs[i] = tagDigestRef(img, source)
+				}
 				return
 			}
+			_, digestRef, _ := splitDigestRef(source)
 			if err := tagDigestRef(tagged, digestRef); err != nil {
 				pullErrs[i] = err
 			}

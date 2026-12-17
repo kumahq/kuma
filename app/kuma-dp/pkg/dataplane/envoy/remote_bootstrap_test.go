@@ -316,7 +316,8 @@ var _ = Describe("Remote Bootstrap", func() {
 		)
 
 		// then
-		Expect(err).To(MatchError("Dataplane entity not found. If you are running on Universal please create a Dataplane entity on kuma-cp before starting kuma-dp or pass it to kuma-dp run --dataplane-file=/file. If you are running on Kubernetes, please check the kuma-cp logs to determine why the Dataplane entity could not be created by the automatic sidecar injection."))
+		Expect(err).To(MatchError(DpNotFoundErr))
+		Expect(err).To(MatchError(context.DeadlineExceeded))
 	})
 })
 
@@ -389,5 +390,7 @@ func newOptsBuilder() optsBuilder {
 	cfg.DataplaneRuntime.Token = "token"
 	cfg.DataplaneRuntime.BinaryPath = filepath.Join("testdata", "envoy-mock.exit-0.sh")
 	cfg.DataplaneRuntime.WorkDir = "/tmp"
+	// Pin it, otherwise the request carries the memory limit of the cgroup the test runs in.
+	cfg.DataplaneRuntime.Resources.MaxMemoryBytes = 2147483648
 	return optsBuilder{Config: cfg}
 }

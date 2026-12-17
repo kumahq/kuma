@@ -44,7 +44,7 @@ func DefaultGlobalConfig() *GlobalConfig {
 			MaxMsgSize:               10 * 1024 * 1024,
 			MsgSendTimeout:           config_types.Duration{Duration: 60 * time.Second},
 			TlsMinVersion:            "TLSv1_2",
-			TlsCipherSuites:          []string{},
+			TlsCipherSuites:          config_types.FedRAMPCiphers,
 			NackBackoff:              config_types.Duration{Duration: 5 * time.Second},
 			LogPayloads:              false,
 			EventBasedWatchdog: GlobalEventBasedWatchdogConfig{

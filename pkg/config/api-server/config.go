@@ -131,6 +131,9 @@ func (a *ApiServerHTTPSConfig) Validate() error {
 	if _, err := config_types.TLSVersion(a.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
 	}
+	if err := config_types.ValidateTLSVersionRange(a.TlsMinVersion, a.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
+	}
 	if _, err := config_types.TLSCiphers(a.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}
@@ -249,7 +252,7 @@ func DefaultApiServerConfig() *ApiServerConfig {
 			TlsCertFile:     "", // autoconfigured
 			TlsKeyFile:      "", // autoconfigured
 			TlsMinVersion:   "TLSv1_2",
-			TlsCipherSuites: []string{},
+			TlsCipherSuites: config_types.FedRAMPCiphers,
 		},
 		Authn: ApiServerAuthn{
 			Type:             "tokens",

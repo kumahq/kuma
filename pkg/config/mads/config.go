@@ -20,7 +20,7 @@ func DefaultMonitoringAssignmentServerConfig() *MonitoringAssignmentServerConfig
 		ApiVersions:               []mads.ApiVersion{mads.API_V1},
 		AssignmentRefreshInterval: config_types.Duration{Duration: 1 * time.Second},
 		TlsMinVersion:             "TLSv1_2",
-		TlsCipherSuites:           []string{},
+		TlsCipherSuites:           config_types.FedRAMPCiphers,
 	}
 }
 
@@ -90,6 +90,9 @@ func (c *MonitoringAssignmentServerConfig) Validate() error {
 	}
 	if _, err := config_types.TLSVersion(c.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
+	}
+	if err := config_types.ValidateTLSVersionRange(c.TlsMinVersion, c.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
 	}
 	if _, err := config_types.TLSCiphers(c.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))

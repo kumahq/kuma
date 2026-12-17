@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"go.uber.org/multierr"
 
 	kuma_cp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	dp_server "github.com/kumahq/kuma/v3/pkg/config/dp-server"
+	config_types "github.com/kumahq/kuma/v3/pkg/config/types"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/tls"
 	util_net "github.com/kumahq/kuma/v3/pkg/util/net"
@@ -30,7 +32,9 @@ func autoconfigure(cfg *kuma_cp.Config) error {
 	if err := autoconfigureTLS(cfg); err != nil {
 		return errors.Wrap(err, "could not autogenerate TLS certificate")
 	}
-	autoconfigureServersTLS(cfg)
+	if err := autoconfigureServersTLS(cfg); err != nil {
+		return err
+	}
 	autoconfigBootstrapXdsParams(cfg)
 	if err := autoconfigureInterCp(cfg); err != nil {
 		return errors.Wrap(err, "could not autoconfigure Inter CP config")
@@ -61,7 +65,7 @@ func autoconfigureDpServerAuth(cfg *kuma_cp.Config) {
 	}
 }
 
-func autoconfigureServersTLS(cfg *kuma_cp.Config) {
+func autoconfigureServersTLS(cfg *kuma_cp.Config) error {
 	if cfg.Multizone.Global.KDS.TlsCertFile == "" {
 		cfg.Multizone.Global.KDS.TlsCertFile = cfg.General.TlsCertFile
 		cfg.Multizone.Global.KDS.TlsKeyFile = cfg.General.TlsKeyFile
@@ -89,6 +93,7 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.ApiServer.HTTPS.TlsMinVersion = cfg.General.TlsMinVersion
 		cfg.MonitoringAssignmentServer.TlsMinVersion = cfg.General.TlsMinVersion
 		cfg.InterCp.Server.TlsMinVersion = cfg.General.TlsMinVersion
+		cfg.Runtime.Kubernetes.AdmissionServer.TlsMinVersion = cfg.General.TlsMinVersion
 	}
 	if cfg.General.TlsMaxVersion != "" {
 		cfg.Diagnostics.TlsMaxVersion = cfg.General.TlsMaxVersion
@@ -97,6 +102,7 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.ApiServer.HTTPS.TlsMaxVersion = cfg.General.TlsMaxVersion
 		cfg.MonitoringAssignmentServer.TlsMaxVersion = cfg.General.TlsMaxVersion
 		cfg.InterCp.Server.TlsMaxVersion = cfg.General.TlsMaxVersion
+		cfg.Runtime.Kubernetes.AdmissionServer.TlsMaxVersion = cfg.General.TlsMaxVersion
 	}
 	if len(cfg.General.TlsCipherSuites) > 0 {
 		cfg.Diagnostics.TlsCipherSuites = cfg.General.TlsCipherSuites
@@ -105,7 +111,25 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.ApiServer.HTTPS.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.MonitoringAssignmentServer.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.InterCp.Server.TlsCipherSuites = cfg.General.TlsCipherSuites
+		cfg.Runtime.Kubernetes.AdmissionServer.TlsCipherSuites = cfg.General.TlsCipherSuites
 	}
+	// The general values are copied over after config.Load validated each
+	// section on its own, so a general minimum above a per-server maximum is
+	// only visible here. Left alone it starts a server whose every handshake
+	// fails at runtime, with nothing at startup to say so.
+	return multierr.Combine(
+		rangeError("diagnostics", cfg.Diagnostics.TlsMinVersion, cfg.Diagnostics.TlsMaxVersion),
+		rangeError("multizone.global.kds", cfg.Multizone.Global.KDS.TlsMinVersion, cfg.Multizone.Global.KDS.TlsMaxVersion),
+		rangeError("dpServer", cfg.DpServer.TlsMinVersion, cfg.DpServer.TlsMaxVersion),
+		rangeError("apiServer.https", cfg.ApiServer.HTTPS.TlsMinVersion, cfg.ApiServer.HTTPS.TlsMaxVersion),
+		rangeError("monitoringAssignmentServer", cfg.MonitoringAssignmentServer.TlsMinVersion, cfg.MonitoringAssignmentServer.TlsMaxVersion),
+		rangeError("interCp.server", cfg.InterCp.Server.TlsMinVersion, cfg.InterCp.Server.TlsMaxVersion),
+		rangeError("runtime.kubernetes.admissionServer", cfg.Runtime.Kubernetes.AdmissionServer.TlsMinVersion, cfg.Runtime.Kubernetes.AdmissionServer.TlsMaxVersion),
+	)
+}
+
+func rangeError(server, minVersion, maxVersion string) error {
+	return errors.Wrap(config_types.ValidateTLSVersionRange(minVersion, maxVersion), server)
 }
 
 func autoconfigureTLS(cfg *kuma_cp.Config) error {
@@ -208,7 +232,7 @@ func saveKeyPair(pair tls.KeyPair, dir workDir) (string, string, error) {
 			autoconfigureLog.Error(err, "failed to close TLS cert file")
 		}
 	}()
-	if err := os.WriteFile(crtFile.Name(), pair.CertPEM, os.ModeTemporary); err != nil { // #nosec G703 -- path from dir.Open, not user input
+	if err := os.WriteFile(crtFile.Name(), pair.CertPEM, 0o600); err != nil { // #nosec G703 -- path from dir.Open, not user input
 		return "", "", errors.Wrapf(err, "failed to save TLS cert into a file %q", crtFile.Name())
 	}
 
@@ -221,7 +245,7 @@ func saveKeyPair(pair tls.KeyPair, dir workDir) (string, string, error) {
 			autoconfigureLog.Error(err, "failed to close TLS key file")
 		}
 	}()
-	if err := os.WriteFile(keyFile.Name(), pair.KeyPEM, os.ModeTemporary); err != nil { // #nosec G703 -- path from dir.Open, not user input
+	if err := os.WriteFile(keyFile.Name(), pair.KeyPEM, 0o600); err != nil { // #nosec G703 -- path from dir.Open, not user input
 		return "", "", errors.Wrapf(err, "failed to save TLS key into a file %q", keyFile.Name())
 	}
 

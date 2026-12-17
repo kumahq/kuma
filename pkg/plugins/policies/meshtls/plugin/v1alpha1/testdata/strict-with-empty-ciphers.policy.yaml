@@ -1,0 +1,8 @@
+targetRef:
+  kind: Mesh
+rules:
+  - default:
+      mode: Strict
+      tlsCiphers: []
+      tlsVersion:
+        min: TLSAuto
