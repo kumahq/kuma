@@ -2,7 +2,6 @@ package k8s
 
 import (
 	"context"
-	crypto_tls "crypto/tls"
 	"os"
 	"strconv"
 	"time"
@@ -21,8 +20,6 @@ import (
 	kube_webhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
-	k8s_runtime "github.com/kumahq/kuma/v3/pkg/config/plugins/runtime/k8s"
-	config_types "github.com/kumahq/kuma/v3/pkg/config/types"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
 	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
@@ -86,7 +83,6 @@ func (p *plugin) BeforeBootstrap(b *core_runtime.Builder, cfg core_plugins.Plugi
 				Host:    b.Config().Runtime.Kubernetes.AdmissionServer.Address,
 				Port:    int(b.Config().Runtime.Kubernetes.AdmissionServer.Port),
 				CertDir: b.Config().Runtime.Kubernetes.AdmissionServer.CertDir,
-				TLSOpts: AdmissionServerTLSOpts(b.Config().Runtime.Kubernetes.AdmissionServer),
 			}),
 			LeaderElection:          true,
 			LeaderElectionID:        "cp-leader-lease",
@@ -286,22 +282,3 @@ var (
 	_ kube_manager.LeaderElectionRunnable = &componentRunnableAdaptor{}
 	_ kube_manager.Runnable               = &componentRunnableAdaptor{}
 )
-
-// AdmissionServerTLSOpts applies the configured TLS versions and cipher suites
-// to the admission webhook listener, which otherwise serves Go's defaults.
-func AdmissionServerTLSOpts(cfg k8s_runtime.AdmissionServerConfig) []func(*crypto_tls.Config) {
-	return []func(*crypto_tls.Config){func(tlsConfig *crypto_tls.Config) {
-		minVersion, err := config_types.TLSVersion(cfg.TlsMinVersion)
-		if err == nil {
-			tlsConfig.MinVersion = minVersion
-		}
-		maxVersion, err := config_types.TLSVersion(cfg.TlsMaxVersion)
-		if err == nil {
-			tlsConfig.MaxVersion = maxVersion
-		}
-		ciphers, err := config_types.TLSCiphers(cfg.TlsCipherSuites)
-		if err == nil {
-			tlsConfig.CipherSuites = ciphers
-		}
-	}}
-}

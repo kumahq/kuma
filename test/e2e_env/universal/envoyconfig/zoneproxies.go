@@ -108,8 +108,6 @@ func TestZoneProxyConfig(inputFile string) {
 	if len(input) > 0 {
 		Expect(universal.Cluster.Install(YamlUniversal(string(input)))).To(Succeed())
 	}
-	waitForShadowPolicyEffect(string(input), zoneProxyMeshName,
-		"zone-proxy-demo-client", "zone-proxy-test-server", zoneProxyIngressDP, zoneProxyEgressDP)
 
 	// Use an explicit timeout long enough for a freshly-registered zone-proxy
 	// DPP to publish a DataplaneInsight, which kumactl `inspect --shadow`

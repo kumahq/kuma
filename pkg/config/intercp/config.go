@@ -20,7 +20,7 @@ func DefaultInterCpConfig() InterCpConfig {
 		Server: InterCpServerConfig{
 			Port:            5683,
 			TlsMinVersion:   "TLSv1_2",
-			TlsCipherSuites: config_types.FedRAMPCiphers,
+			TlsCipherSuites: []string{},
 		},
 	}
 }
@@ -83,9 +83,6 @@ func (i *InterCpServerConfig) Validate() error {
 	}
 	if _, err := config_types.TLSVersion(i.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion "+err.Error()))
-	}
-	if err := config_types.ValidateTLSVersionRange(i.TlsMinVersion, i.TlsMaxVersion); err != nil {
-		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
 	}
 	if _, err := config_types.TLSCiphers(i.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites "+err.Error()))

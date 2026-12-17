@@ -1,7 +1,0 @@
-targetRef:
-  kind: Mesh
-rules:
-  - default:
-      mode: Strict
-      tlsVersion:
-        max: TLS12
