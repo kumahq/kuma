@@ -94,7 +94,7 @@ func handshake(serverConf, clientConf *tls.Config) (tls.ConnectionState, error) 
 	client := tls.Client(clientConn, clientConf)
 	err := client.HandshakeContext(context.Background())
 	if err != nil {
-		<-serverErr
+		_ = <-serverErr
 		return tls.ConnectionState{}, err
 	}
 	if sErr := <-serverErr; sErr != nil {
