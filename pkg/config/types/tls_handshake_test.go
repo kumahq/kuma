@@ -74,6 +74,11 @@ var _ = Describe("FedRAMP servers against the upgrade paths", func() {
 			}), true),
 		Entry("a TLS 1.3 client connects and negotiates TLS 1.3",
 			server(defaultServer), client(func(c *tls.Config) { c.MinVersion = tls.VersionTLS13 }), false),
+		Entry("a TLS 1.2-capped client against a TLS 1.3-only server is refused",
+			server(func(c *tls.Config) {
+				c.MinVersion = tls.VersionTLS13
+				fedramp(c)
+			}), client(func(c *tls.Config) { c.MaxVersion = tls.VersionTLS12 }), true),
 		Entry("a CBC only client is refused",
 			server(defaultServer), client(func(c *tls.Config) {
 				c.MaxVersion = tls.VersionTLS12
