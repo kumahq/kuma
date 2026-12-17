@@ -28,6 +28,7 @@ type DataplaneProxyBuilder struct {
 	APIVersion        core_xds.APIVersion
 	InternalAddresses []core_xds.InternalAddress
 	IncludeShadow     bool
+	FedRAMPCiphers    bool
 	// nil disables caching (inspect, test, egress paths)
 	policyMatchingCache core_plugins.PolicyMatchingCacheAccessor
 }
@@ -69,6 +70,7 @@ func (p *DataplaneProxyBuilder) Build(ctx context.Context, key core_model.Resour
 		Policies:          *matchedPolicies,
 		Metadata:          meta,
 		Zone:              p.Zone,
+		FedRAMPCiphers:    p.FedRAMPCiphers,
 	}
 	for k, pl := range core_plugins.Plugins().ProxyPlugins() {
 		err := pl.Apply(ctx, meshContext, proxy)

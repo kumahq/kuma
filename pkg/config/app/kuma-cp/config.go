@@ -384,9 +384,27 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// FedRAMPCipherMode selects how the FedRAMP cryptography baseline applies.
+type FedRAMPCipherMode string
+
+const (
+	// FedRAMPCipherModeOff leaves the TLS 1.2 cipher lists to Envoy and Go and
+	// lets a policy name any suite.
+	FedRAMPCipherModeOff FedRAMPCipherMode = ""
+	// FedRAMPCipherModeStrict makes the FedRAMP list the default on every mesh
+	// mTLS context and every Kuma server, and rejects a suite outside it.
+	FedRAMPCipherModeStrict FedRAMPCipherMode = "strict"
+)
+
 type GeneralConfig struct {
 	config.BaseConfig
 
+	// FedRAMP restricts TLS to the FedRAMP cryptography baseline: when it is
+	// "strict", every mesh mTLS context and every Kuma server defaults to the
+	// four ECDHE AES-GCM suites, and a policy or a server setting that names a
+	// suite outside that list is rejected. Empty leaves the cipher lists to
+	// Envoy and Go and lets a policy name any suite.
+	FedRAMP FedRAMPCipherMode `json:"fedramp" envconfig:"kuma_general_fedramp"`
 	// DNSCacheTTL represents duration for how long Kuma CP will cache result of resolving dataplane's domain name
 	DNSCacheTTL config_types.Duration `json:"dnsCacheTTL" envconfig:"kuma_general_dns_cache_ttl"`
 	// TlsCertFile defines a path to a file with PEM-encoded TLS cert that will be used across all the Kuma Servers.
@@ -433,6 +451,12 @@ func (g *GeneralConfig) Validate() error {
 	}
 	if _, err := config_types.TLSCiphers(g.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
+	}
+	switch g.FedRAMP {
+	case FedRAMPCipherModeOff, FedRAMPCipherModeStrict:
+	default:
+		errs = multierr.Append(errs, errors.Errorf(".FedRAMP must be either %q or %q, got %q",
+			FedRAMPCipherModeStrict, FedRAMPCipherModeOff, g.FedRAMP))
 	}
 	return errs
 }

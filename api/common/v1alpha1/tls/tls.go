@@ -109,3 +109,15 @@ var AllCiphers = []string{
 	string(EcdheRsaAes256GcmSha384),
 	string(EcdheRsaChacha20Poly1305),
 }
+
+// FedRAMPCiphers are the TLS 1.2 cipher suites the FedRAMP cryptography
+// baseline allows: ECDHE key exchange with AES-GCM, no ChaCha20-Poly1305 and
+// no TLS_RSA_* suites. A control plane in the strict FedRAMP mode makes them
+// the default for every mesh mTLS connection and rejects a policy that names
+// a suite outside the list. Any other control plane leaves both alone.
+var FedRAMPCiphers = []TlsCipher{
+	EcdheEcdsaAes128GcmSha256,
+	EcdheRsaAes128GcmSha256,
+	EcdheEcdsaAes256GcmSha384,
+	EcdheRsaAes256GcmSha384,
+}
