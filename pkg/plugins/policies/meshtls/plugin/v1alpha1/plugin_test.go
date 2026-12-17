@@ -245,11 +245,15 @@ var _ = Describe("MeshTLS", func() {
 			workloadIdentity: workloadIdentity(),
 			fedramp:          true,
 		}),
-		Entry("strict with min TLS11 = no FedRAMP ciphers, they only exist from TLS12", testCase{
+		Entry("strict with min TLS11 = no FedRAMP ciphers without the switch", testCase{
 			caseName:         "strict-with-tls-min-tls11",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
-			fedramp:          true,
+		}),
+		Entry("strict with max TLS11 = no floor without the switch", testCase{
+			caseName:         "strict-with-tls-max-tls11",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
 		}),
 
 		Entry("strict with min TLS11 in FedRAMP mode = the baseline from TLS 1.2", testCase{

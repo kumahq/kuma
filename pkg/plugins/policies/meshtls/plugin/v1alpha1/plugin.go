@@ -210,21 +210,20 @@ func meshCiphers(conf api.Conf, fedramp bool) []common_tls.TlsCipher {
 	return kept
 }
 
-// meshMinVersion returns the minimum version for a mesh mTLS context: the
-// policy's minimum when set, and otherwise the policy's maximum when that is
-// below TLS 1.2, so a max-only policy keeps a valid range. Otherwise it returns
-// nil and Envoy's floor of TLS 1.2 applies. Kuma leaves the floor alone rather
-// than raising it to TLS 1.3, because a peer that has not restarted on this
-// version yet still caps itself at TLS 1.2. TLS 1.3 is still what two default
-// peers negotiate, since the outbound maximum is TLS 1.3. In the strict FedRAMP
-// mode a floor below TLS 1.2 is raised, since the baseline suites start there.
+// meshMinVersion returns the minimum version for a mesh mTLS context. The
+// policy's minimum applies when set, and otherwise nil leaves Envoy's floor of
+// TLS 1.2 alone; Kuma does not raise the floor to TLS 1.3, because a peer that
+// has not restarted on this version yet still caps itself at TLS 1.2. In the
+// strict FedRAMP mode the floor is raised to TLS 1.2, since the baseline suites
+// start there, and a max-only policy below TLS 1.2 gets its maximum as the
+// floor, so the range stays valid before the raise.
 func meshMinVersion(conf api.Conf, fedramp bool) *common_tls.TlsVersion {
 	version := pointer.Deref(conf.TlsVersion)
 	minVersion := func() *common_tls.TlsVersion {
 		if version.Min != nil && *version.Min != common_tls.TLSVersionAuto {
 			return version.Min
 		}
-		if version.Max != nil && *version.Max != common_tls.TLSVersionAuto &&
+		if fedramp && version.Max != nil && *version.Max != common_tls.TLSVersionAuto &&
 			common_tls.TlsVersionOrder[*version.Max] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
 			return version.Max
 		}
