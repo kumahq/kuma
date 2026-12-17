@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net"
 	"time"
@@ -99,8 +100,7 @@ func handshake(serverConf, clientConf *tls.Config) (tls.ConnectionState, error) 
 	client := tls.Client(clientConn, clientConf)
 	err := client.HandshakeContext(context.Background())
 	if err != nil {
-		<-serverErr
-		return tls.ConnectionState{}, err
+		return tls.ConnectionState{}, errors.Join(err, <-serverErr)
 	}
 	if sErr := <-serverErr; sErr != nil {
 		return tls.ConnectionState{}, sErr
