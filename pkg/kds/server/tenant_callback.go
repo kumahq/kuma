@@ -36,7 +36,7 @@ func (c *tenancyCallbacks) OnDeltaStreamOpen(ctx context.Context, streamID int64
 	return nil
 }
 
-func (c *tenancyCallbacks) OnStreamDeltaRequest(streamID int64, request *envoy_sd.DeltaDiscoveryRequest) error {
+func (c *tenancyCallbacks) OnStreamDeltaRequest(_ context.Context, streamID int64, request *envoy_sd.DeltaDiscoveryRequest) error {
 	c.RLock()
 	defer c.RUnlock()
 	ctx, ok := c.streamToCtx[streamID]
@@ -52,7 +52,7 @@ func (c *tenancyCallbacks) OnStreamDeltaRequest(streamID int64, request *envoy_s
 	return nil
 }
 
-func (c *tenancyCallbacks) OnDeltaStreamClosed(streamID int64, _ *envoy_core.Node) {
+func (c *tenancyCallbacks) OnDeltaStreamClosed(_ context.Context, streamID int64, _ *envoy_core.Node) {
 	c.Lock()
 	delete(c.streamToCtx, streamID)
 	c.Unlock()

@@ -30,11 +30,11 @@ var _ = Describe("CallbacksChain", func() {
 				calls = append(calls, methodCall{"1st", "OnStreamOpen()", []any{ctx, streamID, typ}})
 				return fmt.Errorf("1st: OnStreamOpen()")
 			},
-			OnStreamClosedFunc: func(streamID int64, n *envoy_core.Node) {
-				calls = append(calls, methodCall{"1st", "OnStreamClosed()", []any{streamID, n}})
+			OnStreamClosedFunc: func(ctx context.Context, streamID int64, n *envoy_core.Node) {
+				calls = append(calls, methodCall{"1st", "OnStreamClosed()", []any{ctx, streamID, n}})
 			},
-			OnStreamRequestFunc: func(streamID int64, req *envoy_sd.DiscoveryRequest) error {
-				calls = append(calls, methodCall{"1st", "OnStreamRequest()", []any{streamID, req}})
+			OnStreamRequestFunc: func(ctx context.Context, streamID int64, req *envoy_sd.DiscoveryRequest) error {
+				calls = append(calls, methodCall{"1st", "OnStreamRequest()", []any{ctx, streamID, req}})
 				return fmt.Errorf("1st: OnStreamRequest()")
 			},
 			OnStreamResponseFunc: func(ctx context.Context, streamID int64, req *envoy_sd.DiscoveryRequest, resp *envoy_sd.DiscoveryResponse) {
@@ -46,11 +46,11 @@ var _ = Describe("CallbacksChain", func() {
 				calls = append(calls, methodCall{"2nd", "OnStreamOpen()", []any{ctx, streamID, typ}})
 				return fmt.Errorf("2nd: OnStreamOpen()")
 			},
-			OnStreamClosedFunc: func(streamID int64, n *envoy_core.Node) {
-				calls = append(calls, methodCall{"2nd", "OnStreamClosed()", []any{streamID, n}})
+			OnStreamClosedFunc: func(ctx context.Context, streamID int64, n *envoy_core.Node) {
+				calls = append(calls, methodCall{"2nd", "OnStreamClosed()", []any{ctx, streamID, n}})
 			},
-			OnStreamRequestFunc: func(streamID int64, req *envoy_sd.DiscoveryRequest) error {
-				calls = append(calls, methodCall{"2nd", "OnStreamRequest()", []any{streamID, req}})
+			OnStreamRequestFunc: func(ctx context.Context, streamID int64, req *envoy_sd.DiscoveryRequest) error {
+				calls = append(calls, methodCall{"2nd", "OnStreamRequest()", []any{ctx, streamID, req}})
 				return fmt.Errorf("2nd: OnStreamRequest()")
 			},
 			OnStreamResponseFunc: func(ctx context.Context, streamID int64, req *envoy_sd.DiscoveryRequest, resp *envoy_sd.DiscoveryResponse) {
@@ -84,16 +84,17 @@ var _ = Describe("CallbacksChain", func() {
 			// given
 			streamID := int64(1)
 			n := &envoy_core.Node{Id: "my-node"}
+			ctx := context.TODO()
 			// setup
 			chain := util_xds_v3.CallbacksChain{first, second}
 
 			// when
-			chain.OnStreamClosed(streamID, n)
+			chain.OnStreamClosed(ctx, streamID, n)
 
 			// then
 			Expect(calls).To(Equal([]methodCall{
-				{"2nd", "OnStreamClosed()", []any{streamID, n}},
-				{"1st", "OnStreamClosed()", []any{streamID, n}},
+				{"2nd", "OnStreamClosed()", []any{ctx, streamID, n}},
+				{"1st", "OnStreamClosed()", []any{ctx, streamID, n}},
 			}))
 		})
 	})
@@ -102,16 +103,17 @@ var _ = Describe("CallbacksChain", func() {
 			// given
 			streamID := int64(1)
 			req := &envoy_sd.DiscoveryRequest{}
+			ctx := context.TODO()
 
 			// setup
 			chain := util_xds_v3.CallbacksChain{first, second}
 
 			// when
-			err := chain.OnStreamRequest(streamID, req)
+			err := chain.OnStreamRequest(ctx, streamID, req)
 
 			// then
 			Expect(calls).To(Equal([]methodCall{
-				{"1st", "OnStreamRequest()", []any{streamID, req}},
+				{"1st", "OnStreamRequest()", []any{ctx, streamID, req}},
 			}))
 			// and
 			Expect(err).To(MatchError("1st: OnStreamRequest()"))
@@ -142,9 +144,9 @@ var _ envoy_xds.Callbacks = CallbacksFuncs{}
 
 type CallbacksFuncs struct {
 	OnStreamOpenFunc   func(context.Context, int64, string) error
-	OnStreamClosedFunc func(int64, *envoy_core.Node)
+	OnStreamClosedFunc func(context.Context, int64, *envoy_core.Node)
 
-	OnStreamRequestFunc  func(int64, *envoy_sd.DiscoveryRequest) error
+	OnStreamRequestFunc  func(context.Context, int64, *envoy_sd.DiscoveryRequest) error
 	OnStreamResponseFunc func(context.Context, int64, *envoy_sd.DiscoveryRequest, *envoy_sd.DiscoveryResponse)
 
 	OnFetchRequestFunc  func(context.Context, *envoy_sd.DiscoveryRequest) error
@@ -158,15 +160,15 @@ func (f CallbacksFuncs) OnStreamOpen(ctx context.Context, streamID int64, typ st
 	return nil
 }
 
-func (f CallbacksFuncs) OnStreamClosed(streamID int64, n *envoy_core.Node) {
+func (f CallbacksFuncs) OnStreamClosed(ctx context.Context, streamID int64, n *envoy_core.Node) {
 	if f.OnStreamClosedFunc != nil {
-		f.OnStreamClosedFunc(streamID, n)
+		f.OnStreamClosedFunc(ctx, streamID, n)
 	}
 }
 
-func (f CallbacksFuncs) OnStreamRequest(streamID int64, req *envoy_sd.DiscoveryRequest) error {
+func (f CallbacksFuncs) OnStreamRequest(ctx context.Context, streamID int64, req *envoy_sd.DiscoveryRequest) error {
 	if f.OnStreamRequestFunc != nil {
-		return f.OnStreamRequestFunc(streamID, req)
+		return f.OnStreamRequestFunc(ctx, streamID, req)
 	}
 	return nil
 }
@@ -194,12 +196,12 @@ func (f CallbacksFuncs) OnDeltaStreamOpen(ctx context.Context, i int64, s string
 	return nil
 }
 
-func (f CallbacksFuncs) OnDeltaStreamClosed(i int64, n *envoy_core.Node) {
+func (f CallbacksFuncs) OnDeltaStreamClosed(_ context.Context, i int64, n *envoy_core.Node) {
 }
 
-func (f CallbacksFuncs) OnStreamDeltaRequest(i int64, request *envoy_sd.DeltaDiscoveryRequest) error {
+func (f CallbacksFuncs) OnStreamDeltaRequest(_ context.Context, i int64, request *envoy_sd.DeltaDiscoveryRequest) error {
 	return nil
 }
 
-func (f CallbacksFuncs) OnStreamDeltaResponse(i int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
+func (f CallbacksFuncs) OnStreamDeltaResponse(_ context.Context, i int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
 }

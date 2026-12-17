@@ -139,12 +139,12 @@ func (c *statusTracker) onStreamClosed(streamID int64, _ *envoy_core.Node) {
 }
 
 // OnStreamClosed is called immediately prior to closing an xDS stream with a stream ID.
-func (c *statusTracker) OnStreamClosed(streamID int64, node *envoy_core.Node) {
+func (c *statusTracker) OnStreamClosed(_ context.Context, streamID int64, node *envoy_core.Node) {
 	c.onStreamClosed(streamID, node)
 }
 
 // OnDeltaStreamClosed is called immediately prior to closing an xDS stream with a stream ID.
-func (c *statusTracker) OnDeltaStreamClosed(streamID int64, node *envoy_core.Node) {
+func (c *statusTracker) OnDeltaStreamClosed(_ context.Context, streamID int64, node *envoy_core.Node) {
 	c.onStreamClosed(streamID, node)
 }
 
@@ -219,13 +219,13 @@ func (c *statusTracker) onStreamRequest(streamID int64, req DiscoveryRequestInfo
 
 // OnStreamRequest is called once a request is received on a stream.
 // Returning an error will end processing and close the stream. OnStreamClosed will still be called.
-func (c *statusTracker) OnStreamRequest(streamID int64, req *envoy_sd.DiscoveryRequest) error {
+func (c *statusTracker) OnStreamRequest(_ context.Context, streamID int64, req *envoy_sd.DiscoveryRequest) error {
 	return c.onStreamRequest(streamID, req)
 }
 
 // OnStreamDeltaRequest is called once a request is received on a stream.
 // Returning an error will end processing and close the stream. OnDeltaStreamClosed will still be called.
-func (c *statusTracker) OnStreamDeltaRequest(streamID int64, req *envoy_sd.DeltaDiscoveryRequest) error {
+func (c *statusTracker) OnStreamDeltaRequest(_ context.Context, streamID int64, req *envoy_sd.DeltaDiscoveryRequest) error {
 	return c.onStreamRequest(streamID, req)
 }
 
@@ -253,7 +253,7 @@ func (c *statusTracker) OnStreamResponse(_ context.Context, streamID int64, req 
 }
 
 // OnStreamDeltaResponse is called immediately prior to sending a response on a stream.
-func (c *statusTracker) OnStreamDeltaResponse(streamID int64, req *envoy_sd.DeltaDiscoveryRequest, resp *envoy_sd.DeltaDiscoveryResponse) {
+func (c *statusTracker) OnStreamDeltaResponse(_ context.Context, streamID int64, req *envoy_sd.DeltaDiscoveryRequest, resp *envoy_sd.DeltaDiscoveryResponse) {
 	c.onStreamResponse(streamID, req, resp)
 }
 

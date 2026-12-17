@@ -21,10 +21,10 @@ func (c *NoopCallbacks) OnStreamOpen(context.Context, int64, string) error {
 	return nil
 }
 
-func (c *NoopCallbacks) OnStreamClosed(int64, *envoy_core.Node) {
+func (c *NoopCallbacks) OnStreamClosed(context.Context, int64, *envoy_core.Node) {
 }
 
-func (c *NoopCallbacks) OnStreamRequest(int64, *envoy_sd.DiscoveryRequest) error {
+func (c *NoopCallbacks) OnStreamRequest(context.Context, int64, *envoy_sd.DiscoveryRequest) error {
 	return nil
 }
 
@@ -35,14 +35,14 @@ func (c *NoopCallbacks) OnDeltaStreamOpen(ctx context.Context, i int64, s string
 	return nil
 }
 
-func (c *NoopCallbacks) OnDeltaStreamClosed(int64, *envoy_core.Node) {
+func (c *NoopCallbacks) OnDeltaStreamClosed(context.Context, int64, *envoy_core.Node) {
 }
 
-func (c *NoopCallbacks) OnStreamDeltaRequest(i int64, request *envoy_sd.DeltaDiscoveryRequest) error {
+func (c *NoopCallbacks) OnStreamDeltaRequest(_ context.Context, i int64, request *envoy_sd.DeltaDiscoveryRequest) error {
 	return nil
 }
 
-func (c *NoopCallbacks) OnStreamDeltaResponse(i int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
+func (c *NoopCallbacks) OnStreamDeltaResponse(_ context.Context, i int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
 }
 
 var _ envoy_xds.Callbacks = &NoopCallbacks{}
