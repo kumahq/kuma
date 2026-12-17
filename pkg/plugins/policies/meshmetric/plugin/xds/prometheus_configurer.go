@@ -7,10 +7,10 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/api/v1alpha1"
+	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
 	envoy_listeners "github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
-	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator"
 )
 
