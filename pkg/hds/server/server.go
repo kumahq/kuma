@@ -86,6 +86,11 @@ func (s *server) process(stream Stream, reqOrRespCh chan *envoy_service_health.H
 		}
 	}()
 
+	// HDS requests carry no resource names, so subscribe as legacy wildcard to
+	// get the whole snapshot. Reuse it across watches so the cache knows what
+	// was already returned and does not respond again right away.
+	subscription := envoy_stream.NewSotwSubscription(nil, true)
+
 	send := func(resp envoy_cache.Response) error {
 		if resp == nil {
 			return errors.New("missing response")
@@ -95,6 +100,8 @@ func (s *server) process(stream Stream, reqOrRespCh chan *envoy_service_health.H
 		if err != nil {
 			return err
 		}
+		lastVersion = resp.GetResponseVersion()
+		subscription.SetReturnedResources(resp.GetReturnedResources())
 		if len(out.Resources) == 0 {
 			return nil
 		}
@@ -103,11 +110,20 @@ func (s *server) process(stream Stream, reqOrRespCh chan *envoy_service_health.H
 		if err := util_proto.UnmarshalAnyTo(out.Resources[0], hcs); err != nil {
 			return err
 		}
-		lastVersion, err = resp.GetVersion()
-		if err != nil {
-			return err
-		}
 		return stream.Send(hcs)
+	}
+
+	watch := func(node *envoy_core.Node, responseChan chan envoy_cache.Response) error {
+		if watchCancellation != nil {
+			watchCancellation()
+		}
+		var err error
+		watchCancellation, err = s.cache.CreateWatch(&envoy_cache.Request{
+			Node:        node,
+			TypeUrl:     v3.HealthCheckSpecifierType,
+			VersionInfo: lastVersion,
+		}, subscription, responseChan)
+		return err
 	}
 
 	if s.callbacks != nil {
@@ -129,16 +145,7 @@ func (s *server) process(stream Stream, reqOrRespCh chan *envoy_service_health.H
 			if err := send(resp); err != nil {
 				return err
 			}
-			if watchCancellation != nil {
-				watchCancellation()
-			}
-			var err error
-			watchCancellation, err = s.cache.CreateWatch(&envoy_cache.Request{
-				Node:        node,
-				TypeUrl:     v3.HealthCheckSpecifierType,
-				VersionInfo: lastVersion,
-			}, envoy_stream.NewSotwSubscription(nil, false), responseChan)
-			if err != nil {
+			if err := watch(node, responseChan); err != nil {
 				return err
 			}
 		case reqOrResp, more := <-reqOrRespCh:
@@ -167,16 +174,7 @@ func (s *server) process(stream Stream, reqOrRespCh chan *envoy_service_health.H
 					}
 				}
 			}
-			if watchCancellation != nil {
-				watchCancellation()
-			}
-			var err error
-			watchCancellation, err = s.cache.CreateWatch(&envoy_cache.Request{
-				Node:        node,
-				TypeUrl:     v3.HealthCheckSpecifierType,
-				VersionInfo: lastVersion,
-			}, envoy_stream.NewSotwSubscription(nil, false), responseChan)
-			if err != nil {
+			if err := watch(node, responseChan); err != nil {
 				return err
 			}
 		}
