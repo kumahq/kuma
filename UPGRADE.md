@@ -39,33 +39,17 @@ With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp dra
 
 ### FedRAMP cipher suites for mesh mTLS and the control plane
 
-Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites): the inbound listener, the outbound connection, the zone proxy listeners and the route backend clusters.
-The `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP, the diagnostics server and the Kubernetes admission webhook server is that same list.
-The data plane admin listener that the control plane dials over mTLS for readiness also lists it, and so does the workload identity readiness listener and the merged-metrics mTLS listener.
-The meshmetric Prometheus listener carries the list in both of its TLS modes: the mesh mTLS mode did before, and the provided-certificate mode now does too instead of leaving the suites to Envoy.
-`general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
-Only the serving side needs the list: a Kuma client that offers more suites still negotiates one of the four, so the clients keep their library defaults and the server decides the suite.
-TLS 1.3 is what a default pair of data plane proxies already negotiates, and this change leaves the version range alone: no minimum moves above `TLSv1_2`, so a peer that has not restarted on this version yet keeps connecting, and a proxy older than 3.0 that caps itself at TLS 1.2 negotiates TLS 1.2 with the new suite list.
-The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting.
-Set `general.tlsMinVersion: TLSv1_3` to require TLS 1.3 on the control plane; `general` overrides every server, so set `general.tlsMinVersion: ""` first when you want per-server values.
-TLS 1.3 cipher suites cannot be configured, in Envoy or in Go, so ChaCha20-Poly1305 stays negotiable on TLS 1.3 in a non-FIPS build, and a FIPS crypto module is what removes it there.
-A `MeshTLS` policy still accepts every cipher suite and every TLS version it accepted before, so an existing policy keeps validating.
+Every mesh mTLS context and every Kuma server now lists the four ECDHE AES-GCM suites, without ChaCha20-Poly1305 and without the `TLS_RSA_*` suites.
+The version range does not change: no minimum moves above `TLSv1_2`, so a peer that has not restarted yet keeps connecting.
+`general.tlsCipherSuites` stays `[]`, so a per-server list keeps applying.
+TLS 1.3 suites cannot be pinned in Envoy or in Go, so ChaCha20-Poly1305 stays negotiable at TLS 1.3 unless the crypto module is a FIPS one.
 
 **Action required**
 
-None for an installation whose `MeshTLS` policies leave `tlsCiphers` unset, because Envoy's default list contains the four FedRAMP suites.
-None for a control plane client that offers fewer suites, as long as it offers an ECDHE AES-GCM one: Envoy and Go clients already do.
-A TLS 1.2 client limited to an ECDHE CBC suite no longer reaches the control plane servers, since the shipped list carries AES-GCM alone: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
-A Prometheus that scrapes a meshmetric listener with `tls.mode: ProvidedTLS` and negotiates TLS 1.2 has to offer one of the four suites: that listener now pins them, and it has no `tlsCipherSuites` of its own to set back.
-A client that needs the `TLS_RSA_*` key exchange was already refused before this change, because Go does not offer those suites by default.
-A `general.tlsMinVersion` above a per-server `tlsMaxVersion`, or a `general.tlsMaxVersion` below a per-server `tlsMinVersion`, now stops the control plane at startup instead of leaving that server with a range no handshake can satisfy.
-A `MeshTLS` policy that lists only suites outside the FedRAMP list, for example the two ChaCha20-Poly1305 suites, can no longer reach a peer whose policy leaves `tlsCiphers` unset: add one of the FedRAMP suites to that policy's `tlsCiphers`.
-The suites only decide the connection when it negotiates TLS 1.2, so this bites a policy that caps itself at TLS 1.2 or a peer older than 3.0, which is when the outbound maximum moved to TLS 1.3; two 3.0 or newer proxies negotiate TLS 1.3, where the list does not apply.
-A policy whose `targetRef` matches only the destination sets the receiving side, while the connecting side takes its list from the `MeshTLS` policy that matches that data plane, normally the default one: give that policy the suite the destination pins, otherwise the two lists share nothing and those TLS 1.2 connections fail.
-A `MeshTLS` policy that sets `tlsVersion.max` to `TLS12` keeps TLS 1.2 on both sides, with Envoy's TLS 1.2 floor and the FedRAMP suite list.
-A `MeshTLS` policy that asks for TLS 1.0 or 1.1 and leaves `tlsCiphers` unset keeps Envoy's default cipher list, because the FedRAMP suites only exist from TLS 1.2.
-The range is valid now instead of contradicting itself, but Envoy's default list carries no suite for a version below 1.2, so a connection capped that low fails either way.
-To keep the audit list narrow, put `tlsCiphers` inside the ECDHE AES-GCM list, and note that `tlsCiphers` only affects connections that negotiate TLS 1.2.
+- A TLS 1.2 client limited to a CBC or `TLS_RSA_*` suite no longer reaches the Kuma servers: set that server's `tlsCipherSuites` back.
+- A Prometheus scraping a meshmetric listener with `tls.mode: ProvidedTLS` at TLS 1.2 has to offer one of the four suites: that listener has no `tlsCipherSuites` to set back.
+- A `MeshTLS` policy that lists only suites outside the list cannot reach a peer whose policy leaves `tlsCiphers` unset: add a FedRAMP suite to that policy.
+- A `general.tlsMinVersion` above a per-server `tlsMaxVersion` stops the control plane at startup instead of leaving a range no handshake can satisfy.
 
 ## Upgrade to `3.0.0`
 
