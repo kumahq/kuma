@@ -27,10 +27,7 @@ var _ = Describe("ServerSideStaticMTLS", func() {
 		// when
 		listener, err := NewInboundListenerBuilder(envoy_common.APIV3, "192.168.0.1", 8080, core_xds.SocketAddressProtocolTCP).
 			Configure(FilterChain(NewFilterChainBuilder(envoy_common.APIV3, "").
-				Configure(ServerSideStaticMTLS(certs, []string{
-					"ECDHE-ECDSA-AES128-GCM-SHA256",
-					"ECDHE-RSA-AES128-GCM-SHA256",
-				})).
+				Configure(ServerSideStaticMTLS(certs)).
 				Configure(TcpProxyDeprecated("localhost:8080", cluster)))).
 			Build()
 
@@ -60,10 +57,6 @@ var _ = Describe("ServerSideStaticMTLS", func() {
                         inlineBytes: Y2VydFBFTQ==
                       privateKey:
                         inlineBytes: a2V5UEVN
-                    tlsParams:
-                      cipherSuites:
-                      - ECDHE-ECDSA-AES128-GCM-SHA256
-                      - ECDHE-RSA-AES128-GCM-SHA256
                     validationContext:
                       matchTypedSubjectAltNames:
                       - matcher:

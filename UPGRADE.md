@@ -37,20 +37,6 @@ Check your `ContainerPatch` resources and custom probes or hooks, and switch the
 With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp drain` instead of `killall -USR2 kuma-dp`, so a custom sidecar image must be at least this version.
 `cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
 
-### FedRAMP cipher suites for mesh mTLS and the control plane
-
-Every mesh mTLS context and every Kuma server now lists the four ECDHE AES-GCM suites, without ChaCha20-Poly1305 and without the `TLS_RSA_*` suites.
-The version range does not change: no minimum moves above `TLSv1_2`, so a peer that has not restarted yet keeps connecting.
-`general.tlsCipherSuites` stays `[]`, so a per-server list keeps applying.
-TLS 1.3 suites cannot be pinned in Envoy or in Go, so ChaCha20-Poly1305 stays negotiable at TLS 1.3 unless the crypto module is a FIPS one.
-
-**Action required**
-
-- A TLS 1.2 client limited to a CBC or `TLS_RSA_*` suite no longer reaches the Kuma servers: set that server's `tlsCipherSuites` back.
-- A Prometheus scraping a meshmetric listener with `tls.mode: ProvidedTLS` at TLS 1.2 has to offer one of the four suites: that listener has no `tlsCipherSuites` to set back.
-- A `MeshTLS` policy that lists only suites outside the list cannot reach a peer whose policy leaves `tlsCiphers` unset: add a FedRAMP suite to that policy.
-- A `general.tlsMinVersion` above a per-server `tlsMaxVersion` stops the control plane at startup instead of leaving a range no handshake can satisfy.
-
 ## Upgrade to `3.0.0`
 
 ### System namespace is labeled on every Helm upgrade

@@ -80,9 +80,6 @@ func (c *KdsServerConfig) Validate() error {
 	if _, err := config_types.TLSVersion(c.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
 	}
-	if err := config_types.ValidateTLSVersionRange(c.TlsMinVersion, c.TlsMaxVersion); err != nil {
-		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
-	}
 	if _, err := config_types.TLSCiphers(c.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}

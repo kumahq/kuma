@@ -521,9 +521,6 @@ runtime:
       address: 127.0.0.2
       port: 9443
       certDir: /var/run/secrets/kuma.io/kuma-admission-server/tls-cert
-      tlsMinVersion: TLSv1_3
-      tlsMaxVersion: TLSv1_3
-      tlsCipherSuites: ["TLS_RSA_WITH_AES_128_CBC_SHA"]
     marshalingCacheExpirationTime: 28s
     injector:
       exceptions:
@@ -919,9 +916,6 @@ meshService:
 				"KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_ADDRESS":                                         "127.0.0.2",
 				"KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_PORT":                                            "9443",
 				"KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_CERT_DIR":                                        "/var/run/secrets/kuma.io/kuma-admission-server/tls-cert",
-				"KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_MIN_VERSION":                                 "TLSv1_3",
-				"KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_MAX_VERSION":                                 "TLSv1_3",
-				"KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_CIPHER_SUITES":                               "TLS_RSA_WITH_AES_128_CBC_SHA",
 				"KUMA_RUNTIME_KUBERNETES_SIDECAR_TRAFFIC_EXCLUDE_INBOUND_PORTS":                            "1234,5678",
 				"KUMA_RUNTIME_KUBERNETES_SIDECAR_TRAFFIC_EXCLUDE_OUTBOUND_PORTS":                           "4321,8765",
 				"KUMA_RUNTIME_KUBERNETES_SIDECAR_TRAFFIC_EXCLUDE_INBOUND_IPS":                              "192.168.0.1,172.32.16.8/16,a81b:a033:6399:73c7:72b6:aa8c:6f22:7098,fe80::/10",

@@ -13,8 +13,7 @@ import (
 )
 
 type ServerSideStaticMTLSConfigurer struct {
-	MTLSCerts    core_xds.ServerSideMTLSCerts
-	CipherSuites []string
+	MTLSCerts core_xds.ServerSideMTLSCerts
 }
 
 var _ FilterChainConfigurer = &ServerSideStaticMTLSConfigurer{}
@@ -22,11 +21,6 @@ var _ FilterChainConfigurer = &ServerSideStaticMTLSConfigurer{}
 func (c *ServerSideStaticMTLSConfigurer) Configure(filterChain *envoy_listener.FilterChain) error {
 	tlsContext := tls.StaticDownstreamTlsContextWithValue(&c.MTLSCerts.ServerPair)
 	tlsContext.RequireClientCertificate = util_proto.Bool(true)
-	if len(c.CipherSuites) > 0 {
-		tlsContext.CommonTlsContext.TlsParams = &envoy_tls.TlsParameters{
-			CipherSuites: c.CipherSuites,
-		}
-	}
 
 	tlsContext.CommonTlsContext.ValidationContextType = &envoy_tls.CommonTlsContext_ValidationContext{
 		ValidationContext: &envoy_tls.CertificateValidationContext{
