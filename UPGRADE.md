@@ -43,6 +43,7 @@ Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key
 The `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP, the diagnostics server and the Kubernetes admission webhook server is that same list.
 The data plane admin listener that the control plane dials over mTLS for readiness also lists it, and so does the workload identity readiness listener and the merged-metrics mTLS listener.
 `general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
+Only the serving side needs the list: a Kuma client that offers more suites still negotiates one of the four, so the clients keep their library defaults and the server decides the suite.
 TLS 1.3 is what a default pair of data plane proxies already negotiates, and this change leaves the version range alone: no minimum moves above `TLSv1_2`, so a peer that has not restarted on this version yet keeps connecting, and a proxy older than 3.0 that caps itself at TLS 1.2 negotiates TLS 1.2 with the new suite list.
 The minimum version of every Kuma server stays `TLSv1_2` so a control plane client that cannot negotiate TLS 1.3 keeps connecting.
 Set `general.tlsMinVersion: TLSv1_3` to require TLS 1.3 on the control plane; `general` overrides every server, so set `general.tlsMinVersion: ""` first when you want per-server values.
