@@ -134,7 +134,11 @@ monitoringAssignmentServer:
   # Maximum TLS version for the MADS server, overridden by general.tlsMaxVersion when non-empty.
   tlsMaxVersion: # ENV: KUMA_MONITORING_ASSIGNMENT_SERVER_TLS_MAX_VERSION
   # TLS cipher suites for the MADS server, overridden by general.tlsCipherSuites when non-empty.
-  tlsCipherSuites: [] # ENV: KUMA_MONITORING_ASSIGNMENT_SERVER_TLS_CIPHER_SUITES
+  tlsCipherSuites: # ENV: KUMA_MONITORING_ASSIGNMENT_SERVER_TLS_CIPHER_SUITES
+    - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 # Envoy XDS server configuration
 xdsServer:
   # Interval for re-generating configuration for Dataplanes connected to the Control Plane
@@ -180,7 +184,11 @@ apiServer:
     # Maximum TLS version for the HTTPS API server, overridden by general.tlsMaxVersion when non-empty.
     tlsMaxVersion: # ENV: KUMA_API_SERVER_HTTPS_TLS_MAX_VERSION
     # TLS cipher suites for the HTTPS API server, overridden by general.tlsCipherSuites when non-empty.
-    tlsCipherSuites: [] # ENV: KUMA_API_SERVER_HTTPS_TLS_CIPHER_SUITES
+    tlsCipherSuites: # ENV: KUMA_API_SERVER_HTTPS_TLS_CIPHER_SUITES
+      - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+      - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+      - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+      - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
     # If true, then HTTPS connection will require client cert.
     requireClientCert: false # ENV: KUMA_API_SERVER_HTTPS_REQUIRE_CLIENT_CERT
   # Api Server Authentication configuration
@@ -260,6 +268,16 @@ runtime:
       # TLS certificate file must be named `tls.crt`.
       # TLS key file must be named `tls.key`.
       certDir: # ENV: kuma_runtime_kubernetes_admission_server_cert_dir
+      # TlsMinVersion defines the minimum TLS version to be used, overridden by general.tlsMinVersion when non-empty.
+      tlsMinVersion: "TLSv1_2" # ENV: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_MIN_VERSION
+      # TlsMaxVersion defines the maximum TLS version to be used, overridden by general.tlsMaxVersion when non-empty.
+      tlsMaxVersion: # ENV: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_MAX_VERSION
+      # TlsCipherSuites defines the list of ciphers to use, overridden by general.tlsCipherSuites when non-empty.
+      tlsCipherSuites: # ENV: KUMA_RUNTIME_KUBERNETES_ADMISSION_SERVER_TLS_CIPHER_SUITES
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
     # Injector defines configuration of a Kuma Sidecar Injector.
     injector:
       # if true runs kuma-cp in CNI compatible mode
@@ -576,7 +594,11 @@ multizone:
       # TlsMaxVersion the maximum version of TLS
       tlsMaxVersion: # ENV: KUMA_MULTIZONE_GLOBAL_KDS_TLS_MAX_VERSION
       # TlsCipherSuites the list of cipher suites
-      tlsCipherSuites: [] # ENV: KUMA_MULTIZONE_GLOBAL_KDS_TLS_CIPHER_SUITES
+      tlsCipherSuites: # ENV: KUMA_MULTIZONE_GLOBAL_KDS_TLS_CIPHER_SUITES
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
       # MaxMsgSize defines a maximum size of the message in bytes that is exchanged using KDS.
       # In practice this means a limit on full list of one resource type.
       maxMsgSize: 10485760 # ENV: KUMA_MULTIZONE_GLOBAL_KDS_MAX_MSG_SIZE
@@ -679,7 +701,11 @@ diagnostics:
   # TlsMaxVersion the maximum version of TLS
   tlsMaxVersion: # ENV: KUMA_DIAGNOSTICS_TLS_MAX_VERSION
   # TlsCipherSuites the list of cipher suites
-  tlsCipherSuites: [] # ENV: KUMA_DIAGNOSTICS_TLS_CIPHER_SUITES
+  tlsCipherSuites: # ENV: KUMA_DIAGNOSTICS_TLS_CIPHER_SUITES
+    - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 # Dataplane Server configuration that servers API like Bootstrap/XDS for the Dataplane.
 dpServer:
   # Port of the DP Server
@@ -693,7 +719,11 @@ dpServer:
   # TlsMaxVersion the maximum version of TLS
   tlsMaxVersion: # ENV: KUMA_DP_SERVER_TLS_MAX_VERSION
   # TlsCipherSuites the list of cipher suites
-  tlsCipherSuites: [] # ENV: KUMA_DP_SERVER_TLS_CIPHER_SUITES
+  tlsCipherSuites: # ENV: KUMA_DP_SERVER_TLS_CIPHER_SUITES
+    - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
   # ReadHeaderTimeout defines the amount of time DP server will be allowed
   # to read request headers. The connection's read deadline is reset
   # after reading the headers and the Handler can decide what is considered
@@ -779,7 +809,11 @@ interCp:
     # TlsMaxVersion the maximum version of TLS
     tlsMaxVersion: # ENV: KUMA_INTER_CP_SERVER_TLS_MAX_VERSION
     # TlsCipherSuites the list of cipher suites
-    tlsCipherSuites: [] # ENV: KUMA_INTER_CP_SERVER_TLS_CIPHER_SUITES
+    tlsCipherSuites: # ENV: KUMA_INTER_CP_SERVER_TLS_CIPHER_SUITES
+      - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+      - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+      - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+      - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 # Access Control configuration
 access:
   # Type of access strategy (available values: "static")

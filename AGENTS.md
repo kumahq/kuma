@@ -146,6 +146,9 @@ Uses `mise` (config: `mise.toml`). Install via `make install`. Includes: buf, gi
 
 ## Gotchas
 
+- **e2e goldens**: regenerate `test/e2e_env/**/testdata/*.golden.json` only with `make test/e2e-golden-files-universal UPDATE_GOLDEN_FILES=true GINKGO_E2E_TEST_FLAGS="--focus-file=<suite>"`, never by hand - the `diff` array is generated.
+- **e2e goldens, shadow policies**: an update run that writes a golden before the control plane has seen the `kuma.io/effect: shadow` policy pins the pre-policy state, with `"diff": []`; check that a shadow-policy spec still carries a non-empty `diff` before committing a batch, because the spec then passes while asserting nothing.
+- **Stale `GOROOT`**: with `GOROOT` exported to an older mise Go, every `make` build dies with `compile: version "goX" does not match go tool version "goY"`; run `env -u GOROOT make ...`.
 - **RBAC gate**: if `deployments/` RBAC manifests change, `UPGRADE.md` must also be updated or `make check` fails
 - **`UPGRADE.md` sections**: never add notes to a released version's section (check `git tag -l 'v*'`). On `master`, use the next minor as `## Upgrade to \`X.Y.x\`` (e.g. `3.1.x` after `3.0.0` ships), creating it above the newest section if missing
 - **Import aliases required**: `.golangci.yml` enforces `core_mesh`, `mesh_proto`, `core_model`, `common_api`, etc. See `.claude/rules/linting.md`

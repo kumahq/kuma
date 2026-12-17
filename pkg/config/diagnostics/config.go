@@ -45,6 +45,9 @@ func (d *DiagnosticsConfig) Validate() error {
 	if _, err := config_types.TLSVersion(d.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
 	}
+	if err := config_types.ValidateTLSVersionRange(d.TlsMinVersion, d.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
+	}
 	if _, err := config_types.TLSCiphers(d.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}
@@ -57,6 +60,6 @@ func DefaultDiagnosticsConfig() *DiagnosticsConfig {
 		DebugEndpoints:  false,
 		TlsEnabled:      false,
 		TlsMinVersion:   "TLSv1_2",
-		TlsCipherSuites: []string{},
+		TlsCipherSuites: config_types.FedRAMPCiphers,
 	}
 }

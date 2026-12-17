@@ -96,6 +96,7 @@ func TestSidecarConfig(inputFile string) {
 	if len(input) > 0 {
 		Expect(universal.Cluster.Install(YamlUniversal(string(input)))).To(Succeed())
 	}
+	waitForShadowPolicyEffect(string(input), meshName, "demo-client", "test-server")
 
 	// then
 	Eventually(func(g Gomega) {

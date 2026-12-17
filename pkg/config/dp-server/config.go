@@ -74,6 +74,9 @@ func (a *DpServerConfig) Validate() error {
 	if _, err := config_types.TLSVersion(a.TlsMaxVersion); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
 	}
+	if err := config_types.ValidateTLSVersionRange(a.TlsMinVersion, a.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.Wrap(err, ".TlsMinVersion and .TlsMaxVersion"))
+	}
 	if _, err := config_types.TLSCiphers(a.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}
@@ -165,7 +168,7 @@ func DefaultDpServerConfig() *DpServerConfig {
 		},
 		Hds:             DefaultHdsConfig(),
 		TlsMinVersion:   "TLSv1_2",
-		TlsCipherSuites: []string{},
+		TlsCipherSuites: config_types.FedRAMPCiphers,
 		// Pay attention that the default value is set to 5s and not 1s
 		// like in the other parts of the code. In rare cases, when Kuma CP
 		// was restarting, 1s was insufficient and DPs were failing to reconnect
