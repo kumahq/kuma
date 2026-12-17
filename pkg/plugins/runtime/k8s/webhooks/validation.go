@@ -108,8 +108,8 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 
 		if h.fedramp {
 			if meshTLS, ok := coreRes.GetSpec().(*meshtls_api.MeshTLS); ok {
-				if fedrampErr := meshTLS.ValidateFedRAMPCiphers(); fedrampErr != nil {
-					return admission.Denied(fedrampErr.Error())
+				if fedrampErr := meshTLS.ValidateFedRAMPCiphers(); fedrampErr.HasViolations() {
+					return convertSpecValidationError(&fedrampErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
 				}
 			}
 		}
