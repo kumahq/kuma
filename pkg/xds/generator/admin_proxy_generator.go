@@ -18,7 +18,6 @@ import (
 	bldrs_common "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
 	bldrs_tls "github.com/kumahq/kuma/v3/pkg/envoy/builders/tls"
 	util_maps "github.com/kumahq/kuma/v3/pkg/util/maps"
-	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/dynconf"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
@@ -144,7 +143,7 @@ func (g AdminProxyGenerator) Generate(ctx context.Context, _ *core_xds.ResourceS
 			Configure(envoy_listeners.StaticEndpoints(proxy.Metadata.GetIPv6Enabled(), envoyAdminListenerName, staticTlsEndpointPaths)).
 			Configure(envoy_listeners.ServerSideStaticMTLS(
 				proxy.EnvoyAdminMTLSCerts,
-				adminCipherSuites(proxy),
+				envoy_clusters.FedRAMPCipherSuites(proxy),
 			)),
 		))
 
@@ -273,13 +272,4 @@ func (g AdminProxyGenerator) getAddress(proxy *core_xds.Proxy) string {
 	}
 
 	return ""
-}
-
-// adminCipherSuites pins the FedRAMP list on the admin mTLS listener only on a
-// strict control plane; every other control plane leaves the suites to Envoy.
-func adminCipherSuites(proxy *core_xds.Proxy) []string {
-	if !proxy.FedRAMPCiphers {
-		return nil
-	}
-	return util_slices.Map(common_tls.FedRAMPCiphers, common_tls.TlsCipher.String)
 }

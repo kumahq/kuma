@@ -23,6 +23,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/util/pointer"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/dynconf"
+	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
 	generator_metadata "github.com/kumahq/kuma/v3/pkg/xds/generator/metadata"
 )
 
@@ -206,6 +207,7 @@ func configureOpenTelemetryBackend(rs *core_xds.ResourceSet, proxy *core_xds.Pro
 		SocketName:   core_xds.OpenTelemetrySocketName(proxy.Metadata.WorkDir, backendName),
 		ApiVersion:   proxy.APIVersion,
 		IPv6Enabled:  proxy.Metadata.GetIPv6Enabled(),
+		CipherSuites: envoy_clusters.FedRAMPCipherSuites(proxy),
 	}
 
 	cluster, err := configurer.ConfigureCluster(proxy.Dataplane.IsIPv6())

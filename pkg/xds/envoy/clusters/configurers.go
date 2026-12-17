@@ -3,16 +3,28 @@ package clusters
 import (
 	envoy_tls "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
+	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	v3 "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters/v3"
 )
 
-func ClientSideTLS(endpoints []core_xds.Endpoint) ClusterBuilderOpt {
+// FedRAMPCipherSuites returns the FedRAMP baseline list on a strict control
+// plane and nil everywhere else, so a TLS context keeps Envoy's defaults.
+func FedRAMPCipherSuites(proxy *core_xds.Proxy) []string {
+	if !proxy.FedRAMPCiphers {
+		return nil
+	}
+	return util_slices.Map(common_tls.FedRAMPCiphers, common_tls.TlsCipher.String)
+}
+
+func ClientSideTLS(endpoints []core_xds.Endpoint, cipherSuites []string) ClusterBuilderOpt {
 	return ClusterBuilderOptFunc(func(builder *ClusterBuilder) {
 		builder.AddConfigurer(&v3.ClientSideTLSConfigurer{
-			Endpoints: endpoints,
+			Endpoints:    endpoints,
+			CipherSuites: cipherSuites,
 		})
 	})
 }

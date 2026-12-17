@@ -3,11 +3,9 @@ package xds
 import (
 	envoy_listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 
-	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshmetric/api/v1alpha1"
-	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
 	envoy_listeners "github.com/kumahq/kuma/v3/pkg/xds/envoy/listeners"
@@ -80,7 +78,7 @@ func (pc *PrometheusConfigurer) providedTlsListener(proxy *core_xds.Proxy) (envo
 				envoy_listeners.ServerSideStaticTLS(core_xds.ServerSideTLSCertPaths{
 					CertPath: proxy.Metadata.MetricsCertPath,
 					KeyPath:  proxy.Metadata.MetricsKeyPath,
-				}, providedTlsCipherSuites(proxy)),
+				}, envoy_clusters.FedRAMPCipherSuites(proxy)),
 				envoy_listeners.StaticEndpoints(pc.IPv6Enabled, pc.ListenerName, pc.staticEndpoint()),
 			),
 		)).
@@ -142,14 +140,4 @@ func (pc *PrometheusConfigurer) staticEndpoint() []*envoy_common.StaticEndpointP
 			RewritePath: pc.StatsPath,
 		},
 	}
-}
-
-// providedTlsCipherSuites pins the FedRAMP list on the provided-certificate
-// listener only on a strict control plane; everywhere else Envoy's defaults
-// apply.
-func providedTlsCipherSuites(proxy *core_xds.Proxy) []string {
-	if !proxy.FedRAMPCiphers {
-		return nil
-	}
-	return util_slices.Map(common_tls.FedRAMPCiphers, common_tls.TlsCipher.String)
 }
