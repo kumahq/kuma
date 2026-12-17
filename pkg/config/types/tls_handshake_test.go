@@ -50,41 +50,42 @@ var _ = Describe("FedRAMP servers against the upgrade paths", func() {
 	}
 
 	DescribeTable("a FedRAMP server",
-		func(serverConf, clientConf *tls.Config, wantErr bool) {
+		func(serverConf, clientConf *tls.Config, wantVersion uint16, wantErr bool) {
 			state, err := handshake(serverConf, clientConf)
 			if wantErr {
 				Expect(err).To(HaveOccurred())
 				return
 			}
 			Expect(err).ToNot(HaveOccurred())
-			if state.Version == tls.VersionTLS12 {
+			Expect(state.Version).To(Equal(wantVersion))
+			if wantVersion == tls.VersionTLS12 {
 				Expect(config_types.FedRAMPCiphers).To(ContainElement(tls.CipherSuiteName(state.CipherSuite)),
 					"TLS 1.2 has to land on one of the FedRAMP suites")
 			}
 		},
-		Entry("a client on Go defaults negotiates a FedRAMP suite",
-			server(defaultServer), client(nil), false),
-		Entry("a client that offers the FedRAMP suites negotiates one",
-			server(defaultServer), client(fedramp), false),
-		Entry("a client capped at TLS 1.2 with Go defaults still connects",
-			server(defaultServer), client(func(c *tls.Config) { c.MaxVersion = tls.VersionTLS12 }), false),
+		Entry("a client on Go defaults negotiates TLS 1.3",
+			server(defaultServer), client(nil), uint16(tls.VersionTLS13), false),
+		Entry("a client that offers the FedRAMP suites negotiates TLS 1.3",
+			server(defaultServer), client(fedramp), uint16(tls.VersionTLS13), false),
+		Entry("a client capped at TLS 1.2 with Go defaults lands on a FedRAMP suite",
+			server(defaultServer), client(func(c *tls.Config) { c.MaxVersion = tls.VersionTLS12 }), uint16(tls.VersionTLS12), false),
 		Entry("a ChaCha20-Poly1305 only client is refused",
 			server(defaultServer), client(func(c *tls.Config) {
 				c.MaxVersion = tls.VersionTLS12
 				c.CipherSuites = []uint16{tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256}
-			}), true),
+			}), uint16(0), true),
 		Entry("a TLS 1.3 client connects and negotiates TLS 1.3",
-			server(defaultServer), client(func(c *tls.Config) { c.MinVersion = tls.VersionTLS13 }), false),
+			server(defaultServer), client(func(c *tls.Config) { c.MinVersion = tls.VersionTLS13 }), uint16(tls.VersionTLS13), false),
 		Entry("a TLS 1.2-capped client against a TLS 1.3-only server is refused",
 			server(func(c *tls.Config) {
 				c.MinVersion = tls.VersionTLS13
 				fedramp(c)
-			}), client(func(c *tls.Config) { c.MaxVersion = tls.VersionTLS12 }), true),
-		Entry("a CBC only client is refused",
+			}), client(func(c *tls.Config) { c.MaxVersion = tls.VersionTLS12 }), uint16(0), true),
+		Entry("a client offering only the ECDSA CBC suite is refused",
 			server(defaultServer), client(func(c *tls.Config) {
 				c.MaxVersion = tls.VersionTLS12
-				c.CipherSuites = []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA}
-			}), true),
+				c.CipherSuites = []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA}
+			}), uint16(0), true),
 	)
 })
 
