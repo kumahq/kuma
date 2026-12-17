@@ -63,7 +63,7 @@ func ValidateFedRAMPCiphers(ciphers []string) error {
 	}
 	for _, cipher := range ciphers {
 		if _, ok := allowed[cipher]; !ok {
-			return errors.Errorf(" %q is not a FedRAMP cipher suite, allowed suites are %v", cipher, FedRAMPCiphers)
+			return errors.Errorf("%q is not a FedRAMP cipher suite, allowed suites are %v", cipher, FedRAMPCiphers)
 		}
 	}
 	return nil
