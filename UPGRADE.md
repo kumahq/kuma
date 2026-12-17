@@ -42,6 +42,7 @@ With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp dra
 Every mesh mTLS context now lists the FedRAMP approved TLS 1.2 suites (ECDHE key exchange with AES-GCM, without ChaCha20-Poly1305 and without the TLS_RSA_* suites): the inbound listener, the outbound connection, the zone proxy listeners and the route backend clusters.
 The `tlsCipherSuites` default of the data plane server, the API server, MADS, KDS, inter-CP, the diagnostics server and the Kubernetes admission webhook server is that same list.
 The data plane admin listener that the control plane dials over mTLS for readiness also lists it, and so does the workload identity readiness listener and the merged-metrics mTLS listener.
+The meshmetric Prometheus listener carries the list in both of its TLS modes: the mesh mTLS mode did before, and the provided-certificate mode now does too instead of leaving the suites to Envoy.
 `general.tlsCipherSuites` stays `[]`, so a per-server list you set yourself keeps applying and a `general` list still overrides all of them when you set one.
 Only the serving side needs the list: a Kuma client that offers more suites still negotiates one of the four, so the clients keep their library defaults and the server decides the suite.
 TLS 1.3 is what a default pair of data plane proxies already negotiates, and this change leaves the version range alone: no minimum moves above `TLSv1_2`, so a peer that has not restarted on this version yet keeps connecting, and a proxy older than 3.0 that caps itself at TLS 1.2 negotiates TLS 1.2 with the new suite list.
@@ -55,6 +56,7 @@ A `MeshTLS` policy still accepts every cipher suite and every TLS version it acc
 None for an installation whose `MeshTLS` policies leave `tlsCiphers` unset, because Envoy's default list contains the four FedRAMP suites.
 None for a control plane client that offers fewer suites, as long as it offers an ECDHE AES-GCM one: Envoy and Go clients already do.
 A TLS 1.2 client limited to an ECDHE CBC suite no longer reaches the control plane servers, since the shipped list carries AES-GCM alone: set the server's `tlsCipherSuites` or `general.tlsCipherSuites` back to a list that includes it.
+A Prometheus that scrapes a meshmetric listener with `tls.mode: ProvidedTLS` and negotiates TLS 1.2 has to offer one of the four suites: that listener now pins them, and it has no `tlsCipherSuites` of its own to set back.
 A client that needs the `TLS_RSA_*` key exchange was already refused before this change, because Go does not offer those suites by default.
 A `general.tlsMinVersion` above a per-server `tlsMaxVersion`, or a `general.tlsMaxVersion` below a per-server `tlsMinVersion`, now stops the control plane at startup instead of leaving that server with a range no handshake can satisfy.
 A `MeshTLS` policy that lists only suites outside the FedRAMP list, for example the two ChaCha20-Poly1305 suites, can no longer reach a peer whose policy leaves `tlsCiphers` unset: add one of the FedRAMP suites to that policy's `tlsCiphers`.
