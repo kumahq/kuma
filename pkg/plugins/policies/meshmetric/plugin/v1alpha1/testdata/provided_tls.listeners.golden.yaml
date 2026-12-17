@@ -119,6 +119,12 @@ resources:
                 filename: /path/cert
               privateKey:
                 filename: /path/key
+            tlsParams:
+              cipherSuites:
+              - ECDHE-ECDSA-AES128-GCM-SHA256
+              - ECDHE-RSA-AES128-GCM-SHA256
+              - ECDHE-ECDSA-AES256-GCM-SHA384
+              - ECDHE-RSA-AES256-GCM-SHA384
     name: system_meshmetric_prometheus_default-backend
     statPrefix: system_meshmetric_prometheus_default-backend
     trafficDirection: INBOUND

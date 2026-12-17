@@ -39,10 +39,11 @@ func ServerSideStaticMTLS(mtlsCerts core_xds.ServerSideMTLSCerts, cipherSuites [
 	})
 }
 
-func ServerSideStaticTLS(tlsCerts core_xds.ServerSideTLSCertPaths) FilterChainBuilderOpt {
+func ServerSideStaticTLS(tlsCerts core_xds.ServerSideTLSCertPaths, cipherSuites []string) FilterChainBuilderOpt {
 	return AddFilterChainConfigurer(&v3.ServerSideStaticTLSConfigurer{
-		CertPath: tlsCerts.CertPath,
-		KeyPath:  tlsCerts.KeyPath,
+		CertPath:     tlsCerts.CertPath,
+		KeyPath:      tlsCerts.KeyPath,
+		CipherSuites: cipherSuites,
 	})
 }
 
