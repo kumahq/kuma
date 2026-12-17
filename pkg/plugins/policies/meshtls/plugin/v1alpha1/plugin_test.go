@@ -252,6 +252,13 @@ var _ = Describe("MeshTLS", func() {
 			fedramp:          true,
 		}),
 
+		Entry("strict with a suite outside the baseline keeps only the FedRAMP ones", testCase{
+			caseName:         "strict-with-nonfedramp-ciphers",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+			fedramp:          true,
+		}),
+
 		Entry("permissive = raw buffer, TLS and kuma TLS filter chains", testCase{
 			caseName:         "permissive",
 			meshBuilder:      samples.MeshDefaultBuilder(),

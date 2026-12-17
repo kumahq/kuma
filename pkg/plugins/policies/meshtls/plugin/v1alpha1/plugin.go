@@ -185,21 +185,35 @@ func allIncomingTrafficConf(policies core_xds.TypedMatchingPolicies) (api.Conf, 
 
 // meshCiphers returns the cipher suites for a mesh mTLS context: the policy's
 // tlsCiphers when set, and the FedRAMP baseline list otherwise, but only on a
-// control plane in the strict FedRAMP mode. Any other control plane leaves the
-// suites to Envoy. A context that negotiates below TLS 1.2 gets no list at all:
+// control plane in the strict FedRAMP mode. A policy that names a suite outside
+// the baseline, which only a lax control plane could have accepted, keeps its
+// FedRAMP suites and falls back to the baseline when it names none. Any other
+// control plane leaves the suites to Envoy. A context that negotiates below
+// TLS 1.2 gets no list at all:
 // the FedRAMP suites only exist for TLS 1.2 and up, and narrowing them to an
 // older version would leave nothing to negotiate.
 func meshCiphers(conf api.Conf, minVersion *common_tls.TlsVersion, fedramp bool) []common_tls.TlsCipher {
-	if ciphers := pointer.Deref(conf.TlsCiphers); len(ciphers) > 0 {
-		return ciphers
-	}
+	ciphers := pointer.Deref(conf.TlsCiphers)
 	if !fedramp {
-		return nil
+		return ciphers
 	}
 	if minVersion != nil && common_tls.TlsVersionOrder[*minVersion] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
 		return nil
 	}
-	return common_tls.FedRAMPCiphers
+	allowed := make(map[common_tls.TlsCipher]struct{}, len(common_tls.FedRAMPCiphers))
+	for _, cipher := range common_tls.FedRAMPCiphers {
+		allowed[cipher] = struct{}{}
+	}
+	var kept []common_tls.TlsCipher
+	for _, cipher := range ciphers {
+		if _, ok := allowed[cipher]; ok {
+			kept = append(kept, cipher)
+		}
+	}
+	if len(kept) == 0 {
+		return common_tls.FedRAMPCiphers
+	}
+	return kept
 }
 
 // meshMinVersion returns the minimum version for a mesh mTLS context: the
