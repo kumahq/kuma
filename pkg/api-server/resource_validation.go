@@ -8,6 +8,7 @@ import (
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/core/resources/model/rest"
 	"github.com/kumahq/kuma/v3/pkg/core/validators"
+	meshtls_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtls/api/v1alpha1"
 )
 
 func (r *resourceCrudHandler) validateResourceRequest(name string, meshName string, resource rest.Resource, storedLabels map[string]string) error {
@@ -35,6 +36,13 @@ func (r *resourceCrudHandler) validateResourceRequest(name string, meshName stri
 		StoredLabels: storedLabels,
 	}, r.cp))
 	err.AddError("", core_mesh.ValidateMeta(resource.GetMeta(), r.descriptor.Scope))
+	if r.fedramp {
+		if meshTLS, ok := resource.GetSpec().(*meshtls_api.MeshTLS); ok {
+			if fedrampErr := meshTLS.ValidateFedRAMPCiphers(); fedrampErr != nil {
+				err.AddViolation("tlsCiphers", fedrampErr.Error())
+			}
+		}
+	}
 
 	return err.OrNil()
 }

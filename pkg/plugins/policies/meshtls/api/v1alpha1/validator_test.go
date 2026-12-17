@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtls/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/test/matchers"
@@ -72,6 +73,34 @@ var _ = Describe("MeshTLS", func() {
 				name: "meshtls-6",
 				file: "invalid-top-level-dataplane",
 			}),
+		)
+	})
+
+	Describe("ValidateFedRAMPCiphers()", func() {
+		policy := func(ciphers ...common_tls.TlsCipher) *v1alpha1.MeshTLS {
+			return &v1alpha1.MeshTLS{
+				Rules: &[]v1alpha1.Rule{{
+					Default: v1alpha1.Conf{TlsCiphers: &ciphers},
+				}},
+			}
+		}
+
+		It("accepts the FedRAMP suites", func() {
+			Expect(policy(common_tls.FedRAMPCiphers...).ValidateFedRAMPCiphers()).To(Succeed())
+		})
+
+		It("accepts a policy that sets no ciphers", func() {
+			Expect((&v1alpha1.MeshTLS{}).ValidateFedRAMPCiphers()).To(Succeed())
+			Expect(policy().ValidateFedRAMPCiphers()).To(Succeed())
+		})
+
+		DescribeTable("rejects a suite outside the FedRAMP list",
+			func(cipher common_tls.TlsCipher) {
+				Expect(policy(cipher).ValidateFedRAMPCiphers()).To(
+					MatchError(ContainSubstring(string(cipher))))
+			},
+			Entry("ECDSA ChaCha20-Poly1305", common_tls.EcdheEcdsaChacha20Poly1305),
+			Entry("RSA ChaCha20-Poly1305", common_tls.EcdheRsaChacha20Poly1305),
 		)
 	})
 })

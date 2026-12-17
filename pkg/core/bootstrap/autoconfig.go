@@ -102,6 +102,11 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) error {
 		cfg.MonitoringAssignmentServer.TlsMaxVersion = cfg.General.TlsMaxVersion
 		cfg.InterCp.Server.TlsMaxVersion = cfg.General.TlsMaxVersion
 	}
+	if cfg.General.FedRAMP == kuma_cp.FedRAMPCipherModeStrict && len(cfg.General.TlsCipherSuites) > 0 {
+		if err := config_types.ValidateFedRAMPCiphers(cfg.General.TlsCipherSuites); err != nil {
+			return errors.Wrap(err, "general.tlsCipherSuites")
+		}
+	}
 	if len(cfg.General.TlsCipherSuites) > 0 {
 		cfg.Diagnostics.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.Multizone.Global.KDS.TlsCipherSuites = cfg.General.TlsCipherSuites

@@ -75,7 +75,7 @@ func (p plugin) Apply(rs *core_xds.ResourceSet, ctx xds_context.Context, proxy *
 	if err := applyToInbounds(rs, policies.FromRules, listeners.Inbound, proxy, ctx); err != nil {
 		return err
 	}
-	if err := applyToRealResources(policies, rs); err != nil {
+	if err := applyToRealResources(policies, rs, proxy.FedRAMPCiphers); err != nil {
 		return err
 	}
 
@@ -137,6 +137,7 @@ func applyToInbounds(
 func applyToRealResources(
 	policies core_xds.TypedMatchingPolicies,
 	rs *core_xds.ResourceSet,
+	fedramp bool,
 ) error {
 	conf, err := allIncomingTrafficConf(policies)
 	if err != nil {
@@ -145,7 +146,7 @@ func applyToRealResources(
 
 	return policies_xds.ForEachOrigin(rs, func(_ kri.Identifier, resType core_xds.ResourcesByType) error {
 		for _, cluster := range resType[envoy_resource.ClusterType] {
-			if err := configureTLSParams(conf, cluster.Resource.(*envoy_cluster.Cluster)); err != nil {
+			if err := configureTLSParams(conf, cluster.Resource.(*envoy_cluster.Cluster), fedramp); err != nil {
 				return err
 			}
 		}
@@ -182,7 +183,45 @@ func allIncomingTrafficConf(policies core_xds.TypedMatchingPolicies) (api.Conf, 
 	return rules_inbound.MatchesAllIncomingTraffic[api.Conf](rules), nil
 }
 
-func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
+// meshCiphers returns the cipher suites for a mesh mTLS context: the policy's
+// tlsCiphers when set, and the FedRAMP baseline list otherwise, but only on a
+// control plane in the strict FedRAMP mode. Any other control plane leaves the
+// suites to Envoy. A context that negotiates below TLS 1.2 gets no list at all:
+// the FedRAMP suites only exist for TLS 1.2 and up, and narrowing them to an
+// older version would leave nothing to negotiate.
+func meshCiphers(conf api.Conf, minVersion *common_tls.TlsVersion, fedramp bool) []common_tls.TlsCipher {
+	if ciphers := pointer.Deref(conf.TlsCiphers); len(ciphers) > 0 {
+		return ciphers
+	}
+	if !fedramp {
+		return nil
+	}
+	if minVersion != nil && common_tls.TlsVersionOrder[*minVersion] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
+		return nil
+	}
+	return common_tls.FedRAMPCiphers
+}
+
+// meshMinVersion returns the minimum version for a mesh mTLS context: the
+// policy's minimum when set, and otherwise the policy's maximum when that is
+// below TLS 1.2, so a max-only policy keeps a valid range. Otherwise it returns
+// nil and Envoy's floor of TLS 1.2 applies. Kuma leaves the floor alone rather
+// than raising it to TLS 1.3, because a peer that has not restarted on this
+// version yet still caps itself at TLS 1.2. TLS 1.3 is still what two default
+// peers negotiate, since the outbound maximum is TLS 1.3.
+func meshMinVersion(conf api.Conf) *common_tls.TlsVersion {
+	version := pointer.Deref(conf.TlsVersion)
+	if version.Min != nil && *version.Min != common_tls.TLSVersionAuto {
+		return version.Min
+	}
+	if version.Max != nil && *version.Max != common_tls.TLSVersionAuto &&
+		common_tls.TlsVersionOrder[*version.Max] < common_tls.TlsVersionOrder[common_tls.TLSVersion12] {
+		return version.Max
+	}
+	return nil
+}
+
+func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster, fedramp bool) error {
 	if cluster.TransportSocket.GetName() != wellknown.TransportSocketTLS {
 		// we only want to configure TLS Version on listeners protected by Kuma's TLS
 		return nil
@@ -194,7 +233,8 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 	}
 
 	version := pointer.Deref(conf.TlsVersion)
-	ciphers := pointer.Deref(conf.TlsCiphers)
+	minVersion := meshMinVersion(conf)
+	ciphers := meshCiphers(conf, minVersion, fedramp)
 
 	if dst.CommonTlsContext.TlsParams == nil {
 		dst.CommonTlsContext.TlsParams = &envoy_tls.TlsParameters{}
@@ -202,10 +242,14 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster) error {
 
 	if len(ciphers) > 0 {
 		dst.CommonTlsContext.TlsParams.CipherSuites = util_slices.Map(ciphers, common_tls.TlsCipher.String)
+	} else {
+		// leave Envoy's defaults, a policy that negotiates below TLS 1.2 asks
+		// for suites the FedRAMP list does not have
+		dst.CommonTlsContext.TlsParams.CipherSuites = nil
 	}
 
-	if version.Min != nil {
-		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(version.Min)
+	if minVersion != nil {
+		dst.CommonTlsContext.TlsParams.TlsMinimumProtocolVersion = common_tls.ToTlsVersion(minVersion)
 	}
 
 	dst.CommonTlsContext.TlsParams.TlsMaximumProtocolVersion = common_tls.ToUpstreamMaxTlsVersion(version.Max)
@@ -346,13 +390,15 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 	}
 
 	tlsVersion := pointer.Deref(conf.TlsVersion)
+	minVersion := meshMinVersion(conf)
+	ciphers := meshCiphers(conf, minVersion, proxy.FedRAMPCiphers)
 
 	return bldrs_tls.NewDownstreamTLSContext().
 		Configure(
 			bldrs_tls.DownstreamCommonTlsContext(
 				bldrs_tls.NewCommonTlsContext().
-					Configure(bldrs_common.IfNotNil(conf.TlsCiphers, bldrs_tls.CipherSuites)).
-					Configure(bldrs_common.If(tlsVersion.Min != nil, bldrs_tls.TlsMinVersion(tlsVersion.Min))).
+					Configure(bldrs_common.If(len(ciphers) > 0, bldrs_tls.CipherSuites(ciphers))).
+					Configure(bldrs_common.If(minVersion != nil, bldrs_tls.TlsMinVersion(minVersion))).
 					Configure(bldrs_common.If(tlsVersion.Max != nil, bldrs_tls.TlsMaxVersion(tlsVersion.Max))).
 					Configure(
 						bldrs_tls.CombinedCertificateValidationContext(

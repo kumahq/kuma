@@ -351,6 +351,9 @@ func (c *Config) Validate() error {
 			return errors.Wrap(err, "Metrics validation failed")
 		}
 	}
+	if err := c.General.FedRAMP.Validate(); err != nil {
+		return errors.Wrap(err, "General validation failed")
+	}
 	if err := c.Store.Validate(); err != nil {
 		return errors.Wrap(err, "Store validation failed")
 	}
@@ -452,13 +455,18 @@ func (g *GeneralConfig) Validate() error {
 	if _, err := config_types.TLSCiphers(g.TlsCipherSuites); err != nil {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}
-	switch g.FedRAMP {
-	case FedRAMPCipherModeOff, FedRAMPCipherModeStrict:
-	default:
-		errs = multierr.Append(errs, errors.Errorf(".FedRAMP must be either %q or %q, got %q",
-			FedRAMPCipherModeStrict, FedRAMPCipherModeOff, g.FedRAMP))
-	}
 	return errs
+}
+
+// Validate rejects a mode other than empty and "strict".
+func (m FedRAMPCipherMode) Validate() error {
+	switch m {
+	case FedRAMPCipherModeOff, FedRAMPCipherModeStrict:
+		return nil
+	default:
+		return errors.Errorf("must be either %q or %q, got %q",
+			FedRAMPCipherModeStrict, FedRAMPCipherModeOff, m)
+	}
 }
 
 func DefaultGeneralConfig() *GeneralConfig {

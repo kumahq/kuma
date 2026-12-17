@@ -80,7 +80,7 @@ func newValidatingWebhook(mode core.CpMode, federatedZone bool) *kube_admission.
 		ControlPlane:    resource_labels.ControlPlane{Mode: mode, Zone: "zone-1", IsK8s: true, FederatedZone: federatedZone},
 		SystemNamespace: "kuma-system",
 	}
-	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker)
+	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker, false)
 	handler.InjectDecoder(kube_admission.NewDecoder(scheme))
 	return &kube_admission.Webhook{
 		Handler: handler,

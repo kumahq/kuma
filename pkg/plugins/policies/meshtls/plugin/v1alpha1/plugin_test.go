@@ -103,6 +103,8 @@ var _ = Describe("MeshTLS", func() {
 		noPolicy bool
 		// ipFamilyMode of the transparent proxy, "ipv4" when empty
 		ipFamilyMode string
+		// fedramp runs the case as a control plane in the strict FedRAMP mode
+		fedramp bool
 	}
 	DescribeTable("should generate proper Envoy config",
 		func(given testCase) {
@@ -154,6 +156,7 @@ var _ = Describe("MeshTLS", func() {
 				WithPolicies(xds_builders.MatchedPolicies().WithFromPolicy(api.MeshTLSType, fromRules))
 
 			proxy := proxyBuilder.WithTransparentProxy(ipFamilyMode).Build()
+			proxy.FedRAMPCiphers = given.fedramp
 			resourceSet.Add(getMeshServiceResources(proxy)...)
 
 			plugin := plugin.NewPlugin().(core_plugins.PolicyPlugin)
@@ -229,6 +232,24 @@ var _ = Describe("MeshTLS", func() {
 			caseName:         "strict-with-tls-max-version-auto",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
+		}),
+		Entry("strict with empty ciphers and auto min = FedRAMP defaults", testCase{
+			caseName:         "strict-with-empty-ciphers",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+			fedramp:          true,
+		}),
+		Entry("strict with max TLS12 only = min follows the max", testCase{
+			caseName:         "strict-with-tls-max-tls12",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+			fedramp:          true,
+		}),
+		Entry("strict with min TLS11 = no FedRAMP ciphers, they only exist from TLS12", testCase{
+			caseName:         "strict-with-tls-min-tls11",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+			fedramp:          true,
 		}),
 
 		Entry("permissive = raw buffer, TLS and kuma TLS filter chains", testCase{
