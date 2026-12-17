@@ -252,6 +252,13 @@ var _ = Describe("MeshTLS", func() {
 			fedramp:          true,
 		}),
 
+		Entry("strict with min TLS11 in FedRAMP mode = the baseline from TLS 1.2", testCase{
+			caseName:         "strict-with-tls-min-tls11-fedramp",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+			fedramp:          true,
+		}),
+
 		Entry("strict with a suite outside the baseline keeps only the FedRAMP ones", testCase{
 			caseName:         "strict-with-nonfedramp-ciphers",
 			meshBuilder:      samples.MeshDefaultBuilder(),

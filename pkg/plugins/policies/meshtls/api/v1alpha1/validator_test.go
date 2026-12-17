@@ -94,6 +94,36 @@ var _ = Describe("MeshTLS", func() {
 			Expect(policy().ValidateFedRAMPCiphers()).To(Succeed())
 		})
 
+		It("rejects a version range below TLS 1.2", func() {
+			min := common_tls.TLSVersion10
+			policy := &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &min}},
+			}}}
+			Expect(policy.ValidateFedRAMPCiphers()).To(
+				MatchError(ContainSubstring("below TLS 1.2")))
+
+			max := common_tls.TLSVersion11
+			policy = &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Max: &max}},
+			}}}
+			Expect(policy.ValidateFedRAMPCiphers()).To(
+				MatchError(ContainSubstring("below TLS 1.2")))
+		})
+
+		It("accepts TLS 1.2 and an unset version", func() {
+			min := common_tls.TLSVersion12
+			policy := &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &min}},
+			}}}
+			Expect(policy.ValidateFedRAMPCiphers()).To(Succeed())
+
+			auto := common_tls.TLSVersionAuto
+			policy = &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &auto, Max: &auto}},
+			}}}
+			Expect(policy.ValidateFedRAMPCiphers()).To(Succeed())
+		})
+
 		DescribeTable("rejects a suite outside the FedRAMP list",
 			func(cipher common_tls.TlsCipher) {
 				Expect(policy(cipher).ValidateFedRAMPCiphers()).To(

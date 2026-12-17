@@ -20,6 +20,7 @@ import (
 	plugins_xds "github.com/kumahq/kuma/v3/pkg/plugins/policies/core/xds"
 	meshhttproute_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshhttproute/xds"
+	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	envoy_clusters "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters"
@@ -228,7 +229,7 @@ func (g ZoneProxyListenerGenerator) genClusterCDS(
 		ConfigureIf(core_meta.IsHTTP(group.Protocol), envoy_clusters.Http()).
 		ConfigureIf(core_meta.IsHTTP2Based(group.Protocol), envoy_clusters.Http2()).
 		Configure(envoy_clusters.ProvidedCustomEndpointCluster(ipv6, true, group.Endpoints...)).
-		Configure(envoy_clusters.MeshExternalServiceClientSideTLS(group.Endpoints, systemCAPath, true)).
+		Configure(envoy_clusters.MeshExternalServiceClientSideTLS(group.Endpoints, systemCAPath, fedrampCipherSuites(proxy), true)).
 		Build()
 	if err != nil {
 		return nil, err
@@ -330,4 +331,13 @@ func MeshIdentityDownstreamTLS(proxy *core_xds.Proxy) (*envoy_tls.DownstreamTlsC
 		).
 		Configure(bldrs_tls.RequireClientCertificate(true)).
 		Build()
+}
+
+// fedrampCipherSuites returns the FedRAMP list on a strict control plane and nil
+// everywhere else, so a TLS context keeps Envoy's defaults.
+func fedrampCipherSuites(proxy *core_xds.Proxy) []string {
+	if !proxy.FedRAMPCiphers {
+		return nil
+	}
+	return util_slices.Map(common_tls.FedRAMPCiphers, common_tls.TlsCipher.String)
 }
