@@ -151,6 +151,7 @@ Uses `mise` (config: `mise.toml`). Install via `make install`. Includes: buf, gi
 - **Stale `GOROOT`**: with `GOROOT` exported to an older mise Go, every `make` build dies with `compile: version "goX" does not match go tool version "goY"`; run `env -u GOROOT make ...`.
 - **RBAC gate**: if `deployments/` RBAC manifests change, `UPGRADE.md` must also be updated or `make check` fails
 - **`UPGRADE.md` sections**: never add notes to a released version's section (check `git tag -l 'v*'`). On `master`, use the next minor as `## Upgrade to \`X.Y.x\`` (e.g. `3.1.x` after `3.0.0` ships), creating it above the newest section if missing
+- **`UPGRADE.md` reaches the site from `master` only**: kuma.io renders the upgrade notes for every docs version from master's `UPGRADE.md` (`.github/workflows/update-docs.yaml` copies it into the site only when the branch is `master`), so a note that ships on a release branch also goes on `master`, under that branch's next patch release (e.g. `## Upgrade to \`2.14.8\``), or the users of that release never see it
 - **Import aliases required**: `.golangci.yml` enforces `core_mesh`, `mesh_proto`, `core_model`, `common_api`, etc. See `.claude/rules/linting.md`
 - **Cached resources are read-only**: `pkg/core/resources/manager/cache.go` returns shared instances. Never modify them
 - **`pkg/` cannot import `app/`**: architectural boundary enforced by depguard linter
