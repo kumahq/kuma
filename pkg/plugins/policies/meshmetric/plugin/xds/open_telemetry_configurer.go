@@ -15,13 +15,14 @@ type OpenTelemetryConfigurer struct {
 	StatPrefix   string
 	ApiVersion   core_xds.APIVersion
 	IPv6Enabled  bool
+	CipherSuites []string
 }
 
 func (oc *OpenTelemetryConfigurer) ConfigureCluster(isIPv6 bool) (envoy_common.NamedResource, error) {
 	return envoy_clusters.NewClusterBuilder(oc.ApiVersion, oc.ClusterName).
 		Configure(envoy_clusters.Http2()).
 		Configure(envoy_clusters.ProvidedEndpointCluster(isIPv6, *oc.Endpoint)).
-		Configure(envoy_clusters.ClientSideTLS([]core_xds.Endpoint{*oc.Endpoint})).
+		Configure(envoy_clusters.ClientSideTLS([]core_xds.Endpoint{*oc.Endpoint}, oc.CipherSuites)).
 		Configure(envoy_clusters.DefaultTimeout()).
 		Build()
 }

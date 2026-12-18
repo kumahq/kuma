@@ -6,7 +6,25 @@ with `x.y.z` being the version you are planning to upgrade to.
 If such a section does not exist, the upgrade you want to perform
 does not have any particular instructions.
 
+<<<<<<< HEAD
 ## Upgrade to `3.0.2`
+=======
+## Upgrade to `3.1.x`
+
+### `general.fedramp` restricts TLS cipher suites
+
+Setting `general.fedramp` (`KUMA_GENERAL_FEDRAMP`) to `strict` makes the four FedRAMP ECDHE AES-GCM suites the default on every mesh mTLS connection and every control plane server.
+Set it on every control plane, since the defaults of a zone's data plane proxies and their `MeshTLS` rules are produced by that zone.
+It also rejects a `MeshTLS` policy, `general.tlsCipherSuites` or a per-server `tlsCipherSuites` entry that names another suite, and a `MeshTLS` version floor below TLS 1.2.
+It is empty by default, so nothing changes until you set it.
+
+### A zone NACKs an upstream update it can't store
+
+When a zone control plane can't store an update from the global, for example because this version's validation rejects a policy the global still sends, it now NACKs that one resource and applies the rest of the batch.
+Before, the same update failed the sync of the whole resource type until the resource was fixed upstream.
+Creates already behaved this way; updates now do too, in the retry after a write conflict as well.
+An older zone keeps failing the sync, so avoid leaving zones on the previous version for long.
+>>>>>>> 2ea7356ce4 (feat(fedramp): gate the cipher suites on config (#19605))
 
 ### Universal sidecars connect to the control plane over TLS 1.3
 

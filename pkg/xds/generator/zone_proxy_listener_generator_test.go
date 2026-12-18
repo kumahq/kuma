@@ -538,6 +538,7 @@ var _ = Describe("ZoneProxyListenerGenerator", func() {
 					},
 					WorkloadIdentity:  testWorkloadIdentity,
 					InternalAddresses: DummyInternalAddresses,
+					FedRAMPCiphers:    true,
 				},
 				meshContext: xds_context.MeshContext{
 					Resource: builders.Mesh().WithName("default").Build(),

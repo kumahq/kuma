@@ -21,6 +21,7 @@ func DefaultDataplaneProxyBuilder(
 		Zone:              config.Multizone.Zone.Name,
 		APIVersion:        apiVersion,
 		InternalAddresses: core_xds.InternalAddressesFromCIDRs(config.IPAM.KnownInternalCIDRs),
+		FedRAMPCiphers:    config.General.FedRAMP == kuma_cp.FedRAMPCipherModeStrict,
 	}
 }
 

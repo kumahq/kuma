@@ -35,6 +35,7 @@ const (
 // resourceEndpointsContext holds the dependencies shared by the resource handlers.
 type resourceEndpointsContext struct {
 	mode                  config_core.CpMode
+	fedramp               bool
 	zoneName              string
 	resManager            manager.ResourceManager
 	descriptor            core_model.ResourceTypeDescriptor

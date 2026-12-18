@@ -10,6 +10,23 @@ import (
 )
 
 var _ = Describe("Config Validate", func() {
+	It("should accept the FedRAMP modes and reject any other value", func() {
+		// given
+		cfg := kuma_cp.DefaultConfig()
+
+		// when
+		cfg.General.FedRAMP = kuma_cp.FedRAMPCipherModeStrict
+
+		// then
+		Expect(cfg.Validate()).To(Succeed())
+
+		// when
+		cfg.General.FedRAMP = "permissive"
+
+		// then
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("must be either")))
+	})
+
 	It("should reject global mode with kubernetes environment", func() {
 		// given
 		cfg := kuma_cp.DefaultConfig()

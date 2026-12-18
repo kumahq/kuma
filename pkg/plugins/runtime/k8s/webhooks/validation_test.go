@@ -28,11 +28,32 @@ import (
 )
 
 var _ = Describe("Validating Webhook", func() {
+	It("should reject a non-FedRAMP cipher suite in the FedRAMP mode", func() {
+		// given
+		wh := newValidatingWebhook(core.Zone, false, true)
+		req := webhookRequest("testdata/fedramp/meshtls-nonfedramp.input.yaml")
+		// when
+		resp := wh.Handle(context.Background(), req)
+		// then
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(resp.Result.Message).To(ContainSubstring("is not a FedRAMP cipher suite"))
+	})
+
+	It("should accept the same policy without the FedRAMP mode", func() {
+		// given
+		wh := newValidatingWebhook(core.Zone, false, false)
+		req := webhookRequest("testdata/fedramp/meshtls-nonfedramp.input.yaml")
+		// when
+		resp := wh.Handle(context.Background(), req)
+		// then
+		Expect(resp.Allowed).To(BeTrue())
+	})
+
 	DescribeTableSubtree("Handle",
 		func(inputFile string) {
 			It("should validate requests on Global", func() {
 				// given
-				wh := newValidatingWebhook(core.Global, false)
+				wh := newValidatingWebhook(core.Global, false, false)
 				req := webhookRequest(inputFile)
 				// when
 				resp := wh.Handle(context.Background(), req)
@@ -44,7 +65,7 @@ var _ = Describe("Validating Webhook", func() {
 
 			It("should validate requests on federated zone", func() {
 				// given
-				wh := newValidatingWebhook(core.Zone, true)
+				wh := newValidatingWebhook(core.Zone, true, false)
 				req := webhookRequest(inputFile)
 				// when
 				resp := wh.Handle(context.Background(), req)
@@ -56,7 +77,7 @@ var _ = Describe("Validating Webhook", func() {
 
 			It("should validate requests on non-federated zone", func() {
 				// given
-				wh := newValidatingWebhook(core.Zone, false)
+				wh := newValidatingWebhook(core.Zone, false, false)
 				req := webhookRequest(inputFile)
 				// when
 				resp := wh.Handle(context.Background(), req)
@@ -70,7 +91,7 @@ var _ = Describe("Validating Webhook", func() {
 	)
 })
 
-func newValidatingWebhook(mode core.CpMode, federatedZone bool) *kube_admission.Webhook {
+func newValidatingWebhook(mode core.CpMode, federatedZone, fedramp bool) *kube_admission.Webhook {
 	checker := webhooks.ResourceAdmissionChecker{
 		AllowedUsers: []string{
 			webhooks.GenericGarbageCollectorUser,
@@ -80,7 +101,7 @@ func newValidatingWebhook(mode core.CpMode, federatedZone bool) *kube_admission.
 		ControlPlane:    resource_labels.ControlPlane{Mode: mode, Zone: "zone-1", IsK8s: true, FederatedZone: federatedZone},
 		SystemNamespace: "kuma-system",
 	}
-	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker)
+	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker, fedramp)
 	handler.InjectDecoder(kube_admission.NewDecoder(scheme))
 	return &kube_admission.Webhook{
 		Handler: handler,

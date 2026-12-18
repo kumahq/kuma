@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"go.uber.org/multierr"
 
 	kuma_cp "github.com/kumahq/kuma/v3/pkg/config/app/kuma-cp"
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	dp_server "github.com/kumahq/kuma/v3/pkg/config/dp-server"
+	config_types "github.com/kumahq/kuma/v3/pkg/config/types"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/tls"
 	util_net "github.com/kumahq/kuma/v3/pkg/util/net"
@@ -30,7 +32,9 @@ func autoconfigure(cfg *kuma_cp.Config) error {
 	if err := autoconfigureTLS(cfg); err != nil {
 		return errors.Wrap(err, "could not autogenerate TLS certificate")
 	}
-	autoconfigureServersTLS(cfg)
+	if err := autoconfigureServersTLS(cfg); err != nil {
+		return errors.Wrap(err, "could not autoconfigure server TLS")
+	}
 	autoconfigBootstrapXdsParams(cfg)
 	if err := autoconfigureInterCp(cfg); err != nil {
 		return errors.Wrap(err, "could not autoconfigure Inter CP config")
@@ -61,7 +65,7 @@ func autoconfigureDpServerAuth(cfg *kuma_cp.Config) {
 	}
 }
 
-func autoconfigureServersTLS(cfg *kuma_cp.Config) {
+func autoconfigureServersTLS(cfg *kuma_cp.Config) error {
 	if cfg.Multizone.Global.KDS.TlsCertFile == "" {
 		cfg.Multizone.Global.KDS.TlsCertFile = cfg.General.TlsCertFile
 		cfg.Multizone.Global.KDS.TlsKeyFile = cfg.General.TlsKeyFile
@@ -98,6 +102,11 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.MonitoringAssignmentServer.TlsMaxVersion = cfg.General.TlsMaxVersion
 		cfg.InterCp.Server.TlsMaxVersion = cfg.General.TlsMaxVersion
 	}
+	if cfg.General.FedRAMP == kuma_cp.FedRAMPCipherModeStrict && len(cfg.General.TlsCipherSuites) > 0 {
+		if err := config_types.ValidateFedRAMPCiphers(cfg.General.TlsCipherSuites); err != nil {
+			return errors.Wrap(err, "general.tlsCipherSuites")
+		}
+	}
 	if len(cfg.General.TlsCipherSuites) > 0 {
 		cfg.Diagnostics.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.Multizone.Global.KDS.TlsCipherSuites = cfg.General.TlsCipherSuites
@@ -106,6 +115,45 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) {
 		cfg.MonitoringAssignmentServer.TlsCipherSuites = cfg.General.TlsCipherSuites
 		cfg.InterCp.Server.TlsCipherSuites = cfg.General.TlsCipherSuites
 	}
+	if cfg.General.FedRAMP == kuma_cp.FedRAMPCipherModeStrict {
+		return autoconfigureFedRAMPCiphers(cfg)
+	}
+	return nil
+}
+
+// autoconfigureFedRAMPCiphers makes the FedRAMP list the default of every Kuma
+// server, and refuses a list that names a suite outside it, so a strict control
+// plane cannot serve a TLS 1.2 suite the FedRAMP baseline excludes.
+func autoconfigureFedRAMPCiphers(cfg *kuma_cp.Config) error {
+	type serverCiphers struct {
+		name    string
+		ciphers *[]string
+	}
+	servers := []serverCiphers{
+		{"apiServer.https", &cfg.ApiServer.HTTPS.TlsCipherSuites},
+		{"dpServer", &cfg.DpServer.TlsCipherSuites},
+		{"monitoringAssignmentServer", &cfg.MonitoringAssignmentServer.TlsCipherSuites},
+		{"multizone.global.kds", &cfg.Multizone.Global.KDS.TlsCipherSuites},
+		{"interCp.server", &cfg.InterCp.Server.TlsCipherSuites},
+		{"diagnostics", &cfg.Diagnostics.TlsCipherSuites},
+	}
+	if cfg.Runtime != nil && cfg.Runtime.Kubernetes != nil {
+		servers = append(servers, serverCiphers{
+			"runtime.kubernetes.admissionServer",
+			&cfg.Runtime.Kubernetes.AdmissionServer.TlsCipherSuites,
+		})
+	}
+	var errs error
+	for _, server := range servers {
+		if len(*server.ciphers) == 0 {
+			*server.ciphers = append([]string{}, config_types.FedRAMPCiphers...)
+			continue
+		}
+		if err := config_types.ValidateFedRAMPCiphers(*server.ciphers); err != nil {
+			errs = multierr.Append(errs, errors.Wrap(err, server.name+".tlsCipherSuites"))
+		}
+	}
+	return errs
 }
 
 func autoconfigureTLS(cfg *kuma_cp.Config) error {
