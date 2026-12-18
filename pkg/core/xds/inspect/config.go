@@ -9,6 +9,7 @@ import (
 	"github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	"github.com/josephburnett/jd/v2"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	api_common "github.com/kumahq/kuma/v3/api/openapi/types/common"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	meshidentity_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/api/v1alpha1"
@@ -34,10 +35,10 @@ type ProxyConfigInspector struct {
 	snapshotGenerator      *v3.TemplateSnapshotGenerator
 	knownInternalAddresses []string
 	dataplaneMetadata      *core_xds.DataplaneMetadata
-	fedramp                bool
+	fedrampCiphers         []common_tls.TlsCipher
 }
 
-func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetadata *core_xds.DataplaneMetadata, zone string, knownInternalAddresses []string, fedramp bool, hooks ...xds_hooks.ResourceSetHook) (*ProxyConfigInspector, error) {
+func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetadata *core_xds.DataplaneMetadata, zone string, knownInternalAddresses []string, fedrampCiphers []common_tls.TlsCipher, hooks ...xds_hooks.ResourceSetHook) (*ProxyConfigInspector, error) {
 	return &ProxyConfigInspector{
 		zone:        zone,
 		meshContext: meshContext,
@@ -46,7 +47,7 @@ func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetad
 		},
 		knownInternalAddresses: knownInternalAddresses,
 		dataplaneMetadata:      dataplaneMetadata,
-		fedramp:                fedramp,
+		fedrampCiphers:         fedrampCiphers,
 	}, nil
 }
 
@@ -56,7 +57,7 @@ func (p *ProxyConfigInspector) Get(ctx context.Context, name string, shadow bool
 		APIVersion:        envoy.APIV3,
 		IncludeShadow:     shadow,
 		InternalAddresses: core_xds.InternalAddressesFromCIDRs(p.knownInternalAddresses),
-		FedRAMPCiphers:    p.fedramp,
+		FedRAMPCiphers:    p.fedrampCiphers,
 	}
 
 	proxy, err := proxyBuilder.Build(ctx, model.ResourceKey{Name: name, Mesh: p.mesh()}, p.dataplaneMetadata, p.meshContext)

@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
@@ -30,25 +31,25 @@ func NewValidatingWebhook(
 	coreRegistry core_registry.TypeRegistry,
 	k8sRegistry k8s_registry.TypeRegistry,
 	checker ResourceAdmissionChecker,
-	fedramp bool,
+	fedrampCiphers []common_tls.TlsCipher,
 ) k8s_common.AdmissionValidator {
 	return &validatingHandler{
 		coreRegistry:             coreRegistry,
 		k8sRegistry:              k8sRegistry,
 		converter:                converter,
 		ResourceAdmissionChecker: checker,
-		fedramp:                  fedramp,
+		fedrampCiphers:           fedrampCiphers,
 	}
 }
 
 type validatingHandler struct {
 	ResourceAdmissionChecker
 
-	coreRegistry core_registry.TypeRegistry
-	k8sRegistry  k8s_registry.TypeRegistry
-	converter    k8s_common.Converter
-	decoder      admission.Decoder
-	fedramp      bool
+	coreRegistry   core_registry.TypeRegistry
+	k8sRegistry    k8s_registry.TypeRegistry
+	converter      k8s_common.Converter
+	decoder        admission.Decoder
+	fedrampCiphers []common_tls.TlsCipher
 }
 
 func (h *validatingHandler) InjectDecoder(d admission.Decoder) {
@@ -106,9 +107,9 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 			}
 		}
 
-		if h.fedramp {
+		if len(h.fedrampCiphers) > 0 {
 			if meshTLS, ok := coreRes.GetSpec().(*meshtls_api.MeshTLS); ok {
-				if fedrampErr := meshTLS.ValidateFedRAMPCiphers(); fedrampErr.HasViolations() {
+				if fedrampErr := meshTLS.ValidateFedRAMPCiphers(h.fedrampCiphers); fedrampErr.HasViolations() {
 					return convertSpecValidationError(&fedrampErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
 				}
 			}

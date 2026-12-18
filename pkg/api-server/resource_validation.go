@@ -36,9 +36,9 @@ func (r *resourceCrudHandler) validateResourceRequest(name string, meshName stri
 		StoredLabels: storedLabels,
 	}, r.cp))
 	err.AddError("", core_mesh.ValidateMeta(resource.GetMeta(), r.descriptor.Scope))
-	if r.fedramp {
+	if len(r.fedrampCiphers) > 0 {
 		if meshTLS, ok := resource.GetSpec().(*meshtls_api.MeshTLS); ok {
-			err.Add(meshTLS.ValidateFedRAMPCiphers())
+			err.Add(meshTLS.ValidateFedRAMPCiphers(r.fedrampCiphers))
 		}
 	}
 

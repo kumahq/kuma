@@ -8,6 +8,7 @@ import (
 	"github.com/pkg/errors"
 	"go.uber.org/multierr"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/config"
 	"github.com/kumahq/kuma/v3/pkg/config/access"
@@ -354,6 +355,9 @@ func (c *Config) Validate() error {
 	if err := c.General.FedRAMP.Validate(); err != nil {
 		return errors.Wrap(err, "General validation failed")
 	}
+	if err := c.General.ValidateFedRAMPCipherSuites(); err != nil {
+		return errors.Wrap(err, "General validation failed")
+	}
 	if err := c.Store.Validate(); err != nil {
 		return errors.Wrap(err, "Store validation failed")
 	}
@@ -408,6 +412,12 @@ type GeneralConfig struct {
 	// suite outside that list is rejected. Empty leaves the cipher lists to
 	// Envoy and Go and lets a policy name any suite.
 	FedRAMP FedRAMPCipherMode `json:"fedramp" envconfig:"kuma_general_fedramp"`
+	// FedRAMPCipherSuites lists the TLS 1.2 cipher suites the environment
+	// approves, in the crypto/tls names the server settings use. In the strict
+	// FedRAMP mode they are the default of every Kuma server and every mesh mTLS
+	// context, and any other suite a MeshTLS policy or a server names is
+	// rejected. Defaults to the four suites the FedRAMP baseline approves.
+	FedRAMPCipherSuites []string `json:"fedrampCipherSuites" envconfig:"kuma_general_fedramp_cipher_suites"`
 	// DNSCacheTTL represents duration for how long Kuma CP will cache result of resolving dataplane's domain name
 	DNSCacheTTL config_types.Duration `json:"dnsCacheTTL" envconfig:"kuma_general_dns_cache_ttl"`
 	// TlsCertFile defines a path to a file with PEM-encoded TLS cert that will be used across all the Kuma Servers.
@@ -458,6 +468,33 @@ func (g *GeneralConfig) Validate() error {
 	return errs
 }
 
+// FedRAMPEnvoyCiphers returns the approved suites in the OpenSSL names Envoy
+// selects them by, or nil when the strict mode is off. The control plane
+// validates the list at startup, so a name that cannot be resolved leaves the
+// mode without a list rather than failing every proxy.
+func (g *GeneralConfig) FedRAMPEnvoyCiphers() []common_tls.TlsCipher {
+	if g.FedRAMP != FedRAMPCipherModeStrict {
+		return nil
+	}
+	ciphers, err := config_types.ToEnvoyCiphers(g.FedRAMPCipherSuites)
+	if err != nil {
+		return nil
+	}
+	return ciphers
+}
+
+// ValidateFedRAMPCipherSuites rejects an approved list Envoy cannot select, and
+// an empty one while the strict mode is on, since that mode pins the list.
+func (g *GeneralConfig) ValidateFedRAMPCipherSuites() error {
+	if err := config_types.ValidateCiphers(g.FedRAMPCipherSuites); err != nil {
+		return errors.Wrap(err, ".FedRAMPCipherSuites")
+	}
+	if g.FedRAMP == FedRAMPCipherModeStrict && len(g.FedRAMPCipherSuites) == 0 {
+		return errors.New(".FedRAMPCipherSuites cannot be empty while .FedRAMP is strict")
+	}
+	return nil
+}
+
 // Validate rejects a mode other than empty and "strict".
 func (m FedRAMPCipherMode) Validate() error {
 	switch m {
@@ -471,6 +508,7 @@ func (m FedRAMPCipherMode) Validate() error {
 
 func DefaultGeneralConfig() *GeneralConfig {
 	return &GeneralConfig{
+		FedRAMPCipherSuites:                    append([]string{}, config_types.FedRAMPCiphers...),
 		DNSCacheTTL:                            config_types.Duration{Duration: 10 * time.Second},
 		WorkDir:                                "",
 		TlsCipherSuites:                        []string{},

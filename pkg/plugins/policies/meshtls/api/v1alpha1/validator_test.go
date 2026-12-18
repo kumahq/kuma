@@ -77,6 +77,12 @@ var _ = Describe("MeshTLS", func() {
 	})
 
 	Describe("ValidateFedRAMPCiphers()", func() {
+		approved := []common_tls.TlsCipher{
+			common_tls.EcdheEcdsaAes128GcmSha256,
+			common_tls.EcdheRsaAes128GcmSha256,
+			common_tls.EcdheEcdsaAes256GcmSha384,
+			common_tls.EcdheRsaAes256GcmSha384,
+		}
 		policy := func(ciphers ...common_tls.TlsCipher) *v1alpha1.MeshTLS {
 			return &v1alpha1.MeshTLS{
 				Rules: &[]v1alpha1.Rule{{
@@ -86,14 +92,14 @@ var _ = Describe("MeshTLS", func() {
 		}
 
 		It("accepts the FedRAMP suites", func() {
-			verr := policy(common_tls.FedRAMPCiphers...).ValidateFedRAMPCiphers()
+			verr := policy(approved...).ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(Succeed())
 		})
 
 		It("accepts a policy that sets no ciphers", func() {
-			verr := (&v1alpha1.MeshTLS{}).ValidateFedRAMPCiphers()
+			verr := (&v1alpha1.MeshTLS{}).ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(Succeed())
-			verr = policy().ValidateFedRAMPCiphers()
+			verr = policy().ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(Succeed())
 		})
 
@@ -102,7 +108,7 @@ var _ = Describe("MeshTLS", func() {
 			policy := &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
 				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &min}},
 			}}}
-			verr := policy.ValidateFedRAMPCiphers()
+			verr := policy.ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(
 				MatchError(ContainSubstring("below TLS 1.2")))
 			Expect(verr.Violations[0].Field).To(Equal("tlsVersion"))
@@ -111,7 +117,7 @@ var _ = Describe("MeshTLS", func() {
 			policy = &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
 				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Max: &max}},
 			}}}
-			verr = policy.ValidateFedRAMPCiphers()
+			verr = policy.ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(
 				MatchError(ContainSubstring("below TLS 1.2")))
 		})
@@ -121,20 +127,20 @@ var _ = Describe("MeshTLS", func() {
 			policy := &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
 				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &min}},
 			}}}
-			verr := policy.ValidateFedRAMPCiphers()
+			verr := policy.ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(Succeed())
 
 			auto := common_tls.TLSVersionAuto
 			policy = &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
 				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &auto, Max: &auto}},
 			}}}
-			verr = policy.ValidateFedRAMPCiphers()
+			verr = policy.ValidateFedRAMPCiphers(approved)
 			Expect(verr.OrNil()).To(Succeed())
 		})
 
 		DescribeTable("rejects a suite outside the FedRAMP list",
 			func(cipher common_tls.TlsCipher) {
-				verr := policy(cipher).ValidateFedRAMPCiphers()
+				verr := policy(cipher).ValidateFedRAMPCiphers(approved)
 				Expect(verr.OrNil()).To(
 					MatchError(ContainSubstring(string(cipher))))
 				Expect(verr.Violations[0].Field).To(Equal("tlsCiphers"))

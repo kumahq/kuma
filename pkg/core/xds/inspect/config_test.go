@@ -78,7 +78,7 @@ var _ = Describe("ProxyConfigInspector", func() {
 
 		meshContext, err := meshContextBuilder.Build(context.Background(), mesh)
 		Expect(err).ToNot(HaveOccurred())
-		inspector, err := inspect.NewProxyConfigInspector(meshContext, &core_xds.DataplaneMetadata{}, zone, knownInternalAddr, false)
+		inspector, err := inspect.NewProxyConfigInspector(meshContext, &core_xds.DataplaneMetadata{}, zone, knownInternalAddr, nil)
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
@@ -97,7 +97,7 @@ var _ = Describe("ProxyConfigInspector", func() {
 
 		meshContext, err := meshContextBuilder.Build(context.Background(), mesh)
 		Expect(err).ToNot(HaveOccurred())
-		inspector, err := inspect.NewProxyConfigInspector(meshContext, &core_xds.DataplaneMetadata{}, zone, knownInternalAddr, false)
+		inspector, err := inspect.NewProxyConfigInspector(meshContext, &core_xds.DataplaneMetadata{}, zone, knownInternalAddr, nil)
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
@@ -124,7 +124,7 @@ var _ = Describe("ProxyConfigInspector", func() {
 
 		meshContext, err := meshContextBuilder.Build(context.Background(), mesh)
 		Expect(err).ToNot(HaveOccurred())
-		inspector, err := inspect.NewProxyConfigInspector(meshContext, &core_xds.DataplaneMetadata{}, zone, knownInternalAddr, false)
+		inspector, err := inspect.NewProxyConfigInspector(meshContext, &core_xds.DataplaneMetadata{}, zone, knownInternalAddr, nil)
 		Expect(err).ToNot(HaveOccurred())
 
 		noShadow, err := inspector.Get(context.Background(), "test-dpp", false)
