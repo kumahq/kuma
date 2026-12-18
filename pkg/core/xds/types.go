@@ -158,6 +158,9 @@ type Proxy struct {
 	// OtelPipeBackends accumulates unified OTel backends across policy plugins.
 	// Populated during xDS generation, consumed by the generator to write /otel dynconf.
 	OtelPipeBackends *OtelPipeBackends
+	// FedRAMPCiphers makes the FedRAMP list the default on every mesh mTLS
+	// context; the control plane in the strict FedRAMP mode sets it.
+	FedRAMPCiphers bool
 }
 
 func (p *Proxy) GetTransparentProxy() *tproxy_dp.DataplaneConfig {

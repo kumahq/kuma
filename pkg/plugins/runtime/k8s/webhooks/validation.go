@@ -18,6 +18,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/resources/validator"
 	"github.com/kumahq/kuma/v3/pkg/core/validators"
 	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
+	meshtls_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtls/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
 	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	k8s_model "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/pkg/model"
@@ -29,12 +30,14 @@ func NewValidatingWebhook(
 	coreRegistry core_registry.TypeRegistry,
 	k8sRegistry k8s_registry.TypeRegistry,
 	checker ResourceAdmissionChecker,
+	fedramp bool,
 ) k8s_common.AdmissionValidator {
 	return &validatingHandler{
 		coreRegistry:             coreRegistry,
 		k8sRegistry:              k8sRegistry,
 		converter:                converter,
 		ResourceAdmissionChecker: checker,
+		fedramp:                  fedramp,
 	}
 }
 
@@ -45,6 +48,7 @@ type validatingHandler struct {
 	k8sRegistry  k8s_registry.TypeRegistry
 	converter    k8s_common.Converter
 	decoder      admission.Decoder
+	fedramp      bool
 }
 
 func (h *validatingHandler) InjectDecoder(d admission.Decoder) {
@@ -99,6 +103,14 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 		if !privileged && coreRes.Descriptor().Scope == core_model.ScopeMesh {
 			if err := h.validateMeshOwnerReference(k8sObj); err.HasViolations() {
 				return convertValidationErrorOf(err, k8sObj, k8sObj.GetObjectMeta())
+			}
+		}
+
+		if h.fedramp {
+			if meshTLS, ok := coreRes.GetSpec().(*meshtls_api.MeshTLS); ok {
+				if fedrampErr := meshTLS.ValidateFedRAMPCiphers(); fedrampErr.HasViolations() {
+					return convertSpecValidationError(&fedrampErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
+				}
 			}
 		}
 

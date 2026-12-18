@@ -61,7 +61,7 @@ var _ = Describe("Defaulting then validating webhook", func() {
 	admit := func(checker webhooks.ResourceAdmissionChecker, op admissionv1.Operation, obj, oldObj []byte) (kube_admission.Response, []byte, kube_admission.Response) {
 		converter := k8s_resources.NewSimpleConverter(checker.SystemNamespace, resource_labels.ControlPlane{})
 		defaulter := webhooks.DefaultingWebhookFor(scheme, converter, checker)
-		validator := webhooks.NewValidatingWebhook(converter, core_registry.Global(), k8s_registry.Global(), checker)
+		validator := webhooks.NewValidatingWebhook(converter, core_registry.Global(), k8s_registry.Global(), checker, false)
 		validator.InjectDecoder(kube_admission.NewDecoder(scheme))
 
 		defaulted := defaulter.Handle(context.Background(), request(op, obj, oldObj))

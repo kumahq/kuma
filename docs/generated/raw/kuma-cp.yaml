@@ -518,6 +518,11 @@ reports:
   enabled: false # ENV: KUMA_REPORTS_ENABLED
 # General configuration
 general:
+  # FedRAMP restricts TLS to the FedRAMP cryptography baseline. Set to "strict" in a FedRAMP
+  # environment to make the four ECDHE AES-GCM suites the default on every mesh mTLS context and
+  # every Kuma server, and to reject any policy or server setting that names another suite.
+  # Empty leaves the cipher lists to Envoy and Go.
+  fedramp: "" # ENV: KUMA_GENERAL_FEDRAMP
   # dnsCacheTTL represents duration for how long Kuma CP will cache result of resolving dataplane's domain name
   dnsCacheTTL: 10s # ENV: KUMA_GENERAL_DNS_CACHE_TTL
   # TlsCertFile defines a path to a file with PEM-encoded TLS cert that will be used across all the Kuma Servers.

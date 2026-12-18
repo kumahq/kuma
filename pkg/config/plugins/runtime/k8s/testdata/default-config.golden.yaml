@@ -2,6 +2,9 @@ admissionServer:
   address: ""
   certDir: ""
   port: 5443
+  tlsCipherSuites: null
+  tlsMaxVersion: ""
+  tlsMinVersion: ""
 clientConfig:
   burstQps: 100
   qps: 100

@@ -351,6 +351,9 @@ func (c *Config) Validate() error {
 			return errors.Wrap(err, "Metrics validation failed")
 		}
 	}
+	if err := c.General.FedRAMP.Validate(); err != nil {
+		return errors.Wrap(err, "General validation failed")
+	}
 	if err := c.Store.Validate(); err != nil {
 		return errors.Wrap(err, "Store validation failed")
 	}
@@ -384,9 +387,27 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// FedRAMPCipherMode selects how the FedRAMP cryptography baseline applies.
+type FedRAMPCipherMode string
+
+const (
+	// FedRAMPCipherModeOff leaves the TLS 1.2 cipher lists to Envoy and Go and
+	// lets a policy name any suite.
+	FedRAMPCipherModeOff FedRAMPCipherMode = ""
+	// FedRAMPCipherModeStrict makes the FedRAMP list the default on every mesh
+	// mTLS context and every Kuma server, and rejects a suite outside it.
+	FedRAMPCipherModeStrict FedRAMPCipherMode = "strict"
+)
+
 type GeneralConfig struct {
 	config.BaseConfig
 
+	// FedRAMP restricts TLS to the FedRAMP cryptography baseline: when it is
+	// "strict", every mesh mTLS context and every Kuma server defaults to the
+	// four ECDHE AES-GCM suites, and a policy or a server setting that names a
+	// suite outside that list is rejected. Empty leaves the cipher lists to
+	// Envoy and Go and lets a policy name any suite.
+	FedRAMP FedRAMPCipherMode `json:"fedramp" envconfig:"kuma_general_fedramp"`
 	// DNSCacheTTL represents duration for how long Kuma CP will cache result of resolving dataplane's domain name
 	DNSCacheTTL config_types.Duration `json:"dnsCacheTTL" envconfig:"kuma_general_dns_cache_ttl"`
 	// TlsCertFile defines a path to a file with PEM-encoded TLS cert that will be used across all the Kuma Servers.
@@ -435,6 +456,17 @@ func (g *GeneralConfig) Validate() error {
 		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}
 	return errs
+}
+
+// Validate rejects a mode other than empty and "strict".
+func (m FedRAMPCipherMode) Validate() error {
+	switch m {
+	case FedRAMPCipherModeOff, FedRAMPCipherModeStrict:
+		return nil
+	default:
+		return errors.Errorf("must be either %q or %q, got %q",
+			FedRAMPCipherModeStrict, FedRAMPCipherModeOff, m)
+	}
 }
 
 func DefaultGeneralConfig() *GeneralConfig {

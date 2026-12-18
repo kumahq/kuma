@@ -1,0 +1,11 @@
+targetRef:
+  kind: Mesh
+rules:
+  - default:
+      tlsVersion:
+        min: TLS12
+        max: TLS13
+      tlsCiphers:
+        - "ECDHE-ECDSA-AES128-GCM-SHA256"
+        - "ECDHE-ECDSA-CHACHA20-POLY1305"
+      mode: Strict

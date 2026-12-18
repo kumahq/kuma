@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
 	"github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtls/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/test/matchers"
@@ -72,6 +73,74 @@ var _ = Describe("MeshTLS", func() {
 				name: "meshtls-6",
 				file: "invalid-top-level-dataplane",
 			}),
+		)
+	})
+
+	Describe("ValidateFedRAMPCiphers()", func() {
+		policy := func(ciphers ...common_tls.TlsCipher) *v1alpha1.MeshTLS {
+			return &v1alpha1.MeshTLS{
+				Rules: &[]v1alpha1.Rule{{
+					Default: v1alpha1.Conf{TlsCiphers: &ciphers},
+				}},
+			}
+		}
+
+		It("accepts the FedRAMP suites", func() {
+			verr := policy(common_tls.FedRAMPCiphers...).ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(Succeed())
+		})
+
+		It("accepts a policy that sets no ciphers", func() {
+			verr := (&v1alpha1.MeshTLS{}).ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(Succeed())
+			verr = policy().ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(Succeed())
+		})
+
+		It("rejects a version range below TLS 1.2", func() {
+			min := common_tls.TLSVersion10
+			policy := &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &min}},
+			}}}
+			verr := policy.ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(
+				MatchError(ContainSubstring("below TLS 1.2")))
+			Expect(verr.Violations[0].Field).To(Equal("tlsVersion"))
+
+			max := common_tls.TLSVersion11
+			policy = &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Max: &max}},
+			}}}
+			verr = policy.ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(
+				MatchError(ContainSubstring("below TLS 1.2")))
+		})
+
+		It("accepts TLS 1.2 and an unset version", func() {
+			min := common_tls.TLSVersion12
+			policy := &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &min}},
+			}}}
+			verr := policy.ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(Succeed())
+
+			auto := common_tls.TLSVersionAuto
+			policy = &v1alpha1.MeshTLS{Rules: &[]v1alpha1.Rule{{
+				Default: v1alpha1.Conf{TlsVersion: &common_tls.Version{Min: &auto, Max: &auto}},
+			}}}
+			verr = policy.ValidateFedRAMPCiphers()
+			Expect(verr.OrNil()).To(Succeed())
+		})
+
+		DescribeTable("rejects a suite outside the FedRAMP list",
+			func(cipher common_tls.TlsCipher) {
+				verr := policy(cipher).ValidateFedRAMPCiphers()
+				Expect(verr.OrNil()).To(
+					MatchError(ContainSubstring(string(cipher))))
+				Expect(verr.Violations[0].Field).To(Equal("tlsCiphers"))
+			},
+			Entry("ECDSA ChaCha20-Poly1305", common_tls.EcdheEcdsaChacha20Poly1305),
+			Entry("RSA ChaCha20-Poly1305", common_tls.EcdheRsaChacha20Poly1305),
 		)
 	})
 })
