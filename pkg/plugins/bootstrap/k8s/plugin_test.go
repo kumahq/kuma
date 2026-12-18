@@ -25,10 +25,10 @@ var _ = Describe("admission server TLS options", func() {
 		Expect(tlsConfig.CipherSuites).To(BeNil())
 	})
 
-	It("applies the FedRAMP suites a strict control plane configures", func() {
+	It("applies the approved suites a strict control plane configures", func() {
 		cfg := runtime_k8s.DefaultKubernetesRuntimeConfig().AdmissionServer
 		cfg.TlsMinVersion = "TLSv1_2"
-		cfg.TlsCipherSuites = config_types.FedRAMPCiphers
+		cfg.TlsCipherSuites = config_types.DefaultApprovedCiphers
 		tlsConfig := &crypto_tls.Config{}
 
 		for _, opt := range bootstrap_k8s.AdmissionServerTLSOpts(cfg) {

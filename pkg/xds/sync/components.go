@@ -18,10 +18,10 @@ func DefaultDataplaneProxyBuilder(
 	apiVersion core_xds.APIVersion,
 ) *DataplaneProxyBuilder {
 	return &DataplaneProxyBuilder{
-		Zone:              config.Multizone.Zone.Name,
-		APIVersion:        apiVersion,
-		InternalAddresses: core_xds.InternalAddressesFromCIDRs(config.IPAM.KnownInternalCIDRs),
-		FedRAMPCiphers:    config.General.FedRAMPEnvoyCiphers(),
+		Zone:                   config.Multizone.Zone.Name,
+		APIVersion:             apiVersion,
+		InternalAddresses:      core_xds.InternalAddressesFromCIDRs(config.IPAM.KnownInternalCIDRs),
+		DefaultApprovedCiphers: config.General.ApprovedEnvoyCiphers(),
 	}
 }
 

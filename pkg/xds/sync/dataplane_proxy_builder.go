@@ -25,11 +25,11 @@ import (
 )
 
 type DataplaneProxyBuilder struct {
-	Zone              string
-	APIVersion        core_xds.APIVersion
-	InternalAddresses []core_xds.InternalAddress
-	IncludeShadow     bool
-	FedRAMPCiphers    []common_tls.TlsCipher
+	Zone                   string
+	APIVersion             core_xds.APIVersion
+	InternalAddresses      []core_xds.InternalAddress
+	IncludeShadow          bool
+	DefaultApprovedCiphers []common_tls.TlsCipher
 	// nil disables caching (inspect, test, egress paths)
 	policyMatchingCache core_plugins.PolicyMatchingCacheAccessor
 }
@@ -62,16 +62,16 @@ func (p *DataplaneProxyBuilder) Build(ctx context.Context, key core_model.Resour
 	}
 
 	proxy := &core_xds.Proxy{
-		Id:                core_xds.FromResourceKey(key),
-		APIVersion:        p.APIVersion,
-		InternalAddresses: p.InternalAddresses,
-		Dataplane:         dp,
-		Outbounds:         outbounds,
-		Routing:           *routing,
-		Policies:          *matchedPolicies,
-		Metadata:          meta,
-		Zone:              p.Zone,
-		FedRAMPCiphers:    p.FedRAMPCiphers,
+		Id:                     core_xds.FromResourceKey(key),
+		APIVersion:             p.APIVersion,
+		InternalAddresses:      p.InternalAddresses,
+		Dataplane:              dp,
+		Outbounds:              outbounds,
+		Routing:                *routing,
+		Policies:               *matchedPolicies,
+		Metadata:               meta,
+		Zone:                   p.Zone,
+		DefaultApprovedCiphers: p.DefaultApprovedCiphers,
 	}
 	for k, pl := range core_plugins.Plugins().ProxyPlugins() {
 		err := pl.Apply(ctx, meshContext, proxy)

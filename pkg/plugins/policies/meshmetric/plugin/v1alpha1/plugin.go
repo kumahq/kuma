@@ -207,7 +207,7 @@ func configureOpenTelemetryBackend(rs *core_xds.ResourceSet, proxy *core_xds.Pro
 		SocketName:   core_xds.OpenTelemetrySocketName(proxy.Metadata.WorkDir, backendName),
 		ApiVersion:   proxy.APIVersion,
 		IPv6Enabled:  proxy.Metadata.GetIPv6Enabled(),
-		CipherSuites: envoy_clusters.FedRAMPCipherSuites(proxy),
+		CipherSuites: envoy_clusters.TlsApprovedCipherSuites(proxy),
 	}
 
 	cluster, err := configurer.ConfigureCluster(proxy.Dataplane.IsIPv6())

@@ -159,11 +159,11 @@ type Proxy struct {
 	// OtelPipeBackends accumulates unified OTel backends across policy plugins.
 	// Populated during xDS generation, consumed by the generator to write /otel dynconf.
 	OtelPipeBackends *OtelPipeBackends
-	// FedRAMPCiphers are the cipher suites the environment approves, in the
-	// names Envoy selects them by. A control plane in the strict FedRAMP mode
+	// DefaultApprovedCiphers are the cipher suites the environment approves, in the
+	// names Envoy selects them by. A control plane in the strict mode
 	// makes them the default on every mesh mTLS context; anywhere else the
 	// field is empty and Envoy's defaults apply.
-	FedRAMPCiphers []common_tls.TlsCipher
+	DefaultApprovedCiphers []common_tls.TlsCipher
 }
 
 func (p *Proxy) GetTransparentProxy() *tproxy_dp.DataplaneConfig {

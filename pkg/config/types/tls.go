@@ -44,11 +44,11 @@ var versions = map[string]uint16{
 	"TLSv1_3": tls.VersionTLS13,
 }
 
-// FedRAMPCiphers are the four TLS 1.2 suites the FedRAMP cryptography
+// DefaultApprovedCiphers are the four TLS 1.2 suites the FedRAMP cryptography
 // baseline approves: ECDHE key exchange with AES-GCM, no ChaCha20-Poly1305 and
-// no TLS_RSA_* suites. They are the default of general.fedrampCipherSuites, and
+// no TLS_RSA_* suites. They are the default of general.tlsApprovedCipherSuites, and
 // an operator adds a suite there rather than editing this list.
-var FedRAMPCiphers = []string{
+var DefaultApprovedCiphers = []string{
 	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256),
 	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256),
 	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384),
@@ -74,7 +74,7 @@ var envoyCipherNames = map[string]common_tls.TlsCipher{
 
 // ToEnvoyCiphers resolves the crypto/tls names of the approved suites to the
 // names Envoy selects them by, so a suite an operator adds to
-// general.fedrampCipherSuites reaches the data plane without a code change.
+// general.tlsApprovedCipherSuites reaches the data plane without a code change.
 func ToEnvoyCiphers(ciphers []string) ([]common_tls.TlsCipher, error) {
 	envoyCiphers := make([]common_tls.TlsCipher, 0, len(ciphers))
 	for _, cipher := range ciphers {
@@ -126,7 +126,7 @@ func ValidateAgainstApproved(ciphers, approved []string) error {
 			continue
 		}
 		if _, ok := allowed[cipher]; !ok {
-			return errors.Errorf("%q is not in general.fedrampCipherSuites, approved suites are %v", cipher, approved)
+			return errors.Errorf("%q is not in general.tlsApprovedCipherSuites, approved suites are %v", cipher, approved)
 		}
 	}
 	return nil

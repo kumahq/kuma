@@ -29,21 +29,21 @@ import (
 )
 
 var _ = Describe("Validating Webhook", func() {
-	It("should reject a non-FedRAMP cipher suite in the FedRAMP mode", func() {
+	It("should reject an unapproved cipher suite in the strict mode", func() {
 		// given
 		wh := newValidatingWebhook(core.Zone, false, approvedCiphers())
-		req := webhookRequest("testdata/fedramp/meshtls-nonfedramp.input.yaml")
+		req := webhookRequest("testdata/approved/meshtls-unapproved.input.yaml")
 		// when
 		resp := wh.Handle(context.Background(), req)
 		// then
 		Expect(resp.Allowed).To(BeFalse())
-		Expect(resp.Result.Message).To(ContainSubstring("is not in general.fedrampCipherSuites"))
+		Expect(resp.Result.Message).To(ContainSubstring("is not in general.tlsApprovedCipherSuites"))
 	})
 
-	It("should accept the same policy without the FedRAMP mode", func() {
+	It("should accept the same policy without the mode", func() {
 		// given
 		wh := newValidatingWebhook(core.Zone, false, nil)
-		req := webhookRequest("testdata/fedramp/meshtls-nonfedramp.input.yaml")
+		req := webhookRequest("testdata/approved/meshtls-unapproved.input.yaml")
 		// when
 		resp := wh.Handle(context.Background(), req)
 		// then
@@ -102,7 +102,7 @@ func approvedCiphers() []common_tls.TlsCipher {
 	}
 }
 
-func newValidatingWebhook(mode core.CpMode, federatedZone bool, fedrampCiphers []common_tls.TlsCipher) *kube_admission.Webhook {
+func newValidatingWebhook(mode core.CpMode, federatedZone bool, approvedCiphers []common_tls.TlsCipher) *kube_admission.Webhook {
 	checker := webhooks.ResourceAdmissionChecker{
 		AllowedUsers: []string{
 			webhooks.GenericGarbageCollectorUser,
@@ -112,7 +112,7 @@ func newValidatingWebhook(mode core.CpMode, federatedZone bool, fedrampCiphers [
 		ControlPlane:    resource_labels.ControlPlane{Mode: mode, Zone: "zone-1", IsK8s: true, FederatedZone: federatedZone},
 		SystemNamespace: "kuma-system",
 	}
-	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker, fedrampCiphers)
+	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker, approvedCiphers)
 	handler.InjectDecoder(kube_admission.NewDecoder(scheme))
 	return &kube_admission.Webhook{
 		Handler: handler,

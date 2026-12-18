@@ -35,10 +35,10 @@ type ProxyConfigInspector struct {
 	snapshotGenerator      *v3.TemplateSnapshotGenerator
 	knownInternalAddresses []string
 	dataplaneMetadata      *core_xds.DataplaneMetadata
-	fedrampCiphers         []common_tls.TlsCipher
+	approvedCiphers        []common_tls.TlsCipher
 }
 
-func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetadata *core_xds.DataplaneMetadata, zone string, knownInternalAddresses []string, fedrampCiphers []common_tls.TlsCipher, hooks ...xds_hooks.ResourceSetHook) (*ProxyConfigInspector, error) {
+func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetadata *core_xds.DataplaneMetadata, zone string, knownInternalAddresses []string, approvedCiphers []common_tls.TlsCipher, hooks ...xds_hooks.ResourceSetHook) (*ProxyConfigInspector, error) {
 	return &ProxyConfigInspector{
 		zone:        zone,
 		meshContext: meshContext,
@@ -47,17 +47,17 @@ func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetad
 		},
 		knownInternalAddresses: knownInternalAddresses,
 		dataplaneMetadata:      dataplaneMetadata,
-		fedrampCiphers:         fedrampCiphers,
+		approvedCiphers:        approvedCiphers,
 	}, nil
 }
 
 func (p *ProxyConfigInspector) Get(ctx context.Context, name string, shadow bool) (ProxyConfig, error) {
 	proxyBuilder := &sync.DataplaneProxyBuilder{
-		Zone:              p.zone,
-		APIVersion:        envoy.APIV3,
-		IncludeShadow:     shadow,
-		InternalAddresses: core_xds.InternalAddressesFromCIDRs(p.knownInternalAddresses),
-		FedRAMPCiphers:    p.fedrampCiphers,
+		Zone:                   p.zone,
+		APIVersion:             envoy.APIV3,
+		IncludeShadow:          shadow,
+		InternalAddresses:      core_xds.InternalAddressesFromCIDRs(p.knownInternalAddresses),
+		DefaultApprovedCiphers: p.approvedCiphers,
 	}
 
 	proxy, err := proxyBuilder.Build(ctx, model.ResourceKey{Name: name, Mesh: p.mesh()}, p.dataplaneMetadata, p.meshContext)

@@ -539,7 +539,7 @@ var _ = Describe("ZoneProxyListenerGenerator", func() {
 					},
 					WorkloadIdentity:  testWorkloadIdentity,
 					InternalAddresses: DummyInternalAddresses,
-					FedRAMPCiphers: []common_tls.TlsCipher{
+					DefaultApprovedCiphers: []common_tls.TlsCipher{
 						common_tls.EcdheEcdsaAes128GcmSha256,
 						common_tls.EcdheRsaAes128GcmSha256,
 						common_tls.EcdheEcdsaAes256GcmSha384,
