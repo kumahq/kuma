@@ -42,7 +42,7 @@ var _ = Describe("UpstreamTLSContext", func() {
 	DescribeTable("pins the approved suites only on a strict control plane",
 		func(approved []common_tls.TlsCipher, expected []string) {
 			proxy := xds_builders.Proxy().WithWorkloadIdentity(identity()).Build()
-			proxy.FedRAMPCiphers = approved
+			proxy.DefaultApprovedCiphers = approved
 
 			tlsContext, err := meshroute.UpstreamTLSContext(proxy, "backend.default.8080", []string{"spiffe://default"})
 			Expect(err).ToNot(HaveOccurred())

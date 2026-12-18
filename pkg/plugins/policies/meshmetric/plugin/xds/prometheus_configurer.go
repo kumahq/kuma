@@ -78,7 +78,7 @@ func (pc *PrometheusConfigurer) providedTlsListener(proxy *core_xds.Proxy) (envo
 				envoy_listeners.ServerSideStaticTLS(core_xds.ServerSideTLSCertPaths{
 					CertPath: proxy.Metadata.MetricsCertPath,
 					KeyPath:  proxy.Metadata.MetricsKeyPath,
-				}, envoy_clusters.FedRAMPCipherSuites(proxy)),
+				}, envoy_clusters.TlsApprovedCipherSuites(proxy)),
 				envoy_listeners.StaticEndpoints(pc.IPv6Enabled, pc.ListenerName, pc.staticEndpoint()),
 			),
 		)).

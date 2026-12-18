@@ -36,7 +36,7 @@ const (
 // resourceEndpointsContext holds the dependencies shared by the resource handlers.
 type resourceEndpointsContext struct {
 	mode                  config_core.CpMode
-	fedrampCiphers        []common_tls.TlsCipher
+	approvedCiphers       []common_tls.TlsCipher
 	zoneName              string
 	resManager            manager.ResourceManager
 	descriptor            core_model.ResourceTypeDescriptor

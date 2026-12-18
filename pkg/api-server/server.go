@@ -366,7 +366,7 @@ func addResourcesEndpoints(
 		}
 		endpointsCtx := resourceEndpointsContext{
 			mode:                  cfg.Mode,
-			fedrampCiphers:        cfg.General.FedRAMPEnvoyCiphers(),
+			approvedCiphers:       cfg.General.ApprovedEnvoyCiphers(),
 			resManager:            resManager,
 			descriptor:            definition,
 			resourceAccess:        resourceAccess,

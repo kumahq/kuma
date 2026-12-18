@@ -518,16 +518,16 @@ reports:
   enabled: false # ENV: KUMA_REPORTS_ENABLED
 # General configuration
 general:
-  # FedRAMP restricts TLS to the FedRAMP cryptography baseline. Set to "strict" in a FedRAMP
-  # environment to make the four ECDHE AES-GCM suites the default on every mesh mTLS context and
-  # every Kuma server, and to reject any policy or server setting that names another suite.
-  # Empty leaves the cipher lists to Envoy and Go.
-  fedramp: "" # ENV: KUMA_GENERAL_FEDRAMP
-  # FedRAMPCipherSuites lists the TLS 1.2 cipher suites the environment approves, in the
-  # crypto/tls names the server settings use. In the strict FedRAMP mode they are the default
-  # of every Kuma server and every mesh mTLS context, and any other suite a MeshTLS policy or
-  # a server names is rejected.
-  fedrampCipherSuites: # ENV: KUMA_GENERAL_FEDRAMP_CIPHER_SUITES
+  # TlsCipherMode restricts TLS to an approved cipher list. Set it to "strict" to make
+  # tlsApprovedCipherSuites the default on every mesh mTLS context and every Kuma server, and to
+  # reject any policy or server setting that names another suite. Empty leaves the cipher lists to
+  # Envoy and Go.
+  tlsCipherMode: "" # ENV: KUMA_GENERAL_TLS_CIPHER_MODE
+  # TlsApprovedCipherSuites lists the TLS 1.2 cipher suites the environment approves, in the
+  # crypto/tls names the server settings use. In the strict mode they are the default of every
+  # Kuma server and every mesh mTLS context, and any other suite a MeshTLS policy or a server
+  # names is rejected. Defaults to the four suites the FedRAMP baseline approves.
+  tlsApprovedCipherSuites: # ENV: KUMA_GENERAL_TLS_APPROVED_CIPHER_SUITES
     - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
     - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
     - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384

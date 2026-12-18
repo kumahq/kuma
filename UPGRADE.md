@@ -8,12 +8,11 @@ does not have any particular instructions.
 
 ## Upgrade to `3.1.x`
 
-### `general.fedramp` restricts TLS cipher suites
+### `general.tlsCipherMode` restricts TLS cipher suites
 
-Setting `general.fedramp` (`KUMA_GENERAL_FEDRAMP`) to `strict` makes the four FedRAMP ECDHE AES-GCM suites the default on every mesh mTLS connection and every control plane server.
-Set it on every control plane, since the defaults of a zone's data plane proxies and their `MeshTLS` rules are produced by that zone.
-The approved suites come from `general.fedrampCipherSuites` (`KUMA_GENERAL_FEDRAMP_CIPHER_SUITES`), which defaults to the same four, so adding one is a config change.
-It also rejects a `MeshTLS` policy, `general.tlsCipherSuites` or a per-server `tlsCipherSuites` entry that names another suite, and a `MeshTLS` version floor below TLS 1.2.
+Setting `general.tlsCipherMode` (`KUMA_GENERAL_TLS_CIPHER_MODE`) to `strict` makes the approved suites the default on every mesh mTLS connection and every control plane server, and rejects a `MeshTLS` policy, `general.tlsCipherSuites` or a per-server `tlsCipherSuites` entry that names another suite, and a `MeshTLS` version floor below TLS 1.2.
+The approved suites come from `general.tlsApprovedCipherSuites` (`KUMA_GENERAL_TLS_APPROVED_CIPHER_SUITES`), which defaults to the four ECDHE AES-GCM suites the FedRAMP baseline approves, so an environment that needs another list, such as a FIPS subset, sets it in config.
+Set the mode on every control plane, since the defaults of a zone's data plane proxies and their `MeshTLS` rules are produced by that zone.
 It is empty by default, so nothing changes until you set it.
 
 ### A zone NACKs an upstream update it can't store

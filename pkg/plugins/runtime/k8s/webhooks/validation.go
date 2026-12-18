@@ -31,25 +31,25 @@ func NewValidatingWebhook(
 	coreRegistry core_registry.TypeRegistry,
 	k8sRegistry k8s_registry.TypeRegistry,
 	checker ResourceAdmissionChecker,
-	fedrampCiphers []common_tls.TlsCipher,
+	approvedCiphers []common_tls.TlsCipher,
 ) k8s_common.AdmissionValidator {
 	return &validatingHandler{
 		coreRegistry:             coreRegistry,
 		k8sRegistry:              k8sRegistry,
 		converter:                converter,
 		ResourceAdmissionChecker: checker,
-		fedrampCiphers:           fedrampCiphers,
+		approvedCiphers:          approvedCiphers,
 	}
 }
 
 type validatingHandler struct {
 	ResourceAdmissionChecker
 
-	coreRegistry   core_registry.TypeRegistry
-	k8sRegistry    k8s_registry.TypeRegistry
-	converter      k8s_common.Converter
-	decoder        admission.Decoder
-	fedrampCiphers []common_tls.TlsCipher
+	coreRegistry    core_registry.TypeRegistry
+	k8sRegistry     k8s_registry.TypeRegistry
+	converter       k8s_common.Converter
+	decoder         admission.Decoder
+	approvedCiphers []common_tls.TlsCipher
 }
 
 func (h *validatingHandler) InjectDecoder(d admission.Decoder) {
@@ -107,10 +107,10 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 			}
 		}
 
-		if len(h.fedrampCiphers) > 0 {
+		if len(h.approvedCiphers) > 0 {
 			if meshTLS, ok := coreRes.GetSpec().(*meshtls_api.MeshTLS); ok {
-				if fedrampErr := meshTLS.ValidateFedRAMPCiphers(h.fedrampCiphers); fedrampErr.HasViolations() {
-					return convertSpecValidationError(&fedrampErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
+				if approvedErr := meshTLS.ValidateApprovedCiphers(h.approvedCiphers); approvedErr.HasViolations() {
+					return convertSpecValidationError(&approvedErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
 				}
 			}
 		}
