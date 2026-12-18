@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_plugins "github.com/kumahq/kuma/v3/pkg/core/plugins"
@@ -24,11 +25,11 @@ import (
 )
 
 type DataplaneProxyBuilder struct {
-	Zone              string
-	APIVersion        core_xds.APIVersion
-	InternalAddresses []core_xds.InternalAddress
-	IncludeShadow     bool
-	FedRAMPCiphers    bool
+	Zone                   string
+	APIVersion             core_xds.APIVersion
+	InternalAddresses      []core_xds.InternalAddress
+	IncludeShadow          bool
+	DefaultApprovedCiphers []common_tls.TlsCipher
 	// nil disables caching (inspect, test, egress paths)
 	policyMatchingCache core_plugins.PolicyMatchingCacheAccessor
 }
@@ -61,16 +62,16 @@ func (p *DataplaneProxyBuilder) Build(ctx context.Context, key core_model.Resour
 	}
 
 	proxy := &core_xds.Proxy{
-		Id:                core_xds.FromResourceKey(key),
-		APIVersion:        p.APIVersion,
-		InternalAddresses: p.InternalAddresses,
-		Dataplane:         dp,
-		Outbounds:         outbounds,
-		Routing:           *routing,
-		Policies:          *matchedPolicies,
-		Metadata:          meta,
-		Zone:              p.Zone,
-		FedRAMPCiphers:    p.FedRAMPCiphers,
+		Id:                     core_xds.FromResourceKey(key),
+		APIVersion:             p.APIVersion,
+		InternalAddresses:      p.InternalAddresses,
+		Dataplane:              dp,
+		Outbounds:              outbounds,
+		Routing:                *routing,
+		Policies:               *matchedPolicies,
+		Metadata:               meta,
+		Zone:                   p.Zone,
+		DefaultApprovedCiphers: p.DefaultApprovedCiphers,
 	}
 	for k, pl := range core_plugins.Plugins().ProxyPlugins() {
 		err := pl.Apply(ctx, meshContext, proxy)

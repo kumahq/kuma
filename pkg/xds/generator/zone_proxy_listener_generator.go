@@ -5,7 +5,6 @@ import (
 
 	envoy_tls "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 
-	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
@@ -228,7 +227,7 @@ func (g ZoneProxyListenerGenerator) genClusterCDS(
 		ConfigureIf(core_meta.IsHTTP(group.Protocol), envoy_clusters.Http()).
 		ConfigureIf(core_meta.IsHTTP2Based(group.Protocol), envoy_clusters.Http2()).
 		Configure(envoy_clusters.ProvidedCustomEndpointCluster(ipv6, true, group.Endpoints...)).
-		Configure(envoy_clusters.MeshExternalServiceClientSideTLS(group.Endpoints, systemCAPath, envoy_clusters.FedRAMPCipherSuites(proxy), true)).
+		Configure(envoy_clusters.MeshExternalServiceClientSideTLS(group.Endpoints, systemCAPath, envoy_clusters.TlsApprovedCipherSuites(proxy), true)).
 		Build()
 	if err != nil {
 		return nil, err
@@ -303,7 +302,7 @@ func MeshIdentityDownstreamTLS(proxy *core_xds.Proxy) (*envoy_tls.DownstreamTlsC
 		Configure(
 			bldrs_tls.DownstreamCommonTlsContext(
 				bldrs_tls.NewCommonTlsContext().
-					Configure(bldrs_common.If(proxy.FedRAMPCiphers, bldrs_tls.CipherSuites(common_tls.FedRAMPCiphers))).
+					Configure(bldrs_common.If(len(proxy.DefaultApprovedCiphers) > 0, bldrs_tls.CipherSuites(proxy.DefaultApprovedCiphers))).
 					Configure(
 						bldrs_tls.CombinedCertificateValidationContext(
 							bldrs_tls.NewCombinedCertificateValidationContext().

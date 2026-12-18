@@ -194,7 +194,7 @@ func UpstreamTLSContext(proxy *core_xds.Proxy, sni string, sans []string) (*envo
 			),
 		})).
 		Configure(bldrs_tls.KumaAlpnProtocol()).
-		Configure(bldrs_common.If(proxy.FedRAMPCiphers, bldrs_tls.CipherSuites(common_tls.FedRAMPCiphers))).
+		Configure(bldrs_common.If(len(proxy.DefaultApprovedCiphers) > 0, bldrs_tls.CipherSuites(proxy.DefaultApprovedCiphers))).
 		Configure(bldrs_tls.TlsMaxVersion(pointer.To(common_tls.TLSVersion13)))
 	return bldrs_tls.NewUpstreamTLSContext().
 		Configure(bldrs_tls.SNI(sni)).

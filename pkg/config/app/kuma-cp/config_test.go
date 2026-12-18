@@ -10,18 +10,48 @@ import (
 )
 
 var _ = Describe("Config Validate", func() {
-	It("should accept the FedRAMP modes and reject any other value", func() {
+	It("should check the approved approved cipher suites", func() {
+		// given
+		cfg := kuma_cp.DefaultConfig()
+		cfg.General.TlsCipherMode = kuma_cp.TlsCipherModeStrict
+
+		// then
+		Expect(cfg.Validate()).To(Succeed())
+
+		// when an operator adds a suite, no code change is needed
+		cfg.General.TlsApprovedCipherSuites = append(cfg.General.TlsApprovedCipherSuites, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA")
+		// then
+		Expect(cfg.Validate()).To(Succeed())
+
+		// when the list names something Envoy cannot select
+		cfg.General.TlsApprovedCipherSuites = []string{"TLS_AES_256_GCM_SHA384"}
+		// then
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("is not a TLS 1.2 cipher suite")))
+
+		// when the strict mode runs without a list
+		cfg.General.TlsApprovedCipherSuites = []string{}
+		// then
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("cannot be empty while")))
+
+		// when the list is set without the strict mode
+		cfg.General.TlsCipherMode = kuma_cp.TlsCipherModeOff
+		cfg.General.TlsApprovedCipherSuites = []string{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}
+		// then it is accepted and has no effect
+		Expect(cfg.Validate()).To(Succeed())
+	})
+
+	It("should accept the modes and reject any other value", func() {
 		// given
 		cfg := kuma_cp.DefaultConfig()
 
 		// when
-		cfg.General.FedRAMP = kuma_cp.FedRAMPCipherModeStrict
+		cfg.General.TlsCipherMode = kuma_cp.TlsCipherModeStrict
 
 		// then
 		Expect(cfg.Validate()).To(Succeed())
 
 		// when
-		cfg.General.FedRAMP = "permissive"
+		cfg.General.TlsCipherMode = "permissive"
 
 		// then
 		Expect(cfg.Validate()).To(MatchError(ContainSubstring("must be either")))

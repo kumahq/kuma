@@ -8,6 +8,7 @@ import (
 	"github.com/pkg/errors"
 	"go.uber.org/multierr"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/config"
 	"github.com/kumahq/kuma/v3/pkg/config/access"
@@ -351,7 +352,10 @@ func (c *Config) Validate() error {
 			return errors.Wrap(err, "Metrics validation failed")
 		}
 	}
-	if err := c.General.FedRAMP.Validate(); err != nil {
+	if err := c.General.TlsCipherMode.Validate(); err != nil {
+		return errors.Wrap(err, "General validation failed")
+	}
+	if err := c.General.ValidateTlsApprovedCipherSuites(); err != nil {
 		return errors.Wrap(err, "General validation failed")
 	}
 	if err := c.Store.Validate(); err != nil {
@@ -387,27 +391,33 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// FedRAMPCipherMode selects how the FedRAMP cryptography baseline applies.
-type FedRAMPCipherMode string
+// TlsCipherMode selects whether an approved cipher list is enforced.
+type TlsCipherMode string
 
 const (
-	// FedRAMPCipherModeOff leaves the TLS 1.2 cipher lists to Envoy and Go and
+	// TlsCipherModeOff leaves the TLS 1.2 cipher lists to Envoy and Go and
 	// lets a policy name any suite.
-	FedRAMPCipherModeOff FedRAMPCipherMode = ""
-	// FedRAMPCipherModeStrict makes the FedRAMP list the default on every mesh
+	TlsCipherModeOff TlsCipherMode = ""
+	// TlsCipherModeStrict makes the approved list the default on every mesh
 	// mTLS context and every Kuma server, and rejects a suite outside it.
-	FedRAMPCipherModeStrict FedRAMPCipherMode = "strict"
+	TlsCipherModeStrict TlsCipherMode = "strict"
 )
 
 type GeneralConfig struct {
 	config.BaseConfig
 
-	// FedRAMP restricts TLS to the FedRAMP cryptography baseline: when it is
+	// TlsCipherMode restricts TLS to the approved cipher list: when it is
 	// "strict", every mesh mTLS context and every Kuma server defaults to the
 	// four ECDHE AES-GCM suites, and a policy or a server setting that names a
 	// suite outside that list is rejected. Empty leaves the cipher lists to
 	// Envoy and Go and lets a policy name any suite.
-	FedRAMP FedRAMPCipherMode `json:"fedramp" envconfig:"kuma_general_fedramp"`
+	TlsCipherMode TlsCipherMode `json:"tlsCipherMode" envconfig:"kuma_general_tls_cipher_mode"`
+	// TlsApprovedCipherSuites lists the TLS 1.2 cipher suites the environment
+	// approves, in the crypto/tls names the server settings use. In the strict
+	// strict mode they are the default of every Kuma server and every mesh mTLS
+	// context, and any other suite a MeshTLS policy or a server names is
+	// rejected. Defaults to the four suites the FedRAMP baseline approves.
+	TlsApprovedCipherSuites []string `json:"tlsApprovedCipherSuites" envconfig:"kuma_general_tls_approved_cipher_suites"`
 	// DNSCacheTTL represents duration for how long Kuma CP will cache result of resolving dataplane's domain name
 	DNSCacheTTL config_types.Duration `json:"dnsCacheTTL" envconfig:"kuma_general_dns_cache_ttl"`
 	// TlsCertFile defines a path to a file with PEM-encoded TLS cert that will be used across all the Kuma Servers.
@@ -458,19 +468,47 @@ func (g *GeneralConfig) Validate() error {
 	return errs
 }
 
+// ApprovedEnvoyCiphers returns the approved suites in the OpenSSL names Envoy
+// selects them by, or nil when the strict mode is off. The control plane
+// validates the list at startup, so a name that cannot be resolved leaves the
+// mode without a list rather than failing every proxy.
+func (g *GeneralConfig) ApprovedEnvoyCiphers() []common_tls.TlsCipher {
+	if g.TlsCipherMode != TlsCipherModeStrict {
+		return nil
+	}
+	ciphers, err := config_types.ToEnvoyCiphers(g.TlsApprovedCipherSuites)
+	if err != nil {
+		return nil
+	}
+	return ciphers
+}
+
+// ValidateTlsApprovedCipherSuites rejects an approved list Envoy cannot select, and
+// an empty one while the strict mode is on, since that mode pins the list.
+func (g *GeneralConfig) ValidateTlsApprovedCipherSuites() error {
+	if err := config_types.ValidateCiphers(g.TlsApprovedCipherSuites); err != nil {
+		return errors.Wrap(err, ".TlsApprovedCipherSuites")
+	}
+	if g.TlsCipherMode == TlsCipherModeStrict && len(g.TlsApprovedCipherSuites) == 0 {
+		return errors.New(".TlsApprovedCipherSuites cannot be empty while .TlsCipherMode is strict")
+	}
+	return nil
+}
+
 // Validate rejects a mode other than empty and "strict".
-func (m FedRAMPCipherMode) Validate() error {
+func (m TlsCipherMode) Validate() error {
 	switch m {
-	case FedRAMPCipherModeOff, FedRAMPCipherModeStrict:
+	case TlsCipherModeOff, TlsCipherModeStrict:
 		return nil
 	default:
 		return errors.Errorf("must be either %q or %q, got %q",
-			FedRAMPCipherModeStrict, FedRAMPCipherModeOff, m)
+			TlsCipherModeStrict, TlsCipherModeOff, m)
 	}
 }
 
 func DefaultGeneralConfig() *GeneralConfig {
 	return &GeneralConfig{
+		TlsApprovedCipherSuites:                append([]string{}, config_types.DefaultApprovedCiphers...),
 		DNSCacheTTL:                            config_types.Duration{Duration: 10 * time.Second},
 		WorkDir:                                "",
 		TlsCipherSuites:                        []string{},

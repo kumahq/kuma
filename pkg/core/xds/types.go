@@ -13,6 +13,7 @@ import (
 	"github.com/pkg/errors"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
@@ -158,9 +159,11 @@ type Proxy struct {
 	// OtelPipeBackends accumulates unified OTel backends across policy plugins.
 	// Populated during xDS generation, consumed by the generator to write /otel dynconf.
 	OtelPipeBackends *OtelPipeBackends
-	// FedRAMPCiphers makes the FedRAMP list the default on every mesh mTLS
-	// context; the control plane in the strict FedRAMP mode sets it.
-	FedRAMPCiphers bool
+	// DefaultApprovedCiphers are the cipher suites the environment approves, in the
+	// names Envoy selects them by. A control plane in the strict mode
+	// makes them the default on every mesh mTLS context; anywhere else the
+	// field is empty and Envoy's defaults apply.
+	DefaultApprovedCiphers []common_tls.TlsCipher
 }
 
 func (p *Proxy) GetTransparentProxy() *tproxy_dp.DataplaneConfig {

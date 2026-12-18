@@ -13,7 +13,6 @@ import (
 	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	"github.com/pkg/errors"
 
-	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
 	bldrs_common "github.com/kumahq/kuma/v3/pkg/envoy/builders/common"
 	bldrs_tls "github.com/kumahq/kuma/v3/pkg/envoy/builders/tls"
@@ -143,7 +142,7 @@ func (g AdminProxyGenerator) Generate(ctx context.Context, _ *core_xds.ResourceS
 			Configure(envoy_listeners.StaticEndpoints(proxy.Metadata.GetIPv6Enabled(), envoyAdminListenerName, staticTlsEndpointPaths)).
 			Configure(envoy_listeners.ServerSideStaticMTLS(
 				proxy.EnvoyAdminMTLSCerts,
-				envoy_clusters.FedRAMPCipherSuites(proxy),
+				envoy_clusters.TlsApprovedCipherSuites(proxy),
 			)),
 		))
 
@@ -218,7 +217,7 @@ func (g AdminProxyGenerator) generateIdentityReadiness(resources *core_xds.Resou
 				bldrs_tls.TlsCertificateSdsSecretConfigs([]*bldrs_common.Builder[envoy_tls.SdsSecretConfig]{
 					bldrs_tls.NewTlsCertificateSdsSecretConfigs().Configure(secretSource()),
 				}),
-			).Configure(bldrs_common.If(proxy.FedRAMPCiphers, bldrs_tls.CipherSuites(common_tls.FedRAMPCiphers))),
+			).Configure(bldrs_common.If(len(proxy.DefaultApprovedCiphers) > 0, bldrs_tls.CipherSuites(proxy.DefaultApprovedCiphers))),
 		)).Build()
 	if err != nil {
 		return err

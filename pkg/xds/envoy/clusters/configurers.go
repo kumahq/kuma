@@ -11,13 +11,10 @@ import (
 	v3 "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters/v3"
 )
 
-// FedRAMPCipherSuites returns the FedRAMP baseline list on a strict control
-// plane and nil everywhere else, so a TLS context keeps Envoy's defaults.
-func FedRAMPCipherSuites(proxy *core_xds.Proxy) []string {
-	if !proxy.FedRAMPCiphers {
-		return nil
-	}
-	return util_slices.Map(common_tls.FedRAMPCiphers, common_tls.TlsCipher.String)
+// TlsApprovedCipherSuites returns the approved cipher suites of a strict control
+// plane, or nil everywhere else, where a TLS context keeps Envoy's defaults.
+func TlsApprovedCipherSuites(proxy *core_xds.Proxy) []string {
+	return util_slices.Map(proxy.DefaultApprovedCiphers, common_tls.TlsCipher.String)
 }
 
 func ClientSideTLS(endpoints []core_xds.Endpoint, cipherSuites []string) ClusterBuilderOpt {

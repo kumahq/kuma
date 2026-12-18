@@ -39,22 +39,32 @@ var _ = Describe("UpstreamTLSContext", func() {
 		}
 	}
 
-	DescribeTable("pins the FedRAMP suites only on a strict control plane",
-		func(fedramp bool, expected []string) {
+	DescribeTable("pins the approved suites only on a strict control plane",
+		func(approved []common_tls.TlsCipher, expected []string) {
 			proxy := xds_builders.Proxy().WithWorkloadIdentity(identity()).Build()
-			proxy.FedRAMPCiphers = fedramp
+			proxy.DefaultApprovedCiphers = approved
 
 			tlsContext, err := meshroute.UpstreamTLSContext(proxy, "backend.default.8080", []string{"spiffe://default"})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(tlsContext.CommonTlsContext.TlsParams.CipherSuites).To(Equal(expected))
 		},
-		Entry("strict", true, []string{
+		Entry("strict", []common_tls.TlsCipher{
+			common_tls.EcdheEcdsaAes128GcmSha256,
+			common_tls.EcdheRsaAes128GcmSha256,
+			common_tls.EcdheEcdsaAes256GcmSha384,
+			common_tls.EcdheRsaAes256GcmSha384,
+		}, []string{
 			string(common_tls.EcdheEcdsaAes128GcmSha256),
 			string(common_tls.EcdheRsaAes128GcmSha256),
 			string(common_tls.EcdheEcdsaAes256GcmSha384),
 			string(common_tls.EcdheRsaAes256GcmSha384),
 		}),
-		Entry("off", false, nil),
+		Entry("strict with a list an operator narrowed", []common_tls.TlsCipher{
+			common_tls.EcdheEcdsaAes128GcmSha256,
+		}, []string{
+			string(common_tls.EcdheEcdsaAes128GcmSha256),
+		}),
+		Entry("off", nil, nil),
 	)
 })
 

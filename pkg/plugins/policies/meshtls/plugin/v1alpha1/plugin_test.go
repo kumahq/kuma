@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	"github.com/kumahq/kuma/v3/pkg/core/naming"
@@ -84,6 +85,16 @@ func externalValidatorWorkloadIdentity() *core_xds.WorkloadIdentity {
 	return identity
 }
 
+// approvedCiphers is the list a strict control plane pins by default.
+func approvedCiphers() []common_tls.TlsCipher {
+	return []common_tls.TlsCipher{
+		common_tls.EcdheEcdsaAes128GcmSha256,
+		common_tls.EcdheRsaAes128GcmSha256,
+		common_tls.EcdheEcdsaAes256GcmSha384,
+		common_tls.EcdheRsaAes256GcmSha384,
+	}
+}
+
 func trustDomains(names ...string) map[string][]xds_context.PEMBytes {
 	cas := map[string][]xds_context.PEMBytes{}
 	for i, name := range names {
@@ -103,8 +114,10 @@ var _ = Describe("MeshTLS", func() {
 		noPolicy bool
 		// ipFamilyMode of the transparent proxy, "ipv4" when empty
 		ipFamilyMode string
-		// fedramp runs the case as a control plane in the strict FedRAMP mode
-		fedramp bool
+		// strict runs the case as a control plane that enforces an approved list
+		strict bool
+		// approvedCiphers overrides the list a strict control plane pins
+		approvedCiphers []common_tls.TlsCipher
 	}
 	DescribeTable("should generate proper Envoy config",
 		func(given testCase) {
@@ -156,7 +169,11 @@ var _ = Describe("MeshTLS", func() {
 				WithPolicies(xds_builders.MatchedPolicies().WithFromPolicy(api.MeshTLSType, fromRules))
 
 			proxy := proxyBuilder.WithTransparentProxy(ipFamilyMode).Build()
-			proxy.FedRAMPCiphers = given.fedramp
+			if len(given.approvedCiphers) > 0 {
+				proxy.DefaultApprovedCiphers = given.approvedCiphers
+			} else if given.strict {
+				proxy.DefaultApprovedCiphers = approvedCiphers()
+			}
 			resourceSet.Add(getMeshServiceResources(proxy)...)
 
 			plugin := plugin.NewPlugin().(core_plugins.PolicyPlugin)
@@ -233,19 +250,19 @@ var _ = Describe("MeshTLS", func() {
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
 		}),
-		Entry("strict with empty ciphers and auto min = FedRAMP defaults", testCase{
+		Entry("strict with empty ciphers and auto min = approved defaults", testCase{
 			caseName:         "strict-with-empty-ciphers",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
-			fedramp:          true,
+			strict:           true,
 		}),
 		Entry("strict with max TLS12 only = min follows the max", testCase{
 			caseName:         "strict-with-tls-max-tls12",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
-			fedramp:          true,
+			strict:           true,
 		}),
-		Entry("strict with min TLS11 = no FedRAMP ciphers without the switch", testCase{
+		Entry("strict with min TLS11 = no approved ciphers without the switch", testCase{
 			caseName:         "strict-with-tls-min-tls11",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
@@ -256,25 +273,32 @@ var _ = Describe("MeshTLS", func() {
 			workloadIdentity: workloadIdentity(),
 		}),
 
-		Entry("strict with min TLS11 in FedRAMP mode = the baseline from TLS 1.2", testCase{
-			caseName:         "strict-with-tls-min-tls11-fedramp",
+		Entry("strict with min TLS11 in the strict mode = the approved list from TLS 1.2", testCase{
+			caseName:         "strict-with-tls-min-tls11-approved",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
-			fedramp:          true,
+			strict:           true,
 		}),
 
-		Entry("strict with max TLS11 in FedRAMP mode = the baseline at TLS 1.2", testCase{
-			caseName:         "strict-with-tls-max-tls11-fedramp",
+		Entry("strict with max TLS11 in the strict mode = the approved list at TLS 1.2", testCase{
+			caseName:         "strict-with-tls-max-tls11-approved",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
-			fedramp:          true,
+			strict:           true,
 		}),
 
-		Entry("strict with a suite outside the baseline keeps only the FedRAMP ones", testCase{
-			caseName:         "strict-with-nonfedramp-ciphers",
+		Entry("strict with an approved list an operator narrowed", testCase{
+			caseName:         "strict-with-custom-approved-ciphers",
 			meshBuilder:      samples.MeshDefaultBuilder(),
 			workloadIdentity: workloadIdentity(),
-			fedramp:          true,
+			approvedCiphers:  []common_tls.TlsCipher{common_tls.EcdheEcdsaAes128GcmSha256},
+		}),
+
+		Entry("strict with a suite outside the list keeps only the approved ones", testCase{
+			caseName:         "strict-with-unapproved-ciphers",
+			meshBuilder:      samples.MeshDefaultBuilder(),
+			workloadIdentity: workloadIdentity(),
+			strict:           true,
 		}),
 
 		Entry("permissive = raw buffer, TLS and kuma TLS filter chains", testCase{

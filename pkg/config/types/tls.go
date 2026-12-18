@@ -6,6 +6,8 @@ import (
 	"sort"
 
 	"github.com/pkg/errors"
+
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 )
 
 func TLSVersion(minVersion string) (uint16, error) {
@@ -42,40 +44,89 @@ var versions = map[string]uint16{
 	"TLSv1_3": tls.VersionTLS13,
 }
 
-// FedRAMPCiphers are the TLS 1.2 cipher suites the FedRAMP cryptography
-// baseline allows: ECDHE key exchange with AES-GCM, no ChaCha20-Poly1305 and
-// no TLS_RSA_* suites. The list mirrors common_tls.FedRAMPCiphers under the
-// crypto/tls names the Go servers expect.
-var FedRAMPCiphers = []string{
+// DefaultApprovedCiphers are the four TLS 1.2 suites the FedRAMP cryptography
+// baseline approves: ECDHE key exchange with AES-GCM, no ChaCha20-Poly1305 and
+// no TLS_RSA_* suites. They are the default of general.tlsApprovedCipherSuites, and
+// an operator adds a suite there rather than editing this list.
+var DefaultApprovedCiphers = []string{
 	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256),
 	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256),
 	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384),
 	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384),
 }
 
-// tls13Ciphers are the TLS 1.3 suites. crypto/tls ignores them in
-// tls.Config.CipherSuites, so they select nothing; they are accepted only
-// because a config that names them is valid without the FedRAMP mode.
-var tls13Ciphers = []string{
-	tls.CipherSuiteName(tls.TLS_AES_128_GCM_SHA256),
-	tls.CipherSuiteName(tls.TLS_AES_256_GCM_SHA384),
-	tls.CipherSuiteName(tls.TLS_CHACHA20_POLY1305_SHA256),
+// envoyCipherNames maps the crypto/tls name of a suite to the OpenSSL name
+// Envoy selects it by. Every TLS 1.2 suite crypto/tls offers a secure entry
+// for is here; the TLS 1.3 suites are not, because neither Envoy nor Go can
+// select them.
+var envoyCipherNames = map[string]common_tls.TlsCipher{
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256):       common_tls.EcdheEcdsaAes128GcmSha256,
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256):         common_tls.EcdheRsaAes128GcmSha256,
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384):       common_tls.EcdheEcdsaAes256GcmSha384,
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384):         common_tls.EcdheRsaAes256GcmSha384,
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256):   common_tls.EcdheRsaChacha20Poly1305,
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256): common_tls.EcdheEcdsaChacha20Poly1305,
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA):          common_tls.TlsCipher("ECDHE-ECDSA-AES128-SHA"),
+	tls.CipherSuiteName(tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA):          common_tls.TlsCipher("ECDHE-ECDSA-AES256-SHA"),
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA):            common_tls.TlsCipher("ECDHE-RSA-AES128-SHA"),
+	tls.CipherSuiteName(tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA):            common_tls.TlsCipher("ECDHE-RSA-AES256-SHA"),
 }
 
-// ValidateFedRAMPCiphers rejects a list that names a TLS 1.2 suite outside the
-// FedRAMP one, so a strict control plane cannot be configured to serve a suite
-// the FedRAMP baseline excludes.
-func ValidateFedRAMPCiphers(ciphers []string) error {
-	allowed := make(map[string]struct{}, len(FedRAMPCiphers)+len(tls13Ciphers))
-	for _, cipher := range FedRAMPCiphers {
-		allowed[cipher] = struct{}{}
+// ToEnvoyCiphers resolves the crypto/tls names of the approved suites to the
+// names Envoy selects them by, so a suite an operator adds to
+// general.tlsApprovedCipherSuites reaches the data plane without a code change.
+func ToEnvoyCiphers(ciphers []string) ([]common_tls.TlsCipher, error) {
+	envoyCiphers := make([]common_tls.TlsCipher, 0, len(ciphers))
+	for _, cipher := range ciphers {
+		envoyCipher, ok := envoyCipherNames[cipher]
+		if !ok {
+			return nil, errors.Errorf("%q is not a TLS 1.2 cipher suite Envoy can select, supported suites are %v",
+				cipher, EnvoyCipherNames())
+		}
+		envoyCiphers = append(envoyCiphers, envoyCipher)
 	}
-	for _, cipher := range tls13Ciphers {
+	return envoyCiphers, nil
+}
+
+// tls13CipherNames are the TLS 1.3 suites. crypto/tls ignores them in
+// tls.Config.CipherSuites, so they select nothing.
+var tls13CipherNames = map[string]struct{}{
+	tls.CipherSuiteName(tls.TLS_AES_128_GCM_SHA256):       {},
+	tls.CipherSuiteName(tls.TLS_AES_256_GCM_SHA384):       {},
+	tls.CipherSuiteName(tls.TLS_CHACHA20_POLY1305_SHA256): {},
+}
+
+// ValidateCiphers rejects a list that names a suite Envoy cannot select.
+func ValidateCiphers(ciphers []string) error {
+	_, err := ToEnvoyCiphers(ciphers)
+	return err
+}
+
+// EnvoyCipherNames returns the crypto/tls names that resolve to an Envoy suite,
+// sorted.
+func EnvoyCipherNames() []string {
+	names := make([]string, 0, len(envoyCipherNames))
+	for name := range envoyCipherNames {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ValidateAgainstApproved rejects a list that names a TLS 1.2 suite outside the
+// approved one. A TLS 1.3 name selects nothing, in Envoy and in Go, so it is
+// left alone rather than rejected.
+func ValidateAgainstApproved(ciphers, approved []string) error {
+	allowed := make(map[string]struct{}, len(approved))
+	for _, cipher := range approved {
 		allowed[cipher] = struct{}{}
 	}
 	for _, cipher := range ciphers {
+		if _, isTLS13 := tls13CipherNames[cipher]; isTLS13 {
+			continue
+		}
 		if _, ok := allowed[cipher]; !ok {
-			return errors.Errorf("%q is not a FedRAMP cipher suite, allowed suites are %v", cipher, FedRAMPCiphers)
+			return errors.Errorf("%q is not in general.tlsApprovedCipherSuites, approved suites are %v", cipher, approved)
 		}
 	}
 	return nil
