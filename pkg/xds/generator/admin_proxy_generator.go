@@ -140,7 +140,10 @@ func (g AdminProxyGenerator) Generate(ctx context.Context, _ *core_xds.ResourceS
 		filterChains = append(filterChains, envoy_listeners.FilterChain(envoy_listeners.NewFilterChainBuilder(proxy.APIVersion, envoy_common.AnonymousResource).
 			Configure(envoy_listeners.MatchTransportProtocol("tls")).
 			Configure(envoy_listeners.StaticEndpoints(proxy.Metadata.GetIPv6Enabled(), envoyAdminListenerName, staticTlsEndpointPaths)).
-			Configure(envoy_listeners.ServerSideStaticMTLS(proxy.EnvoyAdminMTLSCerts)),
+			Configure(envoy_listeners.ServerSideStaticMTLS(
+				proxy.EnvoyAdminMTLSCerts,
+				envoy_clusters.TlsApprovedCipherSuites(proxy),
+			)),
 		))
 
 		listener, err := envoy_listeners.NewInboundListenerBuilder(proxy.APIVersion, g.getAddress(proxy), adminPort, core_xds.SocketAddressProtocolTCP).
@@ -214,7 +217,7 @@ func (g AdminProxyGenerator) generateIdentityReadiness(resources *core_xds.Resou
 				bldrs_tls.TlsCertificateSdsSecretConfigs([]*bldrs_common.Builder[envoy_tls.SdsSecretConfig]{
 					bldrs_tls.NewTlsCertificateSdsSecretConfigs().Configure(secretSource()),
 				}),
-			),
+			).Configure(bldrs_common.If(len(proxy.DefaultApprovedCiphers) > 0, bldrs_tls.CipherSuites(proxy.DefaultApprovedCiphers))),
 		)).Build()
 	if err != nil {
 		return err

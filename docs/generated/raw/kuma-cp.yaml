@@ -518,6 +518,20 @@ reports:
   enabled: false # ENV: KUMA_REPORTS_ENABLED
 # General configuration
 general:
+  # TlsCipherMode restricts TLS to an approved cipher list. Set it to "strict" to make
+  # tlsApprovedCipherSuites the default on every mesh mTLS context and every Kuma server, and to
+  # reject any policy or server setting that names another suite. Empty leaves the cipher lists to
+  # Envoy and Go.
+  tlsCipherMode: "" # ENV: KUMA_GENERAL_TLS_CIPHER_MODE
+  # TlsApprovedCipherSuites lists the TLS 1.2 cipher suites the environment approves, in the
+  # crypto/tls names the server settings use. In the strict mode they are the default of every
+  # Kuma server and every mesh mTLS context, and any other suite a MeshTLS policy or a server
+  # names is rejected. Defaults to the four suites the FedRAMP baseline approves.
+  tlsApprovedCipherSuites: # ENV: KUMA_GENERAL_TLS_APPROVED_CIPHER_SUITES
+    - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
   # dnsCacheTTL represents duration for how long Kuma CP will cache result of resolving dataplane's domain name
   dnsCacheTTL: 10s # ENV: KUMA_GENERAL_DNS_CACHE_TTL
   # TlsCertFile defines a path to a file with PEM-encoded TLS cert that will be used across all the Kuma Servers.

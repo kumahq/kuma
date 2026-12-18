@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
 	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_model "github.com/kumahq/kuma/v3/pkg/core/resources/model"
@@ -18,6 +19,7 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/core/resources/validator"
 	"github.com/kumahq/kuma/v3/pkg/core/validators"
 	k8s_common "github.com/kumahq/kuma/v3/pkg/plugins/common/k8s"
+	meshtls_api "github.com/kumahq/kuma/v3/pkg/plugins/policies/meshtls/api/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s"
 	mesh_k8s "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/api/v1alpha1"
 	k8s_model "github.com/kumahq/kuma/v3/pkg/plugins/resources/k8s/native/pkg/model"
@@ -29,22 +31,25 @@ func NewValidatingWebhook(
 	coreRegistry core_registry.TypeRegistry,
 	k8sRegistry k8s_registry.TypeRegistry,
 	checker ResourceAdmissionChecker,
+	approvedCiphers []common_tls.TlsCipher,
 ) k8s_common.AdmissionValidator {
 	return &validatingHandler{
 		coreRegistry:             coreRegistry,
 		k8sRegistry:              k8sRegistry,
 		converter:                converter,
 		ResourceAdmissionChecker: checker,
+		approvedCiphers:          approvedCiphers,
 	}
 }
 
 type validatingHandler struct {
 	ResourceAdmissionChecker
 
-	coreRegistry core_registry.TypeRegistry
-	k8sRegistry  k8s_registry.TypeRegistry
-	converter    k8s_common.Converter
-	decoder      admission.Decoder
+	coreRegistry    core_registry.TypeRegistry
+	k8sRegistry     k8s_registry.TypeRegistry
+	converter       k8s_common.Converter
+	decoder         admission.Decoder
+	approvedCiphers []common_tls.TlsCipher
 }
 
 func (h *validatingHandler) InjectDecoder(d admission.Decoder) {
@@ -99,6 +104,14 @@ func (h *validatingHandler) Handle(_ context.Context, req admission.Request) adm
 		if !privileged && coreRes.Descriptor().Scope == core_model.ScopeMesh {
 			if err := h.validateMeshOwnerReference(k8sObj); err.HasViolations() {
 				return convertValidationErrorOf(err, k8sObj, k8sObj.GetObjectMeta())
+			}
+		}
+
+		if len(h.approvedCiphers) > 0 {
+			if meshTLS, ok := coreRes.GetSpec().(*meshtls_api.MeshTLS); ok {
+				if approvedErr := meshTLS.ValidateApprovedCiphers(h.approvedCiphers); approvedErr.HasViolations() {
+					return convertSpecValidationError(&approvedErr, coreRes.Descriptor().IsPluginOriginated, k8sObj)
+				}
 			}
 		}
 

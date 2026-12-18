@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
@@ -25,6 +26,47 @@ import (
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 )
+
+var _ = Describe("UpstreamTLSContext", func() {
+	identity := func() *core_xds.WorkloadIdentity {
+		return &core_xds.WorkloadIdentity{
+			IdentitySourceConfigurer: func() bldrs_common.Configurer[envoy_tls.SdsSecretConfig] {
+				return bldrs_tls.SdsSecretConfigSource(
+					"my-secret-name",
+					bldrs_core.NewConfigSource().Configure(bldrs_core.Sds()),
+				)
+			},
+		}
+	}
+
+	DescribeTable("pins the approved suites only on a strict control plane",
+		func(approved []common_tls.TlsCipher, expected []string) {
+			proxy := xds_builders.Proxy().WithWorkloadIdentity(identity()).Build()
+			proxy.DefaultApprovedCiphers = approved
+
+			tlsContext, err := meshroute.UpstreamTLSContext(proxy, "backend.default.8080", []string{"spiffe://default"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tlsContext.CommonTlsContext.TlsParams.CipherSuites).To(Equal(expected))
+		},
+		Entry("strict", []common_tls.TlsCipher{
+			common_tls.EcdheEcdsaAes128GcmSha256,
+			common_tls.EcdheRsaAes128GcmSha256,
+			common_tls.EcdheEcdsaAes256GcmSha384,
+			common_tls.EcdheRsaAes256GcmSha384,
+		}, []string{
+			string(common_tls.EcdheEcdsaAes128GcmSha256),
+			string(common_tls.EcdheRsaAes128GcmSha256),
+			string(common_tls.EcdheEcdsaAes256GcmSha384),
+			string(common_tls.EcdheRsaAes256GcmSha384),
+		}),
+		Entry("strict with a list an operator narrowed", []common_tls.TlsCipher{
+			common_tls.EcdheEcdsaAes128GcmSha256,
+		}, []string{
+			string(common_tls.EcdheEcdsaAes128GcmSha256),
+		}),
+		Entry("off", nil, nil),
+	)
+})
 
 var _ = Describe("SNIForRealResource", func() {
 	DescribeTable("returns KRI SNI built from the resolved port name",

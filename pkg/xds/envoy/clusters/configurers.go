@@ -3,25 +3,35 @@ package clusters
 import (
 	envoy_tls "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
 	core_xds "github.com/kumahq/kuma/v3/pkg/core/xds"
+	util_slices "github.com/kumahq/kuma/v3/pkg/util/slices"
 	envoy_common "github.com/kumahq/kuma/v3/pkg/xds/envoy"
 	v3 "github.com/kumahq/kuma/v3/pkg/xds/envoy/clusters/v3"
 )
 
-func ClientSideTLS(endpoints []core_xds.Endpoint) ClusterBuilderOpt {
+// TlsApprovedCipherSuites returns the approved cipher suites of a strict control
+// plane, or nil everywhere else, where a TLS context keeps Envoy's defaults.
+func TlsApprovedCipherSuites(proxy *core_xds.Proxy) []string {
+	return util_slices.Map(proxy.DefaultApprovedCiphers, common_tls.TlsCipher.String)
+}
+
+func ClientSideTLS(endpoints []core_xds.Endpoint, cipherSuites []string) ClusterBuilderOpt {
 	return ClusterBuilderOptFunc(func(builder *ClusterBuilder) {
 		builder.AddConfigurer(&v3.ClientSideTLSConfigurer{
-			Endpoints: endpoints,
+			Endpoints:    endpoints,
+			CipherSuites: cipherSuites,
 		})
 	})
 }
 
-func MeshExternalServiceClientSideTLS(endpoints []core_xds.Endpoint, systemCaPath string, useCommonTlsContext bool) ClusterBuilderOpt {
+func MeshExternalServiceClientSideTLS(endpoints []core_xds.Endpoint, systemCaPath string, cipherSuites []string, useCommonTlsContext bool) ClusterBuilderOpt {
 	return ClusterBuilderOptFunc(func(builder *ClusterBuilder) {
 		builder.AddConfigurer(&v3.ClientSideTLSConfigurer{
 			Endpoints:           endpoints,
 			SystemCaPath:        systemCaPath,
+			CipherSuites:        cipherSuites,
 			UseCommonTlsContext: useCommonTlsContext,
 		})
 	})

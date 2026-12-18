@@ -6,6 +6,7 @@ import (
 
 	"github.com/emicklei/go-restful/v3"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	"github.com/kumahq/kuma/v3/pkg/api-server/authn"
 	"github.com/kumahq/kuma/v3/pkg/api-server/filters"
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
@@ -35,6 +36,7 @@ const (
 // resourceEndpointsContext holds the dependencies shared by the resource handlers.
 type resourceEndpointsContext struct {
 	mode                  config_core.CpMode
+	approvedCiphers       []common_tls.TlsCipher
 	zoneName              string
 	resManager            manager.ResourceManager
 	descriptor            core_model.ResourceTypeDescriptor

@@ -34,7 +34,7 @@ func AddLogBackendConf(backendEndpoints EndpointAccumulator, rs *core_xds.Resour
 		clusterName := backendEndpoints.ClusterForEndpoint(backendEndpoint)
 		builder := clusters.NewClusterBuilder(proxy.APIVersion, string(clusterName)).
 			Configure(clusters.ProvidedEndpointCluster(proxy.Dataplane.IsIPv6(), endpoint)).
-			Configure(clusters.ClientSideTLS([]core_xds.Endpoint{endpoint})).
+			Configure(clusters.ClientSideTLS([]core_xds.Endpoint{endpoint}, clusters.TlsApprovedCipherSuites(proxy))).
 			Configure(clusters.DefaultTimeout()).
 			ConfigureIf(backendEndpoint.UseHTTP2, clusters.Http2())
 		res, err := builder.Build()

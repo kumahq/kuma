@@ -17,6 +17,7 @@ import (
 	kube_admission "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 	"sigs.k8s.io/yaml"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	"github.com/kumahq/kuma/v3/pkg/config/core"
 	resource_labels "github.com/kumahq/kuma/v3/pkg/core/resources/labels"
 	core_registry "github.com/kumahq/kuma/v3/pkg/core/resources/registry"
@@ -28,11 +29,32 @@ import (
 )
 
 var _ = Describe("Validating Webhook", func() {
+	It("should reject an unapproved cipher suite in the strict mode", func() {
+		// given
+		wh := newValidatingWebhook(core.Zone, false, approvedCiphers())
+		req := webhookRequest("testdata/approved/meshtls-unapproved.input.yaml")
+		// when
+		resp := wh.Handle(context.Background(), req)
+		// then
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(resp.Result.Message).To(ContainSubstring("is not in general.tlsApprovedCipherSuites"))
+	})
+
+	It("should accept the same policy without the mode", func() {
+		// given
+		wh := newValidatingWebhook(core.Zone, false, nil)
+		req := webhookRequest("testdata/approved/meshtls-unapproved.input.yaml")
+		// when
+		resp := wh.Handle(context.Background(), req)
+		// then
+		Expect(resp.Allowed).To(BeTrue())
+	})
+
 	DescribeTableSubtree("Handle",
 		func(inputFile string) {
 			It("should validate requests on Global", func() {
 				// given
-				wh := newValidatingWebhook(core.Global, false)
+				wh := newValidatingWebhook(core.Global, false, nil)
 				req := webhookRequest(inputFile)
 				// when
 				resp := wh.Handle(context.Background(), req)
@@ -44,7 +66,7 @@ var _ = Describe("Validating Webhook", func() {
 
 			It("should validate requests on federated zone", func() {
 				// given
-				wh := newValidatingWebhook(core.Zone, true)
+				wh := newValidatingWebhook(core.Zone, true, nil)
 				req := webhookRequest(inputFile)
 				// when
 				resp := wh.Handle(context.Background(), req)
@@ -56,7 +78,7 @@ var _ = Describe("Validating Webhook", func() {
 
 			It("should validate requests on non-federated zone", func() {
 				// given
-				wh := newValidatingWebhook(core.Zone, false)
+				wh := newValidatingWebhook(core.Zone, false, nil)
 				req := webhookRequest(inputFile)
 				// when
 				resp := wh.Handle(context.Background(), req)
@@ -70,7 +92,17 @@ var _ = Describe("Validating Webhook", func() {
 	)
 })
 
-func newValidatingWebhook(mode core.CpMode, federatedZone bool) *kube_admission.Webhook {
+// approvedCiphers is the list a strict control plane pins by default.
+func approvedCiphers() []common_tls.TlsCipher {
+	return []common_tls.TlsCipher{
+		common_tls.EcdheEcdsaAes128GcmSha256,
+		common_tls.EcdheRsaAes128GcmSha256,
+		common_tls.EcdheEcdsaAes256GcmSha384,
+		common_tls.EcdheRsaAes256GcmSha384,
+	}
+}
+
+func newValidatingWebhook(mode core.CpMode, federatedZone bool, approvedCiphers []common_tls.TlsCipher) *kube_admission.Webhook {
 	checker := webhooks.ResourceAdmissionChecker{
 		AllowedUsers: []string{
 			webhooks.GenericGarbageCollectorUser,
@@ -80,7 +112,7 @@ func newValidatingWebhook(mode core.CpMode, federatedZone bool) *kube_admission.
 		ControlPlane:    resource_labels.ControlPlane{Mode: mode, Zone: "zone-1", IsK8s: true, FederatedZone: federatedZone},
 		SystemNamespace: "kuma-system",
 	}
-	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker)
+	handler := webhooks.NewValidatingWebhook(k8s_resources.NewSimpleConverter("kuma-system", resource_labels.ControlPlane{}), core_registry.Global(), k8s_registry.Global(), checker, approvedCiphers)
 	handler.InjectDecoder(kube_admission.NewDecoder(scheme))
 	return &kube_admission.Webhook{
 		Handler: handler,

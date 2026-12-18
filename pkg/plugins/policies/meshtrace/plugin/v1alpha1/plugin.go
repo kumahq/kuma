@@ -314,7 +314,7 @@ func applyToClusters(ctx xds_context.Context, policyConf *core_rules.ProxyConf, 
 	}
 
 	res, err := builder.Configure(clusters.ProvidedEndpointCluster(proxy.Dataplane.IsIPv6(), *endpoint)).
-		Configure(clusters.ClientSideTLS([]xds.Endpoint{*endpoint})).
+		Configure(clusters.ClientSideTLS([]xds.Endpoint{*endpoint}, clusters.TlsApprovedCipherSuites(proxy))).
 		Configure(clusters.DefaultTimeout()).Build()
 	if err != nil {
 		return err

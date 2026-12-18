@@ -1,0 +1,15 @@
+# user=cli-user,operation=CREATE
+apiVersion: kuma.io/v1alpha1
+kind: MeshTLS
+mesh: default
+metadata:
+  namespace: kuma-demo
+  name: app
+spec:
+  targetRef:
+    kind: Mesh
+  rules:
+    - default:
+        mode: Strict
+        tlsCiphers:
+          - ECDHE-ECDSA-CHACHA20-POLY1305

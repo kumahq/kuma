@@ -214,6 +214,12 @@ type AdmissionServerConfig struct {
 	// TLS certificate file must be named `tls.crt`.
 	// TLS key file must be named `tls.key`.
 	CertDir string `json:"certDir" envconfig:"kuma_runtime_kubernetes_admission_server_cert_dir"`
+	// TlsMinVersion defines the minimum TLS version to be used
+	TlsMinVersion string `json:"tlsMinVersion" envconfig:"kuma_runtime_kubernetes_admission_server_tls_min_version"`
+	// TlsMaxVersion defines the maximum TLS version to be used
+	TlsMaxVersion string `json:"tlsMaxVersion" envconfig:"kuma_runtime_kubernetes_admission_server_tls_max_version"`
+	// TlsCipherSuites defines the list of ciphers to use
+	TlsCipherSuites []string `json:"tlsCipherSuites" envconfig:"kuma_runtime_kubernetes_admission_server_tls_cipher_suites"`
 }
 
 // Injector defines configuration of a Kuma Sidecar Injector.
@@ -522,6 +528,15 @@ func (c *AdmissionServerConfig) Validate() error {
 	}
 	if c.CertDir == "" {
 		errs = multierr.Append(errs, errors.Errorf(".CertDir should not be empty"))
+	}
+	if _, err := config_types.TLSVersion(c.TlsMinVersion); err != nil {
+		errs = multierr.Append(errs, errors.New(".TlsMinVersion"+err.Error()))
+	}
+	if _, err := config_types.TLSVersion(c.TlsMaxVersion); err != nil {
+		errs = multierr.Append(errs, errors.New(".TlsMaxVersion"+err.Error()))
+	}
+	if _, err := config_types.TLSCiphers(c.TlsCipherSuites); err != nil {
+		errs = multierr.Append(errs, errors.New(".TlsCipherSuites"+err.Error()))
 	}
 	return errs
 }

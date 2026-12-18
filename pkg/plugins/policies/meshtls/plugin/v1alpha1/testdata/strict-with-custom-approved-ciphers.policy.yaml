@@ -1,0 +1,7 @@
+targetRef:
+  kind: Mesh
+rules:
+  - default:
+      mode: Strict
+      tlsCiphers:
+        - "ECDHE-ECDSA-AES256-GCM-SHA384"

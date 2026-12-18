@@ -9,6 +9,7 @@ import (
 	"github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	"github.com/josephburnett/jd/v2"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	api_common "github.com/kumahq/kuma/v3/api/openapi/types/common"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	meshidentity_api "github.com/kumahq/kuma/v3/pkg/core/resources/apis/meshidentity/api/v1alpha1"
@@ -34,9 +35,10 @@ type ProxyConfigInspector struct {
 	snapshotGenerator      *v3.TemplateSnapshotGenerator
 	knownInternalAddresses []string
 	dataplaneMetadata      *core_xds.DataplaneMetadata
+	approvedCiphers        []common_tls.TlsCipher
 }
 
-func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetadata *core_xds.DataplaneMetadata, zone string, knownInternalAddresses []string, hooks ...xds_hooks.ResourceSetHook) (*ProxyConfigInspector, error) {
+func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetadata *core_xds.DataplaneMetadata, zone string, knownInternalAddresses []string, approvedCiphers []common_tls.TlsCipher, hooks ...xds_hooks.ResourceSetHook) (*ProxyConfigInspector, error) {
 	return &ProxyConfigInspector{
 		zone:        zone,
 		meshContext: meshContext,
@@ -45,15 +47,17 @@ func NewProxyConfigInspector(meshContext xds_context.MeshContext, dataplaneMetad
 		},
 		knownInternalAddresses: knownInternalAddresses,
 		dataplaneMetadata:      dataplaneMetadata,
+		approvedCiphers:        approvedCiphers,
 	}, nil
 }
 
 func (p *ProxyConfigInspector) Get(ctx context.Context, name string, shadow bool) (ProxyConfig, error) {
 	proxyBuilder := &sync.DataplaneProxyBuilder{
-		Zone:              p.zone,
-		APIVersion:        envoy.APIV3,
-		IncludeShadow:     shadow,
-		InternalAddresses: core_xds.InternalAddressesFromCIDRs(p.knownInternalAddresses),
+		Zone:                   p.zone,
+		APIVersion:             envoy.APIV3,
+		IncludeShadow:          shadow,
+		InternalAddresses:      core_xds.InternalAddressesFromCIDRs(p.knownInternalAddresses),
+		DefaultApprovedCiphers: p.approvedCiphers,
 	}
 
 	proxy, err := proxyBuilder.Build(ctx, model.ResourceKey{Name: name, Mesh: p.mesh()}, p.dataplaneMetadata, p.meshContext)

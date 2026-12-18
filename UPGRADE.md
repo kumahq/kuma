@@ -8,6 +8,13 @@ does not have any particular instructions.
 
 ## Upgrade to `3.0.2`
 
+### `general.tlsCipherMode` restricts TLS cipher suites
+
+Setting `general.tlsCipherMode` (`KUMA_GENERAL_TLS_CIPHER_MODE`) to `strict` makes the approved suites the default on every mesh mTLS connection and every control plane server, and rejects a `MeshTLS` policy, `general.tlsCipherSuites` or a per-server `tlsCipherSuites` entry that names another suite, and a `MeshTLS` version floor below TLS 1.2.
+The approved suites come from `general.tlsApprovedCipherSuites` (`KUMA_GENERAL_TLS_APPROVED_CIPHER_SUITES`), which defaults to the four ECDHE AES-GCM suites the FedRAMP baseline approves, so an environment that needs another list, such as a FIPS subset, sets it in config.
+Set the mode on every control plane, since the defaults of a zone's data plane proxies and their `MeshTLS` rules are produced by that zone.
+It is empty by default, so nothing changes until you set it.
+
 ### Universal sidecars connect to the control plane over TLS 1.3
 
 On Universal, the sidecar's connection to the control plane (ADS) now allows TLS 1.3 instead of capping it at TLS 1.2, so it negotiates TLS 1.3 with post-quantum key exchange.

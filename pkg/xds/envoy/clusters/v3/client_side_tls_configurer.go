@@ -4,6 +4,7 @@ import (
 	"github.com/asaskevich/govalidator"
 	envoy_cluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	envoy_core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	envoy_tls_proto "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/kumahq/kuma/v3/pkg/core/xds"
@@ -16,6 +17,7 @@ import (
 type ClientSideTLSConfigurer struct {
 	Endpoints           []xds.Endpoint
 	SystemCaPath        string
+	CipherSuites        []string
 	UseCommonTlsContext bool // used to handle MeshExternalService
 }
 
@@ -69,6 +71,12 @@ func (c *ClientSideTLSConfigurer) createTransportSocketMatch(ep *xds.Endpoint, w
 	)
 	if err != nil {
 		return nil, err
+	}
+	if len(c.CipherSuites) > 0 && tlsContext.CommonTlsContext != nil {
+		if tlsContext.CommonTlsContext.TlsParams == nil {
+			tlsContext.CommonTlsContext.TlsParams = &envoy_tls_proto.TlsParameters{}
+		}
+		tlsContext.CommonTlsContext.TlsParams.CipherSuites = c.CipherSuites
 	}
 
 	pbst, err := proto.MarshalAnyDeterministic(tlsContext)
