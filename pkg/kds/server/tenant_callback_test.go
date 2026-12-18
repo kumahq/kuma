@@ -26,7 +26,7 @@ var _ = Describe("Tenant callbacks", func() {
 		req := &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{},
 		}
-		err = callbacks.OnStreamDeltaRequest(streamID, req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, req)
 
 		// then
 		Expect(err).ToNot(HaveOccurred())

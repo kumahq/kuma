@@ -64,13 +64,13 @@ var _ = Describe("Sync", func() {
 
 			By("simulating DiscoveryRequest")
 			// when
-			err = callbacks.OnStreamDeltaRequest(streamID, req)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, req)
 			// then
 			Expect(err).ToNot(HaveOccurred())
 
 			By("simulating Envoy disconnecting from the Control Plane")
 			// and
-			callbacks.OnDeltaStreamClosed(streamID, nil)
+			callbacks.OnDeltaStreamClosed(context.Background(), streamID, nil)
 
 			// then
 			// expect no panic
@@ -104,7 +104,7 @@ var _ = Describe("Sync", func() {
 
 			By("simulating DiscoveryRequest")
 			// when
-			err = callbacks.OnStreamDeltaRequest(streamID, req)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, req)
 			// then
 			Expect(err).ToNot(HaveOccurred())
 
@@ -116,13 +116,13 @@ var _ = Describe("Sync", func() {
 
 			By("simulating another DiscoveryRequest")
 			// when
-			err = callbacks.OnStreamDeltaRequest(streamID, req)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, req)
 			// then
 			Expect(err).ToNot(HaveOccurred())
 
 			By("simulating Envoy disconnecting from the Control Plane")
 			// and
-			callbacks.OnDeltaStreamClosed(streamID, n)
+			callbacks.OnDeltaStreamClosed(context.Background(), streamID, n)
 
 			By("waiting for Watchdog to get stopped")
 			// when
@@ -152,7 +152,7 @@ var _ = Describe("Sync", func() {
 			err := callbacks.OnDeltaStreamOpen(context.Background(), streamID1, "")
 			Expect(err).ToNot(HaveOccurred())
 			node := &envoy_core.Node{Id: "default.backend-01"}
-			err = callbacks.OnStreamDeltaRequest(streamID1, &envoy_sd.DeltaDiscoveryRequest{Node: node})
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID1, &envoy_sd.DeltaDiscoveryRequest{Node: node})
 			Expect(err).ToNot(HaveOccurred())
 
 			// then a watchdog is active
@@ -161,18 +161,18 @@ var _ = Describe("Sync", func() {
 			// and when new stream from backend-01 is connected  and request is sent
 			err = callbacks.OnDeltaStreamOpen(context.Background(), streamID2, "")
 			Expect(err).ToNot(HaveOccurred())
-			err = callbacks.OnStreamDeltaRequest(streamID2, &envoy_sd.DeltaDiscoveryRequest{Node: node})
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID2, &envoy_sd.DeltaDiscoveryRequest{Node: node})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("already an active stream"))
 
 			// then only one watchdog is active
 			Eventually(activeWatchdogs.Load, "5s", "10ms").Should(Equal(int32(1)))
 
-			callbacks.OnDeltaStreamClosed(streamID2, node)
+			callbacks.OnDeltaStreamClosed(context.Background(), streamID2, node)
 			Expect(cleanupDone.Load()).To(BeFalse())
 
 			// when first stream is closed
-			callbacks.OnDeltaStreamClosed(streamID1, node)
+			callbacks.OnDeltaStreamClosed(context.Background(), streamID1, node)
 			Expect(cleanupDone.Load()).To(BeTrue())
 
 			// then there is no active watchdog
@@ -181,14 +181,14 @@ var _ = Describe("Sync", func() {
 			// and when the third stream from backend-01 is connected after the first active stream closed and request is sent
 			err = callbacks.OnDeltaStreamOpen(context.Background(), streamID3, "")
 			Expect(err).ToNot(HaveOccurred())
-			err = callbacks.OnStreamDeltaRequest(streamID3, &envoy_sd.DeltaDiscoveryRequest{Node: node})
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID3, &envoy_sd.DeltaDiscoveryRequest{Node: node})
 			Expect(err).ToNot(HaveOccurred())
 
 			// then a watchdog is active
 			Eventually(activeWatchdogs.Load, "5s", "10ms").Should(Equal(int32(1)))
 
 			// when the third stream is closed
-			callbacks.OnDeltaStreamClosed(streamID3, node)
+			callbacks.OnDeltaStreamClosed(context.Background(), streamID3, node)
 
 			// then no watchdog is active
 			Expect(activeWatchdogs.Load()).To(Equal(int32(0)))
@@ -209,7 +209,7 @@ var _ = Describe("Sync", func() {
 			callbacks := util_xds_v3.AdaptDeltaCallbacks(DataplaneCallbacksToXdsCallbacks(tracker))
 
 			Expect(callbacks.OnDeltaStreamOpen(context.Background(), 1, "")).ToNot(HaveOccurred())
-			Expect(callbacks.OnStreamDeltaRequest(1, &envoy_sd.DeltaDiscoveryRequest{Node: &envoy_core.Node{Id: "demo.example"}})).ToNot(HaveOccurred())
+			Expect(callbacks.OnStreamDeltaRequest(context.Background(), 1, &envoy_sd.DeltaDiscoveryRequest{Node: &envoy_core.Node{Id: "demo.example"}})).ToNot(HaveOccurred())
 			Eventually(watchdogStarted).Should(BeClosed())
 
 			cancelParent()
@@ -240,7 +240,7 @@ var _ = Describe("Sync", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			By("simulating DiscoveryRequest")
-			err = callbacks.OnStreamDeltaRequest(streamID, req)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, req)
 			Expect(err).ToNot(HaveOccurred())
 
 			By("verifying stream context was passed to factory")
@@ -254,7 +254,7 @@ var _ = Describe("Sync", func() {
 			Expect(binding).To(Equal(xds_auth.Binding{Labels: mesh_proto.MultiValueTagSet{"kuma.io/workload": {"example": true}}}))
 
 			By("simulating Envoy disconnecting from the Control Plane")
-			callbacks.OnDeltaStreamClosed(streamID, node)
+			callbacks.OnDeltaStreamClosed(context.Background(), streamID, node)
 
 			By("waiting for Watchdog to stop")
 			Eventually(watchdogDone).Should(BeClosed())

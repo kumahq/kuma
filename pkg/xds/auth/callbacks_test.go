@@ -91,7 +91,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
-		err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-01",
 			},
@@ -111,7 +111,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(deltaCallbacks.OnDeltaStreamOpen(ctx, 2, "")).To(Succeed())
 
 		// when only stream 1 authenticates
-		Expect(deltaCallbacks.OnStreamDeltaRequest(1, &envoy_sd.DeltaDiscoveryRequest{
+		Expect(deltaCallbacks.OnStreamDeltaRequest(context.Background(), 1, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{Id: "default.web-01"},
 		})).To(Succeed())
 
@@ -123,7 +123,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(ok).To(BeFalse())
 
 		// when the stream closes, its binding goes with it
-		deltaCallbacks.OnDeltaStreamClosed(1, &envoy_core.Node{})
+		deltaCallbacks.OnDeltaStreamClosed(context.Background(), 1, &envoy_core.Node{})
 		_, ok = authCallbacks.Binding(1)
 		Expect(ok).To(BeFalse())
 	})
@@ -145,7 +145,7 @@ var _ = Describe("Auth Callbacks", func() {
 		res := rest.From.Resource(dpRes)
 		jsonRes, err := json.Marshal(res)
 		Expect(err).ToNot(HaveOccurred())
-		err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-01",
 				Metadata: &structpb.Struct{
@@ -176,7 +176,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
-		err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-01",
 			},
@@ -186,7 +186,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
-		err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-02",
 			},
@@ -209,7 +209,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when first delta request carries Node
-		err = deltaCallbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = deltaCallbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-01",
 			},
@@ -219,7 +219,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when subsequent delta request omits Node (per xDS spec)
-		err = deltaCallbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{})
+		err = deltaCallbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{})
 
 		// then
 		Expect(err).ToNot(HaveOccurred())
@@ -238,7 +238,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
-		err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-02",
 			},
@@ -260,7 +260,7 @@ var _ = Describe("Auth Callbacks", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
-		err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 			Node: &envoy_core.Node{
 				Id: "default.web-01",
 			},
@@ -283,7 +283,7 @@ var _ = Describe("Auth Callbacks", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// when
-			err = callbacks.OnStreamDeltaRequest(streamID, &envoy_sd.DeltaDiscoveryRequest{
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, &envoy_sd.DeltaDiscoveryRequest{
 				Node: &envoy_core.Node{
 					Id: "default.web-01",
 					Metadata: &structpb.Struct{

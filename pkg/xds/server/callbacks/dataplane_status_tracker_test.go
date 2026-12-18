@@ -63,7 +63,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 
 		By("simulating end of ADS subscription")
 		// when
-		callbacks.OnDeltaStreamClosed(streamID, n)
+		callbacks.OnDeltaStreamClosed(context.Background(), streamID, n)
 
 		By("ensuring ADS subscription final state")
 		// when
@@ -93,7 +93,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 		discoveryRequest := &envoy_sd.DeltaDiscoveryRequest{
 			TypeUrl: "type.googleapis.com/envoy.config.listener.v3.Listener",
 		}
-		err = callbacks.OnStreamDeltaRequest(streamID, discoveryRequest)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, discoveryRequest)
 		// then
 		Expect(err).ToNot(HaveOccurred())
 
@@ -134,7 +134,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 			},
 			TypeUrl: typeURL,
 		}
-		err = sotwCallbacks.OnStreamRequest(streamID, discoveryRequest)
+		err = sotwCallbacks.OnStreamRequest(context.Background(), streamID, discoveryRequest)
 		Expect(err).ToNot(HaveOccurred())
 
 		discoveryResponse := &envoy_sd.DiscoveryResponse{
@@ -147,7 +147,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 			TypeUrl:       typeURL,
 			ResponseNonce: "1",
 		}
-		err = sotwCallbacks.OnStreamRequest(streamID, discoveryRequest)
+		err = sotwCallbacks.OnStreamRequest(context.Background(), streamID, discoveryRequest)
 		Expect(err).ToNot(HaveOccurred())
 
 		// then
@@ -162,7 +162,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 		Expect(subscription.Status.Lds.ResponsesAcknowledged).To(Equal(uint64(1)))
 
 		// when
-		sotwCallbacks.OnStreamClosed(streamID, &envoy_core.Node{})
+		sotwCallbacks.OnStreamClosed(context.Background(), streamID, &envoy_core.Node{})
 
 		// then
 		_, found = tracker.GetStatusAccessor(streamID)
@@ -224,7 +224,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 				},
 				TypeUrl: given.TypeUrl,
 			}
-			err = callbacks.OnStreamDeltaRequest(streamID, discoveryRequest)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, discoveryRequest)
 			// then
 			Expect(err).ToNot(HaveOccurred())
 
@@ -267,7 +267,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 				TypeUrl: given.TypeUrl,
 				Nonce:   "1",
 			}
-			callbacks.OnStreamDeltaResponse(streamID, discoveryRequest, discoveryResponse)
+			callbacks.OnStreamDeltaResponse(context.Background(), streamID, discoveryRequest, discoveryResponse)
 			// and
 			key, subscription = accessor.GetStatus()
 			// then
@@ -295,7 +295,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 				TypeUrl:       given.TypeUrl,
 				ResponseNonce: "1",
 			}
-			err = callbacks.OnStreamDeltaRequest(streamID, discoveryRequest)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, discoveryRequest)
 			// then
 			Expect(err).ToNot(HaveOccurred())
 
@@ -331,7 +331,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 					Message: "failed to apply LDS response",
 				},
 			}
-			err = callbacks.OnStreamDeltaRequest(streamID, discoveryRequest)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, discoveryRequest)
 			// then
 			Expect(err).ToNot(HaveOccurred())
 
@@ -400,7 +400,7 @@ var _ = Describe("DataplaneStatusTracker", func() {
 			// when
 			err := callbacks.OnDeltaStreamOpen(context.Background(), streamID, "")
 			Expect(err).ToNot(HaveOccurred())
-			err = callbacks.OnStreamDeltaRequest(streamID, discoveryRequest)
+			err = callbacks.OnStreamDeltaRequest(context.Background(), streamID, discoveryRequest)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())

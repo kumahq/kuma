@@ -107,7 +107,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		Expect(callbacks.OnDeltaStreamOpen(ctx, streamId, "")).To(Succeed())
 
 		// when
-		err := callbacks.OnStreamDeltaRequest(streamId, &req)
+		err := callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 
 		// then dp is created
 		Expect(err).ToNot(HaveOccurred())
@@ -117,7 +117,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		Expect(dp.GetMeta().GetLabels()).To(HaveKeyWithValue("app", "backend"))
 
 		// when
-		callbacks.OnDeltaStreamClosed(streamId, node)
+		callbacks.OnDeltaStreamClosed(context.Background(), streamId, node)
 
 		// then dataplane should be deleted
 		err = resManager.Get(context.Background(), core_mesh.NewDataplaneResource(), core_store.GetByKey("backend-01", "default"))
@@ -148,7 +148,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		Expect(callbacks.OnDeltaStreamOpen(ctx, streamId, "")).To(Succeed())
 
 		// when
-		err := callbacks.OnStreamDeltaRequest(streamId, &req)
+		err := callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 
 		// then
 		Expect(err).To(HaveOccurred())
@@ -217,7 +217,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		Expect(callbacks.OnDeltaStreamOpen(ctx, streamId, "")).To(Succeed())
 
 		// when
-		err := callbacks.OnStreamDeltaRequest(streamId, &req)
+		err := callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 
 		// then
 		Expect(err).To(MatchError(ContainSubstring(expectedErr)))
@@ -290,7 +290,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 			"authorization": {"token"},
 		})
 		Expect(callbacks.OnDeltaStreamOpen(ctx, streamId, "")).To(Succeed())
-		err = callbacks.OnStreamDeltaRequest(streamId, &req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 
 		// then
 		Expect(err).To(HaveOccurred())
@@ -328,13 +328,13 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		const streamId = 123
 
 		// when
-		err = callbacks.OnStreamDeltaRequest(streamId, &req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 
 		// then
 		Expect(err).ToNot(HaveOccurred())
 
 		// when
-		callbacks.OnDeltaStreamClosed(streamId, node)
+		callbacks.OnDeltaStreamClosed(context.Background(), streamId, node)
 
 		// then DP is not deleted because it was not carried in metadata
 		err = resManager.Get(context.Background(), core_mesh.NewDataplaneResource(), core_store.GetByKey("backend-01", "default"))
@@ -405,12 +405,12 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		})
 		Expect(callbacks.OnDeltaStreamOpen(ctx, streamId, "")).To(Succeed())
 
-		err = callbacks.OnStreamDeltaRequest(streamId, &req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 		Expect(err).ToNot(HaveOccurred())
 
 		cancel()
 		// when
-		callbacks.OnDeltaStreamClosed(streamId, node)
+		callbacks.OnDeltaStreamClosed(context.Background(), streamId, node)
 
 		// then DP is not deleted because Kuma CP was shutting down
 		err = resManager.Get(context.Background(), core_mesh.NewDataplaneResource(), core_store.GetByKey("backend-01", "default"))
@@ -472,7 +472,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 				Expect(callbacks.OnDeltaStreamOpen(ctx, streamID, "")).To(Succeed())
 
 				// when
-				err := callbacks.OnStreamDeltaRequest(streamID, &req)
+				err := callbacks.OnStreamDeltaRequest(context.Background(), streamID, &req)
 				Expect(err).ToNot(HaveOccurred())
 
 				// then dp is created
@@ -480,7 +480,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 				Expect(err).ToNot(HaveOccurred())
 
 				// when
-				callbacks.OnDeltaStreamClosed(streamID, node)
+				callbacks.OnDeltaStreamClosed(context.Background(), streamID, node)
 
 				// then dataplane should be deleted
 				err = resManager.Get(context.Background(), core_mesh.NewDataplaneResource(), core_store.GetByKey("backend-01", "default"))
@@ -540,7 +540,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 			"authorization": {"token"},
 		})
 		Expect(callbacks.OnDeltaStreamOpen(ctx, streamId, "")).To(Succeed())
-		err := callbacks.OnStreamDeltaRequest(streamId, &req)
+		err := callbacks.OnStreamDeltaRequest(context.Background(), streamId, &req)
 		Expect(err).ToNot(HaveOccurred())
 
 		// and insight that indicates that DP has connected to another instance of CP. For example
@@ -556,7 +556,7 @@ var _ = Describe("Dataplane Lifecycle", func() {
 		Expect(resManager.Create(context.Background(), insight, core_store.CreateBy(key))).To(Succeed())
 
 		// when
-		callbacks.OnDeltaStreamClosed(streamId, node)
+		callbacks.OnDeltaStreamClosed(context.Background(), streamId, node)
 
 		// then DP is not deleted because Kuma DP is connected to another instance
 		err = resManager.Get(context.Background(), core_mesh.NewDataplaneResource(), core_store.GetBy(key))

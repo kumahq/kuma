@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+
 	envoy_sd "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 
 	"github.com/kumahq/kuma/v3/pkg/kds"
@@ -19,7 +21,7 @@ type typeAdjustCallbacks struct {
 	util_xds_v3.NoopCallbacks
 }
 
-func (c *typeAdjustCallbacks) OnStreamDeltaResponse(streamID int64, req *envoy_sd.DeltaDiscoveryRequest, resp *envoy_sd.DeltaDiscoveryResponse) {
+func (c *typeAdjustCallbacks) OnStreamDeltaResponse(_ context.Context, streamID int64, req *envoy_sd.DeltaDiscoveryRequest, resp *envoy_sd.DeltaDiscoveryResponse) {
 	for _, res := range resp.GetResources() {
 		res.Resource.TypeUrl = kds.KumaResource
 	}

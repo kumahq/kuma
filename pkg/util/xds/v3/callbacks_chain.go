@@ -25,17 +25,17 @@ func (chain CallbacksChain) OnStreamOpen(ctx context.Context, streamID int64, ty
 }
 
 // OnStreamClosed is called immediately prior to closing an xDS stream with a stream ID.
-func (chain CallbacksChain) OnStreamClosed(streamID int64, node *envoy_core.Node) {
+func (chain CallbacksChain) OnStreamClosed(ctx context.Context, streamID int64, node *envoy_core.Node) {
 	for _, cb := range slices.Backward(chain) {
-		cb.OnStreamClosed(streamID, node)
+		cb.OnStreamClosed(ctx, streamID, node)
 	}
 }
 
 // OnStreamRequest is called once a request is received on a stream.
 // Returning an error will end processing and close the stream. OnStreamClosed will still be called.
-func (chain CallbacksChain) OnStreamRequest(streamID int64, req *envoy_sd.DiscoveryRequest) error {
+func (chain CallbacksChain) OnStreamRequest(ctx context.Context, streamID int64, req *envoy_sd.DiscoveryRequest) error {
 	for _, cb := range chain {
-		if err := cb.OnStreamRequest(streamID, req); err != nil {
+		if err := cb.OnStreamRequest(ctx, streamID, req); err != nil {
 			return err
 		}
 	}
@@ -79,15 +79,15 @@ func (chain CallbacksChain) OnDeltaStreamOpen(ctx context.Context, streamID int6
 	return nil
 }
 
-func (chain CallbacksChain) OnDeltaStreamClosed(streamID int64, node *envoy_core.Node) {
+func (chain CallbacksChain) OnDeltaStreamClosed(ctx context.Context, streamID int64, node *envoy_core.Node) {
 	for _, cb := range slices.Backward(chain) {
-		cb.OnDeltaStreamClosed(streamID, node)
+		cb.OnDeltaStreamClosed(ctx, streamID, node)
 	}
 }
 
-func (chain CallbacksChain) OnStreamDeltaRequest(streamID int64, request *envoy_sd.DeltaDiscoveryRequest) error {
+func (chain CallbacksChain) OnStreamDeltaRequest(ctx context.Context, streamID int64, request *envoy_sd.DeltaDiscoveryRequest) error {
 	for _, cb := range chain {
-		if err := cb.OnStreamDeltaRequest(streamID, request); err != nil {
+		if err := cb.OnStreamDeltaRequest(ctx, streamID, request); err != nil {
 			return err
 		}
 	}
@@ -95,8 +95,8 @@ func (chain CallbacksChain) OnStreamDeltaRequest(streamID int64, request *envoy_
 	return nil
 }
 
-func (chain CallbacksChain) OnStreamDeltaResponse(streamID int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
+func (chain CallbacksChain) OnStreamDeltaResponse(ctx context.Context, streamID int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
 	for _, cb := range slices.Backward(chain) {
-		cb.OnStreamDeltaResponse(streamID, request, response)
+		cb.OnStreamDeltaResponse(ctx, streamID, request, response)
 	}
 }
