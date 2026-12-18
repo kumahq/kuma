@@ -9,14 +9,14 @@ import (
 )
 
 // ValidateFedRAMPCiphers rejects a policy that names a TLS 1.2 cipher suite
-// outside the FedRAMP list, or a version range below TLS 1.2 where the baseline
+// outside the approved list, or a version range below TLS 1.2 where those
 // suites do not exist. A control plane in the strict FedRAMP mode calls it on
 // create and update, so no policy in that environment can select a suite or a
-// version the baseline excludes.
-func (t *MeshTLS) ValidateFedRAMPCiphers() validators.ValidationError {
+// version the environment's list excludes.
+func (t *MeshTLS) ValidateFedRAMPCiphers(approved []common_tls.TlsCipher) validators.ValidationError {
 	verr := validators.ValidationError{}
-	allowed := make(map[common_tls.TlsCipher]struct{}, len(common_tls.FedRAMPCiphers))
-	for _, cipher := range common_tls.FedRAMPCiphers {
+	allowed := make(map[common_tls.TlsCipher]struct{}, len(approved))
+	for _, cipher := range approved {
 		allowed[cipher] = struct{}{}
 	}
 	for _, rule := range pointer.Deref(t.Rules) {
@@ -27,7 +27,7 @@ func (t *MeshTLS) ValidateFedRAMPCiphers() validators.ValidationError {
 		for _, cipher := range pointer.Deref(rule.Default.TlsCiphers) {
 			if _, ok := allowed[cipher]; !ok {
 				verr.AddViolation("tlsCiphers", fmt.Sprintf(
-					"%q is not a FedRAMP cipher suite, allowed suites are %v", cipher, common_tls.FedRAMPCiphers))
+					"%q is not in general.fedrampCipherSuites, approved suites are %v", cipher, approved))
 			}
 		}
 	}

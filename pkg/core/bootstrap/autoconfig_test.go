@@ -59,6 +59,36 @@ var _ = Describe("Auto configuration", func() {
 		Expect(cfg.Diagnostics.TlsCipherSuites).To(Equal(config_types.FedRAMPCiphers))
 	})
 
+	It("should default the servers to the approved list an operator configures", func() {
+		// given
+		cfg := kuma_cp.DefaultConfig()
+		cfg.General.FedRAMP = kuma_cp.FedRAMPCipherModeStrict
+		cfg.General.FedRAMPCipherSuites = []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}
+
+		// when
+		err := autoconfigure(&cfg)
+
+		// then
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.ApiServer.HTTPS.TlsCipherSuites).To(Equal([]string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}))
+		Expect(cfg.DpServer.TlsCipherSuites).To(Equal([]string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}))
+	})
+
+	It("should accept a suite the operator added to the approved list", func() {
+		// given
+		cfg := kuma_cp.DefaultConfig()
+		cfg.General.FedRAMP = kuma_cp.FedRAMPCipherModeStrict
+		cfg.General.FedRAMPCipherSuites = append(cfg.General.FedRAMPCipherSuites, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA")
+
+		// when a server names it explicitly
+		cfg.DpServer.TlsCipherSuites = []string{"TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA"}
+		err := autoconfigure(&cfg)
+
+		// then
+		Expect(err).ToNot(HaveOccurred())
+		Expect(cfg.DpServer.TlsCipherSuites).To(Equal([]string{"TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA"}))
+	})
+
 	It("should keep a FedRAMP list a server already names", func() {
 		// given
 		cfg := kuma_cp.DefaultConfig()

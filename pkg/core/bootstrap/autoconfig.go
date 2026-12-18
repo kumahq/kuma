@@ -103,7 +103,7 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) error {
 		cfg.InterCp.Server.TlsMaxVersion = cfg.General.TlsMaxVersion
 	}
 	if cfg.General.FedRAMP == kuma_cp.FedRAMPCipherModeStrict && len(cfg.General.TlsCipherSuites) > 0 {
-		if err := config_types.ValidateFedRAMPCiphers(cfg.General.TlsCipherSuites); err != nil {
+		if err := config_types.ValidateAgainstApproved(cfg.General.TlsCipherSuites, cfg.General.FedRAMPCipherSuites); err != nil {
 			return errors.Wrap(err, "general.tlsCipherSuites")
 		}
 	}
@@ -121,9 +121,9 @@ func autoconfigureServersTLS(cfg *kuma_cp.Config) error {
 	return nil
 }
 
-// autoconfigureFedRAMPCiphers makes the FedRAMP list the default of every Kuma
+// autoconfigureFedRAMPCiphers makes the approved list the default of every Kuma
 // server, and refuses a list that names a suite outside it, so a strict control
-// plane cannot serve a TLS 1.2 suite the FedRAMP baseline excludes.
+// plane cannot serve a TLS 1.2 suite the environment's list excludes.
 func autoconfigureFedRAMPCiphers(cfg *kuma_cp.Config) error {
 	type serverCiphers struct {
 		name    string
@@ -146,10 +146,10 @@ func autoconfigureFedRAMPCiphers(cfg *kuma_cp.Config) error {
 	var errs error
 	for _, server := range servers {
 		if len(*server.ciphers) == 0 {
-			*server.ciphers = append([]string{}, config_types.FedRAMPCiphers...)
+			*server.ciphers = append([]string{}, cfg.General.FedRAMPCipherSuites...)
 			continue
 		}
-		if err := config_types.ValidateFedRAMPCiphers(*server.ciphers); err != nil {
+		if err := config_types.ValidateAgainstApproved(*server.ciphers, cfg.General.FedRAMPCipherSuites); err != nil {
 			errs = multierr.Append(errs, errors.Wrap(err, server.name+".tlsCipherSuites"))
 		}
 	}

@@ -366,7 +366,7 @@ func addResourcesEndpoints(
 		}
 		endpointsCtx := resourceEndpointsContext{
 			mode:                  cfg.Mode,
-			fedramp:               cfg.General.FedRAMP == kuma_cp.FedRAMPCipherModeStrict,
+			fedrampCiphers:        cfg.General.FedRAMPEnvoyCiphers(),
 			resManager:            resManager,
 			descriptor:            definition,
 			resourceAccess:        resourceAccess,

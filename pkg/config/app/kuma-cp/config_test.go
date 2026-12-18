@@ -10,6 +10,36 @@ import (
 )
 
 var _ = Describe("Config Validate", func() {
+	It("should check the approved FedRAMP cipher suites", func() {
+		// given
+		cfg := kuma_cp.DefaultConfig()
+		cfg.General.FedRAMP = kuma_cp.FedRAMPCipherModeStrict
+
+		// then
+		Expect(cfg.Validate()).To(Succeed())
+
+		// when an operator adds a suite, no code change is needed
+		cfg.General.FedRAMPCipherSuites = append(cfg.General.FedRAMPCipherSuites, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA")
+		// then
+		Expect(cfg.Validate()).To(Succeed())
+
+		// when the list names something Envoy cannot select
+		cfg.General.FedRAMPCipherSuites = []string{"TLS_AES_256_GCM_SHA384"}
+		// then
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("is not a TLS 1.2 cipher suite")))
+
+		// when the strict mode runs without a list
+		cfg.General.FedRAMPCipherSuites = []string{}
+		// then
+		Expect(cfg.Validate()).To(MatchError(ContainSubstring("cannot be empty while")))
+
+		// when the list is set without the strict mode
+		cfg.General.FedRAMP = kuma_cp.FedRAMPCipherModeOff
+		cfg.General.FedRAMPCipherSuites = []string{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}
+		// then it is accepted and has no effect
+		Expect(cfg.Validate()).To(Succeed())
+	})
+
 	It("should accept the FedRAMP modes and reject any other value", func() {
 		// given
 		cfg := kuma_cp.DefaultConfig()

@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	common_tls "github.com/kumahq/kuma/v3/api/common/v1alpha1/tls"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	"github.com/kumahq/kuma/v3/pkg/core/kri"
 	core_meta "github.com/kumahq/kuma/v3/pkg/core/metadata"
@@ -538,7 +539,12 @@ var _ = Describe("ZoneProxyListenerGenerator", func() {
 					},
 					WorkloadIdentity:  testWorkloadIdentity,
 					InternalAddresses: DummyInternalAddresses,
-					FedRAMPCiphers:    true,
+					FedRAMPCiphers: []common_tls.TlsCipher{
+						common_tls.EcdheEcdsaAes128GcmSha256,
+						common_tls.EcdheRsaAes128GcmSha256,
+						common_tls.EcdheEcdsaAes256GcmSha384,
+						common_tls.EcdheRsaAes256GcmSha384,
+					},
 				},
 				meshContext: xds_context.MeshContext{
 					Resource: builders.Mesh().WithName("default").Build(),

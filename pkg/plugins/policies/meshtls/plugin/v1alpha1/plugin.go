@@ -137,7 +137,7 @@ func applyToInbounds(
 func applyToRealResources(
 	policies core_xds.TypedMatchingPolicies,
 	rs *core_xds.ResourceSet,
-	fedramp bool,
+	approved []common_tls.TlsCipher,
 ) error {
 	conf, err := allIncomingTrafficConf(policies)
 	if err != nil {
@@ -146,7 +146,7 @@ func applyToRealResources(
 
 	return policies_xds.ForEachOrigin(rs, func(_ kri.Identifier, resType core_xds.ResourcesByType) error {
 		for _, cluster := range resType[envoy_resource.ClusterType] {
-			if err := configureTLSParams(conf, cluster.Resource.(*envoy_cluster.Cluster), fedramp); err != nil {
+			if err := configureTLSParams(conf, cluster.Resource.(*envoy_cluster.Cluster), approved); err != nil {
 				return err
 			}
 		}
@@ -189,13 +189,13 @@ func allIncomingTrafficConf(policies core_xds.TypedMatchingPolicies) (api.Conf, 
 // the baseline, which only a lax control plane could have accepted, keeps its
 // FedRAMP suites and falls back to the baseline when it names none. Any other
 // control plane leaves the suites to Envoy.
-func meshCiphers(conf api.Conf, fedramp bool) []common_tls.TlsCipher {
+func meshCiphers(conf api.Conf, approved []common_tls.TlsCipher) []common_tls.TlsCipher {
 	ciphers := pointer.Deref(conf.TlsCiphers)
-	if !fedramp {
+	if len(approved) == 0 {
 		return ciphers
 	}
-	allowed := make(map[common_tls.TlsCipher]struct{}, len(common_tls.FedRAMPCiphers))
-	for _, cipher := range common_tls.FedRAMPCiphers {
+	allowed := make(map[common_tls.TlsCipher]struct{}, len(approved))
+	for _, cipher := range approved {
 		allowed[cipher] = struct{}{}
 	}
 	var kept []common_tls.TlsCipher
@@ -205,7 +205,7 @@ func meshCiphers(conf api.Conf, fedramp bool) []common_tls.TlsCipher {
 		}
 	}
 	if len(kept) == 0 {
-		return common_tls.FedRAMPCiphers
+		return approved
 	}
 	return kept
 }
@@ -248,7 +248,7 @@ func meshMaxVersion(conf api.Conf, fedramp bool) *common_tls.TlsVersion {
 	return version.Max
 }
 
-func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster, fedramp bool) error {
+func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster, approved []common_tls.TlsCipher) error {
 	if cluster.TransportSocket.GetName() != wellknown.TransportSocketTLS {
 		// we only want to configure TLS Version on listeners protected by Kuma's TLS
 		return nil
@@ -259,9 +259,9 @@ func configureTLSParams(conf api.Conf, cluster *envoy_cluster.Cluster, fedramp b
 		return err
 	}
 
-	minVersion := meshMinVersion(conf, fedramp)
-	maxVersion := meshMaxVersion(conf, fedramp)
-	ciphers := meshCiphers(conf, fedramp)
+	minVersion := meshMinVersion(conf, len(approved) > 0)
+	maxVersion := meshMaxVersion(conf, len(approved) > 0)
+	ciphers := meshCiphers(conf, approved)
 
 	if dst.CommonTlsContext.TlsParams == nil {
 		dst.CommonTlsContext.TlsParams = &envoy_tls.TlsParameters{}
@@ -416,8 +416,8 @@ func downstreamTLSContext(xdsCtx xds_context.Context, proxy *core_xds.Proxy, con
 		}
 	}
 
-	minVersion := meshMinVersion(conf, proxy.FedRAMPCiphers)
-	maxVersion := meshMaxVersion(conf, proxy.FedRAMPCiphers)
+	minVersion := meshMinVersion(conf, len(proxy.FedRAMPCiphers) > 0)
+	maxVersion := meshMaxVersion(conf, len(proxy.FedRAMPCiphers) > 0)
 	ciphers := meshCiphers(conf, proxy.FedRAMPCiphers)
 
 	return bldrs_tls.NewDownstreamTLSContext().

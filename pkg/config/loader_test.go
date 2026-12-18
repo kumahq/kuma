@@ -984,6 +984,7 @@ meshService:
 				"KUMA_RUNTIME_UNIVERSAL_DATAPLANE_CLEANUP_AGE":                                             "1h",
 				"KUMA_RUNTIME_UNIVERSAL_SPIRE_SOCKET_PATH":                                                 "/custom/path",
 				"KUMA_GENERAL_FEDRAMP":                                                                     "strict",
+				"KUMA_GENERAL_FEDRAMP_CIPHER_SUITES":                                                       "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
 				"KUMA_GENERAL_TLS_CERT_FILE":                                                               "/tmp/cert",
 				"KUMA_GENERAL_TLS_KEY_FILE":                                                                "/tmp/key",
 				"KUMA_GENERAL_TLS_MAX_VERSION":                                                             "TLSv1_3",

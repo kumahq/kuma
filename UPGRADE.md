@@ -12,6 +12,7 @@ does not have any particular instructions.
 
 Setting `general.fedramp` (`KUMA_GENERAL_FEDRAMP`) to `strict` makes the four FedRAMP ECDHE AES-GCM suites the default on every mesh mTLS connection and every control plane server.
 Set it on every control plane, since the defaults of a zone's data plane proxies and their `MeshTLS` rules are produced by that zone.
+The approved suites come from `general.fedrampCipherSuites` (`KUMA_GENERAL_FEDRAMP_CIPHER_SUITES`), which defaults to the same four, so adding one is a config change.
 It also rejects a `MeshTLS` policy, `general.tlsCipherSuites` or a per-server `tlsCipherSuites` entry that names another suite, and a `MeshTLS` version floor below TLS 1.2.
 It is empty by default, so nothing changes until you set it.
 
