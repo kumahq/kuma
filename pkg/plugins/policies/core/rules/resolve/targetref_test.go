@@ -64,6 +64,20 @@ var _ = Describe("Resolve TargetRef", func() {
 		Expect(resolved[0].Identifier().String()).To(Equal("kri_msvc_mesh-1__kuma-demo_backend_"))
 	})
 
+	It("should not match an empty-value selector when the label key is absent", func() {
+		// given
+		addResource(builders.MeshService().WithName("missing").Build())
+		addResource(builders.MeshService().WithName("present").WithLabels(map[string]string{"empty": ""}).Build())
+		ref := common_api.TargetRef{Kind: common_api.MeshService, Labels: pointer.To(map[string]string{"empty": ""})}
+
+		// when
+		resolved := resolve.TargetRef(ref, nil, resources)
+
+		// then
+		Expect(resolved).To(HaveLen(1))
+		Expect(resolved[0].Resource.GetMeta().GetName()).To(Equal("present"))
+	})
+
 	It("should not resolve MeshService targetRef when there is no MeshService", func() {
 		policyMeta := &test_model.ResourceMeta{
 			Name: "policy-1",
