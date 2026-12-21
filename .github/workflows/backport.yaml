@@ -132,7 +132,7 @@ jobs:
       PR_LABELS: ${{ needs.pr-info.outputs.pr_labels }}
       USE_APP_TOKEN: ${{ secrets.APP_ID != '' }}
     steps:
-      - uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+      - uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           append: true
           message: backporting to ${{ matrix.branch }} with [action](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
