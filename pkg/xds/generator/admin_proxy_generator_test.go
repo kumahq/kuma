@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	envoy_core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -193,6 +194,57 @@ var _ = Describe("AdminProxyGenerator", func() {
 			readinessPort: 0,
 		}),
 	)
+
+	It("should generate admin resources for many proxies concurrently", func() {
+		// given
+		dataplane := core_mesh.NewDataplaneResource()
+		bytes, err := os.ReadFile(filepath.Join("testdata", "admin", "01.dataplane.input.yaml"))
+		Expect(err).ToNot(HaveOccurred())
+		parseResource(bytes, dataplane)
+		ctx := xds_context.Context{
+			Mesh: xds_context.MeshContext{
+				Resource: &core_mesh.MeshResource{
+					Meta: &test_model.ResourceMeta{Name: "default"},
+					Spec: &mesh_proto.Mesh{},
+				},
+			},
+		}
+		newProxy := func() *xds.Proxy {
+			return &xds.Proxy{
+				Id: *xds.BuildProxyId("default", "test-admin-dpp"),
+				Metadata: &xds.DataplaneMetadata{
+					AdminPort:     9901,
+					ReadinessPort: 9902,
+				},
+				EnvoyAdminMTLSCerts: xds.ServerSideMTLSCerts{
+					CaPEM: []byte("caPEM"),
+					ServerPair: tls.KeyPair{
+						CertPEM: []byte("certPEM"),
+						KeyPEM:  []byte("keyPEM"),
+					},
+				},
+				Dataplane:  dataplane,
+				APIVersion: envoy_common.APIV3,
+			}
+		}
+
+		// when
+		var wg sync.WaitGroup
+		errs := make(chan error, 10)
+		for range 10 {
+			wg.Go(func() {
+				_, err := generator.Generate(context.Background(), nil, ctx, newProxy())
+				errs <- err
+			})
+		}
+		wg.Wait()
+		close(errs)
+
+		// then
+		for err := range errs {
+			Expect(err).ToNot(HaveOccurred())
+		}
+	})
 
 	Describe("identity readiness", func() {
 		newProxy := func() *xds.Proxy {

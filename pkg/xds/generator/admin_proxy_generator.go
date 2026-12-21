@@ -27,24 +27,6 @@ import (
 	"github.com/kumahq/kuma/v3/pkg/xds/generator/system_names"
 )
 
-var staticEndpointPaths = []*envoy_common.StaticEndpointPath{
-	{
-		Path:        "/ready",
-		RewritePath: "/ready",
-	},
-}
-
-var staticTlsEndpointPaths = []*envoy_common.StaticEndpointPath{
-	{
-		Path:        "/ready",
-		RewritePath: "/ready",
-	},
-	{
-		Path:        "/",
-		RewritePath: "/",
-	},
-}
-
 // AdminProxyGenerator generates resources to expose some endpoints of Admin API on public interface.
 // By default, Admin API is exposed only on loopback interface because of security reasons.
 type AdminProxyGenerator struct{}
@@ -117,16 +99,19 @@ func (g AdminProxyGenerator) Generate(ctx context.Context, _ *core_xds.ResourceS
 		return nil, err
 	}
 
-	for _, se := range staticEndpointPaths {
-		se.ClusterName = dppReadinessClusterName
+	readinessEndpointPath := &envoy_common.StaticEndpointPath{
+		Path:        "/ready",
+		ClusterName: dppReadinessClusterName,
+		RewritePath: "/ready",
 	}
-	for _, se := range staticTlsEndpointPaths {
-		switch se.Path {
-		case "/ready":
-			se.ClusterName = dppReadinessClusterName
-		default:
-			se.ClusterName = envoyAdminClusterName
-		}
+	staticEndpointPaths := []*envoy_common.StaticEndpointPath{readinessEndpointPath}
+	staticTlsEndpointPaths := []*envoy_common.StaticEndpointPath{
+		readinessEndpointPath,
+		{
+			Path:        "/",
+			ClusterName: envoyAdminClusterName,
+			RewritePath: "/",
+		},
 	}
 
 	// We bind admin to 127.0.0.1 by default, creating another listener with same address and port will result in error.
