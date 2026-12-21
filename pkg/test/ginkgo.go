@@ -62,6 +62,9 @@ func runSpecs(t *testing.T, description string) {
 	ginkgo.RunSpecs(t, description)
 }
 
+// `ginkgo unfocus` rewrites direct ginkgo.FEntry calls, which would drop the F-prefix focus below.
+var focusedEntry = ginkgo.FEntry
+
 // EntriesForFolder returns all files in the folder as gingko table entries for files *.input.yaml this makes it easier to add test by only adding input and golden files
 // if you prefix the file with a `F` we'll focus this specific test
 func EntriesForFolder(folder string, pathPrefix ...string) []ginkgo.TableEntry {
@@ -77,7 +80,7 @@ func EntriesForFolder(folder string, pathPrefix ...string) []ginkgo.TableEntry {
 			input := path.Join(testDir, f.Name())
 			switch {
 			case strings.HasPrefix(f.Name(), "F"):
-				entries = append(entries, ginkgo.FEntry(input, input))
+				entries = append(entries, focusedEntry(input, input))
 			case strings.HasPrefix(f.Name(), "P"):
 				entries = append(entries, ginkgo.PEntry(input, input))
 			default:
@@ -102,7 +105,7 @@ func EntriesAsFolder(folder string) []ginkgo.TableEntry {
 			input := path.Join(testDir, f.Name())
 			switch {
 			case strings.HasPrefix(f.Name(), "F"):
-				entries = append(entries, ginkgo.FEntry(input, input))
+				entries = append(entries, focusedEntry(input, input))
 			case strings.HasPrefix(f.Name(), "P"):
 				entries = append(entries, ginkgo.PEntry(input, input))
 			default:
