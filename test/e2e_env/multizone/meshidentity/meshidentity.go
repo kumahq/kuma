@@ -24,6 +24,7 @@ import (
 func Identity() {
 	namespace := "meshidentity"
 	meshName := "meshidentity"
+	const identityName = "meshidentity-identity"
 
 	zoneIngress := func() InstallFunc {
 		return zoneproxy.Install(
@@ -127,7 +128,7 @@ spec:
 	})
 
 	getMeshTrust := func(hashValues ...string) (*meshtrust_api.MeshTrust, error) {
-		trust, err := multizone.Global.GetKumactlOptions().RunKumactlAndGetOutput("get", "meshtrust", "-m", meshName, hash.HashedName(meshName, hash.HashedName(meshName, "identity"), hashValues...), "-ojson")
+		trust, err := multizone.Global.GetKumactlOptions().RunKumactlAndGetOutput("get", "meshtrust", "-m", meshName, hash.HashedName(meshName, hash.HashedName(meshName, identityName), hashValues...), "-ojson")
 		if err != nil {
 			return nil, err
 		}
@@ -200,30 +201,10 @@ spec:
 		expectTraffic(multizone.UniZone1, "test-server.svc.mesh.local", "uni-test-server-zone-4")
 
 		// when
-		yaml := fmt.Sprintf(`
-type: MeshIdentity
-name: identity
-mesh: %s
-spec:
-  selector:
-    dataplane:
-      matchLabels: {}
-  spiffeID:
-    trustDomain: "{{ .Mesh }}.{{ .Zone }}.mesh.local"
-  provider:
-    type: Bundled
-    bundled:
-      meshTrustCreation: Enabled
-      insecureAllowSelfSigned: true
-      certificateParameters:
-        expiry: 24h
-      autogenerate:
-        enabled: true
-`, meshName)
 		Expect(NewClusterSetup().
-			Install(YamlUniversal(yaml)).
+			Install(MeshIdentityBundled(meshName, identityName)).
 			Setup(multizone.Global)).To(Succeed())
-		hashedName := hash.HashedName(meshName, "identity")
+		hashedName := hash.HashedName(meshName, identityName)
 		Expect(WaitForResource(meshidentity_api.MeshIdentityResourceTypeDescriptor, model.ResourceKey{Mesh: meshName, Name: fmt.Sprintf("%s.%s", hashedName, Config.KumaNamespace)}, multizone.KubeZone1, multizone.KubeZone2)).To(Succeed())
 
 		// then
