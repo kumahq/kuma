@@ -60,14 +60,14 @@ var _ = Describe("Dataplane Callbacks", func() {
 		Expect(countingCallbacks.OnProxyConnectedCounter).To(Equal(0))
 
 		// when OnStreamRequest is sent
-		err = callbacks.OnStreamDeltaRequest(1, &req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), 1, &req)
 		Expect(err).ToNot(HaveOccurred())
 
 		// then only OnProxyConnected should be called
 		Expect(countingCallbacks.OnProxyConnectedCounter).To(Equal(1))
 
 		// when next OnStreamRequest on the same stream is sent
-		err = callbacks.OnStreamDeltaRequest(1, &req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), 1, &req)
 		Expect(err).ToNot(HaveOccurred())
 
 		// then OnProxyReconnected is not called again, they should be only called on the first DiscoveryRequest
@@ -76,7 +76,7 @@ var _ = Describe("Dataplane Callbacks", func() {
 		// when next stream for given data plane proxy is connected
 		err = callbacks.OnDeltaStreamOpen(context.Background(), 2, "")
 		Expect(err).ToNot(HaveOccurred())
-		err = callbacks.OnStreamDeltaRequest(2, &req)
+		err = callbacks.OnStreamDeltaRequest(context.Background(), 2, &req)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("already an active stream"))
 
@@ -84,13 +84,13 @@ var _ = Describe("Dataplane Callbacks", func() {
 		Expect(countingCallbacks.OnProxyConnectedCounter).To(Equal(1))
 
 		// when first stream is closed
-		callbacks.OnDeltaStreamClosed(1, node)
+		callbacks.OnDeltaStreamClosed(context.Background(), 1, node)
 
 		// then OnProxyDisconnected should be called
 		Expect(countingCallbacks.OnProxyDisconnectedCounter).To(Equal(1))
 
 		// when last stream is closed
-		callbacks.OnDeltaStreamClosed(2, node)
+		callbacks.OnDeltaStreamClosed(context.Background(), 2, node)
 
 		// then OnProxyDisconnected should not be called twice
 		Expect(countingCallbacks.OnProxyDisconnectedCounter).To(Equal(1))

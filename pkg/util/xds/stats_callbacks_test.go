@@ -91,7 +91,7 @@ var _ = Describe("Stats callbacks", func() {
 			req := &envoy_discovery.DeltaDiscoveryRequest{
 				TypeUrl: resource.RouteType,
 			}
-			err := adaptedCallbacks.OnStreamDeltaRequest(streamId, req)
+			err := adaptedCallbacks.OnStreamDeltaRequest(context.Background(), streamId, req)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())
@@ -107,7 +107,7 @@ var _ = Describe("Stats callbacks", func() {
 				},
 				ResponseNonce: "1",
 			}
-			err := adaptedCallbacks.OnStreamDeltaRequest(streamId, req)
+			err := adaptedCallbacks.OnStreamDeltaRequest(context.Background(), streamId, req)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())
@@ -124,7 +124,7 @@ var _ = Describe("Stats callbacks", func() {
 				ResponseNonce: "1",
 				ErrorDetail:   &status.Status{},
 			}
-			err := adaptedCallbacks.OnStreamDeltaRequest(streamId, req)
+			err := adaptedCallbacks.OnStreamDeltaRequest(context.Background(), streamId, req)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())
@@ -147,7 +147,7 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 			}
 
 			// when
-			err := adaptedCallbacks.OnStreamDeltaRequest(streamId, req)
+			err := adaptedCallbacks.OnStreamDeltaRequest(context.Background(), streamId, req)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())
@@ -169,13 +169,13 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 				TypeUrl:           resource.RouteType,
 				SystemVersionInfo: "123",
 			}
-			adaptedCallbacks.OnStreamDeltaResponse(streamId, req, resp)
+			adaptedCallbacks.OnStreamDeltaResponse(context.Background(), streamId, req, resp)
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_client_versions", "client_version", "1.0.0").GetGauge().GetValue()).To(Equal(1.0))
 
 			// when
-			adaptedCallbacks.OnDeltaStreamClosed(streamId, node)
+			adaptedCallbacks.OnDeltaStreamClosed(context.Background(), streamId, node)
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_client_versions", "version", "1.0.0").GetGauge().GetValue()).To(Equal(0.0))
@@ -187,7 +187,7 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 				TypeUrl:           resource.RouteType,
 				SystemVersionInfo: "123",
 			}
-			adaptedCallbacks.OnStreamDeltaResponse(streamId, nil, resp)
+			adaptedCallbacks.OnStreamDeltaResponse(context.Background(), streamId, nil, resp)
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_responses_sent", "type_url", resource.RouteType).GetCounter().GetValue()).To(Equal(1.0))
@@ -199,7 +199,7 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 				TypeUrl:           resource.RouteType,
 				SystemVersionInfo: "123",
 			}
-			adaptedCallbacks.OnStreamDeltaResponse(streamId, nil, resp)
+			adaptedCallbacks.OnStreamDeltaResponse(context.Background(), streamId, nil, resp)
 
 			// then
 			histogram := test_metrics.FindMetric(metrics, "delta_xds_responses_sent_bytes", "type_url", resource.RouteType).GetHistogram()
@@ -218,9 +218,9 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 			}
 
 			// when
-			adaptedCallbacks.OnStreamDeltaResponse(streamId, req, resp)
+			adaptedCallbacks.OnStreamDeltaResponse(context.Background(), streamId, req, resp)
 			currentTime = currentTime.Add(2 * time.Second)
-			adaptedCallbacks.OnDeltaStreamClosed(streamId, &corev3.Node{})
+			adaptedCallbacks.OnDeltaStreamClosed(context.Background(), streamId, &corev3.Node{})
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_stream_likely_window_depletion_total", "type_url", resource.ClusterType).GetCounter().GetValue()).To(Equal(1.0))
@@ -237,9 +237,9 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 			}
 
 			// when
-			adaptedCallbacks.OnStreamDeltaResponse(streamId, req, resp)
+			adaptedCallbacks.OnStreamDeltaResponse(context.Background(), streamId, req, resp)
 			currentTime = currentTime.Add(time.Second)
-			adaptedCallbacks.OnDeltaStreamClosed(streamId, &corev3.Node{})
+			adaptedCallbacks.OnDeltaStreamClosed(context.Background(), streamId, &corev3.Node{})
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_stream_likely_window_depletion_total", "type_url", resource.ClusterType)).To(BeNil())
@@ -256,9 +256,9 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 			}
 
 			// when
-			adaptedCallbacks.OnStreamDeltaResponse(streamId, req, resp)
+			adaptedCallbacks.OnStreamDeltaResponse(context.Background(), streamId, req, resp)
 			currentTime = currentTime.Add(time.Minute)
-			adaptedCallbacks.OnDeltaStreamClosed(streamId, &corev3.Node{})
+			adaptedCallbacks.OnDeltaStreamClosed(context.Background(), streamId, &corev3.Node{})
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_stream_likely_window_depletion_total", "type_url", resource.ClusterType)).To(BeNil())
@@ -266,7 +266,7 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 
 		It("should not flag delta stream closure when no response was sent", func() {
 			// when
-			adaptedCallbacks.OnDeltaStreamClosed(streamId, &corev3.Node{})
+			adaptedCallbacks.OnDeltaStreamClosed(context.Background(), streamId, &corev3.Node{})
 
 			// then
 			Expect(test_metrics.FindMetric(metrics, "delta_xds_stream_likely_window_depletion_total", "type_url", resource.ClusterType)).To(BeNil())
@@ -287,7 +287,7 @@ resource already exists: type="Secret" name="global-and-zone-secret" mesh="sync"
 				ResponseNonce: "1",
 				ErrorDetail:   &status.Status{},
 			}
-			err := adaptedCallbacks.OnStreamDeltaRequest(streamId, req)
+			err := adaptedCallbacks.OnStreamDeltaRequest(context.Background(), streamId, req)
 
 			// then
 			Expect(err).ToNot(HaveOccurred())

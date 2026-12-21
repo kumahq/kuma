@@ -33,11 +33,11 @@ func (a *adapterCallbacks) OnStreamOpen(ctx context.Context, streamID int64, typ
 	return a.callbacks.OnStreamOpen(ctx, streamID, typeURL)
 }
 
-func (a *adapterCallbacks) OnStreamClosed(streamID int64, _ *envoy_core.Node) {
+func (a *adapterCallbacks) OnStreamClosed(_ context.Context, streamID int64, _ *envoy_core.Node) {
 	a.callbacks.OnStreamClosed(streamID)
 }
 
-func (a *adapterCallbacks) OnStreamRequest(streamID int64, request *envoy_sd.DiscoveryRequest) error {
+func (a *adapterCallbacks) OnStreamRequest(_ context.Context, streamID int64, request *envoy_sd.DiscoveryRequest) error {
 	return a.callbacks.OnStreamRequest(streamID, &discoveryRequest{request})
 }
 
@@ -65,15 +65,15 @@ func (a *adapterDeltaCallbacks) OnDeltaStreamOpen(ctx context.Context, streamID 
 	return a.callbacks.OnDeltaStreamOpen(ctx, streamID, typeURL)
 }
 
-func (a *adapterDeltaCallbacks) OnDeltaStreamClosed(streamID int64, _ *envoy_core.Node) {
+func (a *adapterDeltaCallbacks) OnDeltaStreamClosed(_ context.Context, streamID int64, _ *envoy_core.Node) {
 	a.callbacks.OnDeltaStreamClosed(streamID)
 }
 
-func (a *adapterDeltaCallbacks) OnStreamDeltaRequest(streamID int64, request *envoy_sd.DeltaDiscoveryRequest) error {
+func (a *adapterDeltaCallbacks) OnStreamDeltaRequest(_ context.Context, streamID int64, request *envoy_sd.DeltaDiscoveryRequest) error {
 	return a.callbacks.OnStreamDeltaRequest(streamID, &deltaDiscoveryRequest{request})
 }
 
-func (a *adapterDeltaCallbacks) OnStreamDeltaResponse(streamID int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
+func (a *adapterDeltaCallbacks) OnStreamDeltaResponse(_ context.Context, streamID int64, request *envoy_sd.DeltaDiscoveryRequest, response *envoy_sd.DeltaDiscoveryResponse) {
 	a.callbacks.OnStreamDeltaResponse(streamID, &deltaDiscoveryRequest{request}, &deltaDiscoveryResponse{response})
 }
 
@@ -103,11 +103,11 @@ func (a *adapterMultiCallbacks) OnStreamOpen(ctx context.Context, streamID int64
 	return a.callbacks.OnStreamOpen(ctx, streamID, typeURL)
 }
 
-func (a *adapterMultiCallbacks) OnStreamClosed(streamID int64, _ *envoy_core.Node) {
+func (a *adapterMultiCallbacks) OnStreamClosed(_ context.Context, streamID int64, _ *envoy_core.Node) {
 	a.callbacks.OnStreamClosed(streamID)
 }
 
-func (a *adapterMultiCallbacks) OnStreamRequest(streamID int64, request *envoy_sd.DiscoveryRequest) error {
+func (a *adapterMultiCallbacks) OnStreamRequest(_ context.Context, streamID int64, request *envoy_sd.DiscoveryRequest) error {
 	return a.callbacks.OnStreamRequest(streamID, &discoveryRequest{request})
 }
 
