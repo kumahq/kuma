@@ -9,8 +9,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	kube_meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/cert"
 
+	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
 	config_core "github.com/kumahq/kuma/v3/pkg/config/core"
 	core_mesh "github.com/kumahq/kuma/v3/pkg/core/resources/apis/mesh"
@@ -51,7 +53,7 @@ func (s *staticSnapshotReconciler) Clear(proxyId *core_xds.ProxyId) error {
 }
 
 type staticIdentityProvider struct {
-	_ *core_xds.Proxy
+	created int
 }
 
 func (s *staticIdentityProvider) Validate(_ context.Context, _ *meshidentity_api.MeshIdentityResource) error {
@@ -63,6 +65,7 @@ func (s *staticIdentityProvider) Initialize(_ context.Context, _ *meshidentity_a
 }
 
 func (s *staticIdentityProvider) CreateIdentity(_ context.Context, _ *meshidentity_api.MeshIdentityResource, _ *core_xds.Proxy) (*core_xds.WorkloadIdentity, error) {
+	s.created++
 	return nil, nil
 }
 
@@ -80,6 +83,7 @@ var _ = Describe("Dataplane Watchdog", func() {
 	var snapshotReconciler *staticSnapshotReconciler
 	var deps sync.DataplaneWatchdogDependencies
 	var xdsMetrics *xds_metrics.Metrics
+	var identityProvider *staticIdentityProvider
 
 	BeforeEach(func() {
 		snapshotReconciler = &staticSnapshotReconciler{}
@@ -101,8 +105,9 @@ var _ = Describe("Dataplane Watchdog", func() {
 		eventBus, err := events.NewEventBus(10, newMetrics)
 		Expect(err).ToNot(HaveOccurred())
 
+		identityProvider = &staticIdentityProvider{}
 		plugins := map[string]providers.IdentityProvider{
-			"static": &staticIdentityProvider{},
+			"static": identityProvider,
 		}
 
 		deps = sync.DataplaneWatchdogDependencies{
@@ -277,6 +282,48 @@ var _ = Describe("Dataplane Watchdog", func() {
 			// then
 			Expect(err).ToNot(HaveOccurred())
 			Expect(snapshotReconciler.proxy.WorkloadIdentityRequired).To(BeFalse())
+		})
+	})
+
+	// The SPIFFE ID is rendered from Dataplane labels, so a label change has to
+	// reissue the workload identity even though the MeshIdentity didn't change.
+	Context("workload identity reissue", func() {
+		It("should reissue the identity when a label in the SPIFFE ID changes", func() {
+			// given an initialized MeshIdentity templating /workload/{{ .Workload }}
+			Expect(samples.MeshDefaultBuilder().Create(resManager)).To(Succeed())
+			Expect(samples.DataplaneBackendBuilder().Create(resManager)).To(Succeed())
+			identity := builders.MeshIdentity().Build()
+			identity.Spec.Provider = &meshidentity_api.Provider{Type: "static"}
+			trustDomain := "default.zone-1.mesh.local"
+			identity.Status = &meshidentity_api.MeshIdentityStatus{
+				Conditions: []common_api.Condition{{
+					Type:   meshidentity_api.ReadyConditionType,
+					Status: kube_meta.ConditionTrue,
+					Reason: "Ready",
+				}},
+				TrustDomain: &trustDomain,
+			}
+			Expect(resManager.Create(context.Background(), identity, core_store.CreateBy(core_model.MetaToResourceKey(identity.GetMeta())))).To(Succeed())
+			resKey := core_model.MetaToResourceKey(samples.DataplaneBackend().GetMeta())
+			deps.Environment = config_core.UniversalEnvironment
+			ctx := xds_auth.ContextWithBinding(context.Background(), xds_auth.Binding{Unauthenticated: true})
+			watchdog := sync.NewDataplaneWatchdog(deps, &core_xds.DataplaneMetadata{ProxyType: mesh_proto.DataplaneProxyType}, resKey)
+			_, err := watchdog.Sync(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(identityProvider.created).To(Equal(1))
+
+			// when the workload label changes
+			dp := core_mesh.NewDataplaneResource()
+			Expect(resManager.Get(ctx, dp, core_store.GetBy(resKey))).To(Succeed())
+			labels := maps.Clone(dp.GetMeta().GetLabels())
+			labels[metadata.KumaWorkload] = "frontend"
+			Expect(resManager.Update(ctx, dp, core_store.UpdateWithLabels(labels))).To(Succeed())
+			time.Sleep(cacheExpirationTime)
+			_, err = watchdog.Sync(ctx)
+
+			// then the identity is issued again for the new SPIFFE ID
+			Expect(err).ToNot(HaveOccurred())
+			Expect(identityProvider.created).To(Equal(2))
 		})
 	})
 })
