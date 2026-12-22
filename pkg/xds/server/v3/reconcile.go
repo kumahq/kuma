@@ -7,6 +7,7 @@ import (
 	"hash"
 
 	"github.com/cespare/xxhash/v2"
+	envoy_cluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	envoy_core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoy_types "github.com/envoyproxy/go-control-plane/pkg/cache/types"
 	envoy_cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
@@ -17,6 +18,7 @@ import (
 	model "github.com/kumahq/kuma/v3/pkg/core/xds"
 	"github.com/kumahq/kuma/v3/pkg/util/maps"
 	util_xds "github.com/kumahq/kuma/v3/pkg/util/xds"
+	"github.com/kumahq/kuma/v3/pkg/xds/cache/cla"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator"
 	xds_hooks "github.com/kumahq/kuma/v3/pkg/xds/hooks"
@@ -228,9 +230,12 @@ func resourcesVersion(items map[string]envoy_types.ResourceWithTTL) (string, map
 	h := xxhash.New()
 	for _, key := range maps.SortedKeys(items) {
 		writeHashField(h, []byte(key))
-		b, err := envoy_cache.MarshalResource(items[key].Resource)
-		if err != nil {
-			return "", nil, err
+		b, ok := cla.Marshaled(items[key].Resource)
+		if !ok {
+			var err error
+			if b, err = envoy_cache.MarshalResource(items[key].Resource); err != nil {
+				return "", nil, err
+			}
 		}
 		marshaled[key] = b
 		writeHashField(h, b)
@@ -257,15 +262,32 @@ func constructVersionMap(s *envoy_cache.Snapshot, marshaled []map[string]envoy_t
 					return err
 				}
 			}
-			version := envoy_cache.HashResource(b)
-			if i == int(envoy_types.Endpoint) && s.Resources[envoy_types.Cluster].Version != "" {
-				version = mixVersions(version, s.Resources[envoy_types.Cluster].Version)
-			}
-			s.VersionMap[typeURL][envoy_cache.GetResourceName(resource.Resource)] = version
+			s.VersionMap[typeURL][envoy_cache.GetResourceName(resource.Resource)] = envoy_cache.HashResource(b)
+		}
+	}
+
+	// Mix in only the owning cluster's hash: a changed cluster must get its CLA
+	// re-sent to finish warming, while CLAs of unchanged clusters stay put.
+	clusterVersions := s.VersionMap[resourceTypeURL(int(envoy_types.Cluster))]
+	endpointVersions := s.VersionMap[resourceTypeURL(int(envoy_types.Endpoint))]
+	for name, resource := range s.Resources[envoy_types.Cluster].Items {
+		c, ok := resource.Resource.(*envoy_cluster.Cluster)
+		if !ok {
+			continue
+		}
+		if endpointVersion, ok := endpointVersions[edsResourceName(c)]; ok {
+			endpointVersions[edsResourceName(c)] = mixVersions(endpointVersion, clusterVersions[name])
 		}
 	}
 
 	return nil
+}
+
+func edsResourceName(c *envoy_cluster.Cluster) string {
+	if serviceName := c.GetEdsClusterConfig().GetServiceName(); serviceName != "" {
+		return serviceName
+	}
+	return c.GetName()
 }
 
 // resourceTypeURL maps a snapshot resource index to its type URL, returning ""

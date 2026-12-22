@@ -358,6 +358,88 @@ var _ = Describe("Reconcile", func() {
 			Expect(cached.GetVersionMap(resource.EndpointType)["cluster"]).To(Equal(endpointDeltaV1))
 		})
 
+		It("should re-push EDS only for clusters that changed", func() {
+			makeCluster := func(name, altStatName string) *envoy_cluster.Cluster {
+				return &envoy_cluster.Cluster{
+					Name:                 name,
+					AltStatName:          altStatName,
+					ClusterDiscoveryType: &envoy_cluster.Cluster_Type{Type: envoy_cluster.Cluster_EDS},
+					EdsClusterConfig: &envoy_cluster.Cluster_EdsClusterConfig{
+						EdsConfig: &envoy_core.ConfigSource{
+							ResourceApiVersion: envoy_core.ApiVersion_V3,
+							ConfigSourceSpecifier: &envoy_core.ConfigSource_Ads{
+								Ads: &envoy_core.AggregatedConfigSource{},
+							},
+						},
+					},
+				}
+			}
+			makeSnap := func(clusters ...*envoy_cluster.Cluster) envoy_cache.Snapshot {
+				snap := envoy_cache.Snapshot{}
+				snap.Resources[envoy_types.Cluster] = envoy_cache.Resources{Items: map[string]envoy_types.ResourceWithTTL{}}
+				snap.Resources[envoy_types.Endpoint] = envoy_cache.Resources{Items: map[string]envoy_types.ResourceWithTTL{}}
+				for _, c := range clusters {
+					snap.Resources[envoy_types.Cluster].Items[c.Name] = envoy_types.ResourceWithTTL{Resource: c}
+					snap.Resources[envoy_types.Endpoint].Items[c.Name] = envoy_types.ResourceWithTTL{
+						Resource: &envoy_endpoint.ClusterLoadAssignment{ClusterName: c.Name},
+					}
+				}
+				return snap
+			}
+
+			snapshots := make(chan envoy_cache.Snapshot, 3)
+			snapshots <- makeSnap(makeCluster("a", ""), makeCluster("b", ""))
+			snapshots <- makeSnap(makeCluster("a", ""), makeCluster("b", ""), makeCluster("c", ""))
+			snapshots <- makeSnap(makeCluster("a", "changed"), makeCluster("b", ""), makeCluster("c", ""))
+
+			metrics, err := core_metrics.NewMetrics("Zone")
+			Expect(err).ToNot(HaveOccurred())
+			statsCallbacks, err := util_xds.NewStatsCallbacks(metrics, "xds", util_xds.NoopVersionExtractor)
+			Expect(err).ToNot(HaveOccurred())
+
+			r := &reconciler{
+				generator: snapshotGeneratorFunc(func(_ context.Context, ctx xds_context.Context, proxy *xds_model.Proxy) (*envoy_cache.Snapshot, error) {
+					snap := <-snapshots
+					return &snap, nil
+				}),
+				cacher:         &simpleSnapshotCacher{xdsContext.Hasher(), xdsContext.Cache()},
+				statsCallbacks: statsCallbacks,
+			}
+			proxy := &xds_model.Proxy{
+				Id: *xds_model.BuildProxyId("demo", "eds-per-cluster"),
+				Dataplane: &core_mesh.DataplaneResource{
+					Meta: &test_model.ResourceMeta{Mesh: "demo", Name: "eds-per-cluster"},
+					Spec: &mesh_proto.Dataplane{},
+				},
+			}
+			endpointVersions := func() map[string]string {
+				cached, err := xdsContext.Cache().GetSnapshot("demo.eds-per-cluster")
+				Expect(err).ToNot(HaveOccurred())
+				return cached.GetVersionMap(resource.EndpointType)
+			}
+
+			By("initial clusters a and b")
+			_, err = r.Reconcile(context.Background(), xds_context.Context{}, proxy)
+			Expect(err).ToNot(HaveOccurred())
+			v1 := endpointVersions()
+
+			By("adding cluster c keeps a and b endpoint versions")
+			_, err = r.Reconcile(context.Background(), xds_context.Context{}, proxy)
+			Expect(err).ToNot(HaveOccurred())
+			v2 := endpointVersions()
+			Expect(v2["a"]).To(Equal(v1["a"]))
+			Expect(v2["b"]).To(Equal(v1["b"]))
+			Expect(v2["c"]).ToNot(BeEmpty())
+
+			By("changing cluster a changes only its endpoint version")
+			_, err = r.Reconcile(context.Background(), xds_context.Context{}, proxy)
+			Expect(err).ToNot(HaveOccurred())
+			v3 := endpointVersions()
+			Expect(v3["a"]).ToNot(Equal(v2["a"]))
+			Expect(v3["b"]).To(Equal(v2["b"]))
+			Expect(v3["c"]).To(Equal(v2["c"]))
+		})
+
 		It("should leave empty resource types unversioned", func() {
 			// Only Secret is populated; all other types are empty.
 			// Secret has no cross-reference requirements so the snapshot is consistent.

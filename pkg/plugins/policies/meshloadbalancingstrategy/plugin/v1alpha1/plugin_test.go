@@ -4,11 +4,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	envoy_endpoint "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoy_resource "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	mesh_proto "github.com/kumahq/kuma/v3/api/mesh/v1alpha1"
@@ -1269,6 +1271,85 @@ var _ = Describe("MeshLoadBalancingStrategy", func() {
 		// only claConfigurer writes the overprovisioning factor, so this proves
 		// locality awareness ran rather than the endpoints merely surviving
 		Expect(cla.Policy.GetOverprovisioningFactor().GetValue()).To(Equal(uint32(200)))
+	})
+
+	Describe("CLA shared through the CLA cache", func() {
+		// meshroute.GenerateEndpoints puts the same cached CLA pointer into the
+		// resource set of every proxy in the mesh.
+		sharedCLA := func() *envoy_endpoint.ClusterLoadAssignment {
+			return endpoints.CreateClusterLoadAssignment("backend", []core_xds.Endpoint{
+				createEndpointWithLabels("192.168.1.1", map[string]string{"k8s.io/node": "node1"}),
+				createEndpointWithLabels("192.168.1.2", map[string]string{"k8s.io/node": "node2"}),
+				createEndpointWith("zone-2", "192.168.1.3", map[string]string{}),
+			})
+		}
+		proxyOnNode := func(node string) *core_xds.Proxy {
+			return xds_builders.Proxy().
+				WithZone("zone-1").
+				WithDataplane(builders.Dataplane().WithLabels(map[string]string{"k8s.io/node": node})).
+				WithPolicies(xds_builders.MatchedPolicies().WithToPolicy(api.MeshLoadBalancingStrategyType, core_rules.ToRules{
+					ResourceRules: outbound.ResourceRules{
+						backendKRI: {Conf: []any{api.Conf{
+							LocalityAwareness: &api.LocalityAwareness{
+								LocalZone: &api.LocalZone{
+									AffinityTags: &[]api.AffinityTag{{Key: "k8s.io/node", Weight: pointer.To[uint32](9000)}},
+								},
+							},
+						}}},
+					},
+				})).
+				Build()
+		}
+		resourcesWith := func(cla *envoy_endpoint.ClusterLoadAssignment) *core_xds.ResourceSet {
+			rs := core_xds.NewResourceSet()
+			rs.Add(&core_xds.Resource{
+				Name:           "backend",
+				Origin:         metadata.OriginOutbound,
+				ResourceOrigin: backendKRI,
+				Resource:       cla,
+			})
+			return rs
+		}
+		claOf := func(rs *core_xds.ResourceSet) *envoy_endpoint.ClusterLoadAssignment {
+			return rs.ListOf(envoy_resource.EndpointType)[0].Resource.(*envoy_endpoint.ClusterLoadAssignment)
+		}
+		ctx := func() xds_context.Context {
+			return *xds_builders.Context().WithMeshBuilder(samples.MeshDefaultBuilder()).Build()
+		}
+
+		It("does not modify the shared CLA or leak one proxy's affinity into another", func() {
+			cla := sharedCLA()
+			untouched := proto.Clone(cla)
+			p := plugin.NewPlugin().(core_plugins.PolicyPlugin)
+
+			rsNode1 := resourcesWith(cla)
+			Expect(p.Apply(rsNode1, ctx(), proxyOnNode("node1"))).To(Succeed())
+			node1Result := proto.Clone(claOf(rsNode1))
+
+			rsNode2 := resourcesWith(cla)
+			Expect(p.Apply(rsNode2, ctx(), proxyOnNode("node2"))).To(Succeed())
+
+			Expect(cla).To(matchers.MatchProto(untouched))
+			Expect(claOf(rsNode1)).To(matchers.MatchProto(node1Result))
+			Expect(claOf(rsNode2)).ToNot(matchers.MatchProto(node1Result))
+		})
+
+		It("is safe to apply concurrently for many proxies", func() {
+			cla := sharedCLA()
+			var wg sync.WaitGroup
+			for _, node := range []string{"node1", "node2", "node1", "node2"} {
+				wg.Add(1)
+				go func() {
+					defer GinkgoRecover()
+					defer wg.Done()
+					rs := resourcesWith(cla)
+					Expect(plugin.NewPlugin().(core_plugins.PolicyPlugin).Apply(rs, ctx(), proxyOnNode(node))).To(Succeed())
+					_, err := proto.Marshal(claOf(rs))
+					Expect(err).ToNot(HaveOccurred())
+				}()
+			}
+			wg.Wait()
+		})
 	})
 })
 

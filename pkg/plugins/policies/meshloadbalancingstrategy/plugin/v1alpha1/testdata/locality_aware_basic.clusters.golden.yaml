@@ -32,10 +32,6 @@ resources:
                 k8s.io/node: node1
                 kuma.io/protocol: http
                 kuma.io/zone: zone-1
-              envoy.transport_socket_match:
-                k8s.io/node: node1
-                kuma.io/protocol: http
-                kuma.io/zone: zone-1
         - endpoint:
             address:
               socketAddress:
@@ -44,10 +40,6 @@ resources:
           metadata:
             filterMetadata:
               envoy.lb:
-                k8s.io/node: node2
-                kuma.io/protocol: http
-                kuma.io/zone: zone-1
-              envoy.transport_socket_match:
                 k8s.io/node: node2
                 kuma.io/protocol: http
                 kuma.io/zone: zone-1
@@ -63,9 +55,6 @@ resources:
           metadata:
             filterMetadata:
               envoy.lb:
-                kuma.io/protocol: http
-                kuma.io/zone: zone-2
-              envoy.transport_socket_match:
                 kuma.io/protocol: http
                 kuma.io/zone: zone-2
         locality:

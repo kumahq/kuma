@@ -121,9 +121,6 @@ var _ = Describe("Endpoints", func() {
                         envoy.lb:
                           region: us
                           kuma.io/display-name: backend
-                        envoy.transport_socket_match:
-                          region: us
-                          kuma.io/display-name: backend
                     loadBalancingWeight: 1
                   - endpoint:
                       address:
@@ -133,9 +130,6 @@ var _ = Describe("Endpoints", func() {
                     metadata:
                       filterMetadata:
                         envoy.lb:
-                          region: eu
-                          kuma.io/display-name: backend
-                        envoy.transport_socket_match:
                           region: eu
                           kuma.io/display-name: backend
                     loadBalancingWeight: 2
@@ -172,10 +166,6 @@ var _ = Describe("Endpoints", func() {
                           region: us
                           kuma.io/zone: west
                           kuma.io/display-name: backend
-                        envoy.transport_socket_match:
-                          region: us
-                          kuma.io/zone: west
-                          kuma.io/display-name: backend
                     loadBalancingWeight: 1
                   - endpoint:
                       address:
@@ -185,10 +175,6 @@ var _ = Describe("Endpoints", func() {
                     metadata:
                       filterMetadata:
                         envoy.lb:
-                          region: eu
-                          kuma.io/zone: west
-                          kuma.io/display-name: backend
-                        envoy.transport_socket_match:
                           region: eu
                           kuma.io/zone: west
                           kuma.io/display-name: backend

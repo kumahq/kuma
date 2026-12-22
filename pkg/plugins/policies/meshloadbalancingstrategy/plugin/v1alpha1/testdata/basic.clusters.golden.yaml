@@ -30,9 +30,6 @@ resources:
               envoy.lb:
                 kuma.io/protocol: http
                 kuma.io/zone: zone-1
-              envoy.transport_socket_match:
-                kuma.io/protocol: http
-                kuma.io/zone: zone-1
         locality:
           zone: zone-1
       - lbEndpoints:
@@ -44,9 +41,6 @@ resources:
           metadata:
             filterMetadata:
               envoy.lb:
-                kuma.io/protocol: http
-                kuma.io/zone: zone-2
-              envoy.transport_socket_match:
                 kuma.io/protocol: http
                 kuma.io/zone: zone-2
         locality:
@@ -72,9 +66,6 @@ resources:
               envoy.lb:
                 kuma.io/protocol: http
                 kuma.io/zone: zone-1
-              envoy.transport_socket_match:
-                kuma.io/protocol: http
-                kuma.io/zone: zone-1
         locality:
           zone: zone-1
       - lbEndpoints:
@@ -86,9 +77,6 @@ resources:
           metadata:
             filterMetadata:
               envoy.lb:
-                kuma.io/protocol: http
-                kuma.io/zone: zone-2
-              envoy.transport_socket_match:
                 kuma.io/protocol: http
                 kuma.io/zone: zone-2
         locality:
