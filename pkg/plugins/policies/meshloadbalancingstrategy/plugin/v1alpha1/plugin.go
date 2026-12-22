@@ -7,6 +7,7 @@ import (
 	envoy_endpoint "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	envoy_listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	envoy_route "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
+	"google.golang.org/protobuf/proto"
 	k8s "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	common_api "github.com/kumahq/kuma/v3/api/common/v1alpha1"
@@ -117,11 +118,47 @@ func (p plugin) applyToRealResource(rctx *rules_outbound.ResourceContext[api.Con
 			Configure(If(!isEgress && envoyResource.LoadAssignment != nil, staticCLAConfigurer(conf, affinityLabels, proxy.Zone))).
 			Modify()
 	case *envoy_endpoint.ClusterLoadAssignment:
-		return NewModifier(envoyResource).
-			Configure(claConfigurer(rctx.Conf(), affinityLabels, proxy.Zone)).
-			Modify()
+		// The CLA comes from the CLA cache and is shared by every proxy of the
+		// mesh, so it is copied before a per-proxy change.
+		conf := rctx.Conf()
+		if !changesCLA(conf, envoyResource, proxy.Zone) {
+			return nil
+		}
+		cla := proto.Clone(envoyResource).(*envoy_endpoint.ClusterLoadAssignment)
+		if err := NewModifier(cla).Configure(claConfigurer(conf, affinityLabels, proxy.Zone)).Modify(); err != nil {
+			return err
+		}
+		r.Resource = cla
 	}
 	return nil
+}
+
+func changesCLA(conf api.Conf, cla *envoy_endpoint.ClusterLoadAssignment, localZone string) bool {
+	if hasLocalityGroup(conf) {
+		return true
+	}
+	priority := nonLocalPriority(conf)
+	for _, localityLbEndpoints := range cla.Endpoints {
+		if localityLbEndpoints.Locality != nil && localityLbEndpoints.Locality.Zone != localZone && localityLbEndpoints.Priority != priority {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLocalityGroup(conf api.Conf) bool {
+	return conf.LocalityAwareness != nil && (conf.LocalityAwareness.LocalZone != nil || conf.LocalityAwareness.CrossZone != nil)
+}
+
+func isLocalityAware(conf api.Conf) bool {
+	return conf.LocalityAwareness == nil || !pointer.Deref(conf.LocalityAwareness.Disabled)
+}
+
+func nonLocalPriority(conf api.Conf) uint32 {
+	if isLocalityAware(conf) {
+		return 1
+	}
+	return 0
 }
 
 func staticCLAConfigurer(conf api.Conf, podLabels map[string]string, localZone string) Configurer[envoy_cluster.Cluster] {
@@ -167,11 +204,13 @@ func clusterConfigurer(conf api.Conf) Configurer[envoy_cluster.Cluster] {
 
 func claConfigurer(conf api.Conf, podLabels map[string]string, localZone string) Configurer[envoy_endpoint.ClusterLoadAssignment] {
 	return func(cla *envoy_endpoint.ClusterLoadAssignment) error {
-		atLeastOneLocalityGroup := conf.LocalityAwareness != nil && (conf.LocalityAwareness.LocalZone != nil || conf.LocalityAwareness.CrossZone != nil)
-		isLocalityAware := conf.LocalityAwareness == nil || !pointer.Deref(conf.LocalityAwareness.Disabled)
+		atLeastOneLocalityGroup := hasLocalityGroup(conf)
 		return NewModifier(cla).
-			Configure(bldrs_endpoint.NonLocalPriority(isLocalityAware, localZone)).
-			Configure(If(atLeastOneLocalityGroup, bldrs_endpoint.Endpoints(NewEndpoints(cla.Endpoints, podLabels, pointer.To(conf), localZone)))).
+			Configure(bldrs_endpoint.NonLocalPriority(isLocalityAware(conf), localZone)).
+			Configure(If(atLeastOneLocalityGroup, func(cla *envoy_endpoint.ClusterLoadAssignment) error {
+				// Built lazily: NewEndpoints copies every endpoint and most CLAs have no locality groups.
+				return bldrs_endpoint.Endpoints(NewEndpoints(cla.Endpoints, podLabels, pointer.To(conf), localZone))(cla)
+			})).
 			Configure(If(atLeastOneLocalityGroup, bldrs_endpoint.OverprovisioningFactor(overprovisioningFactor(conf)))).
 			Modify()
 	}
