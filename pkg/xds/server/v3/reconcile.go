@@ -18,6 +18,7 @@ import (
 	model "github.com/kumahq/kuma/v3/pkg/core/xds"
 	"github.com/kumahq/kuma/v3/pkg/util/maps"
 	util_xds "github.com/kumahq/kuma/v3/pkg/util/xds"
+	"github.com/kumahq/kuma/v3/pkg/xds/cache/cla"
 	xds_context "github.com/kumahq/kuma/v3/pkg/xds/context"
 	"github.com/kumahq/kuma/v3/pkg/xds/generator"
 	xds_hooks "github.com/kumahq/kuma/v3/pkg/xds/hooks"
@@ -229,9 +230,12 @@ func resourcesVersion(items map[string]envoy_types.ResourceWithTTL) (string, map
 	h := xxhash.New()
 	for _, key := range maps.SortedKeys(items) {
 		writeHashField(h, []byte(key))
-		b, err := envoy_cache.MarshalResource(items[key].Resource)
-		if err != nil {
-			return "", nil, err
+		b, ok := cla.Marshaled(items[key].Resource)
+		if !ok {
+			var err error
+			if b, err = envoy_cache.MarshalResource(items[key].Resource); err != nil {
+				return "", nil, err
+			}
 		}
 		marshaled[key] = b
 		writeHashField(h, b)

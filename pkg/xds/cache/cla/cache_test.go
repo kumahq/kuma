@@ -4,8 +4,10 @@ import (
 	"context"
 	"time"
 
+	envoy_cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/kumahq/kuma/v3/pkg/core/xds"
 	core_metrics "github.com/kumahq/kuma/v3/pkg/metrics"
@@ -84,5 +86,22 @@ var _ = Describe("ClusterLoadAssignment CachedRetriever", func() {
 		Expect(err).ToNot(HaveOccurred())
 		expectedCla = envoy_endpoints.CreateClusterLoadAssignment("web", endpointMap["web"])
 		Expect(claWeb).To(matchers.MatchProto(expectedCla))
+	})
+
+	It("should keep the wire form of a cached ClusterLoadAssignment", func() {
+		endpointMap := xds.EndpointMap{
+			"backend": []xds.Endpoint{{Target: "192.168.0.1", Port: 1000, Tags: map[string]string{"app": "backend"}}},
+		}
+		cached, err := claCache.GetCLA(context.Background(), "mesh-0", "", plugins_xds.NewClusterBuilder().WithService("backend").Build(), envoy_common.APIV3, endpointMap)
+		Expect(err).ToNot(HaveOccurred())
+
+		b, ok := cla.Marshaled(cached)
+		Expect(ok).To(BeTrue())
+		expected, err := envoy_cache.MarshalResource(cached)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(b).To(Equal(expected))
+
+		_, ok = cla.Marshaled(proto.Clone(cached))
+		Expect(ok).To(BeFalse())
 	})
 })

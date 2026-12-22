@@ -40,7 +40,14 @@ func (c *CachedRetriever) GetCLA(ctx context.Context, meshName, meshHash string,
 	key := sha256.Hash(fmt.Sprintf("%s:%s:%s:%s", apiVersion, meshName, cluster.Hash(), meshHash))
 
 	elt, err := c.cache.GetOrRetrieve(ctx, key, once.RetrieverFunc(func(ctx context.Context, key string) (any, error) {
-		return c.r.GetCLA(ctx, "", "", cluster, apiVersion, endpointMap)
+		cla, err := c.r.GetCLA(ctx, "", "", cluster, apiVersion, endpointMap)
+		if err != nil {
+			return nil, err
+		}
+		if err := storeMarshaled(cla); err != nil {
+			return nil, err
+		}
+		return cla, nil
 	}))
 	if err != nil {
 		return nil, err
