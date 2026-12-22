@@ -44,6 +44,12 @@ Check your `ContainerPatch` resources and custom probes or hooks, and switch the
 With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp drain` instead of `killall -USR2 kuma-dp`, so a custom sidecar image must be at least this version.
 `cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
 
+### Endpoints no longer carry `envoy.transport_socket_match` metadata
+
+Endpoint tags in a `ClusterLoadAssignment` were written twice, under `envoy.lb` and `envoy.transport_socket_match`, which doubled the size of EDS.
+Only `envoy.lb` is written now, except for the endpoints of TLS backends of `MeshAccessLog`, `MeshMetric` and `MeshTrace`, which still use it to pick their TLS settings.
+A `MeshProxyPatch` or `ProxyTemplate` that adds `transportSocketMatches` matching endpoint tags no longer matches, and Envoy falls back to the cluster `transportSocket`, so set the socket there instead.
+
 ## Upgrade to `3.0.0`
 
 ### System namespace is labeled on every Helm upgrade

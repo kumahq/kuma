@@ -37,8 +37,14 @@ func ToLocalityLbEndpoints(endpoints []core_xds.Endpoint) []*envoy_endpoint.Loca
 				},
 			}
 		}
+		// transport_socket_match metadata is read only by the per-endpoint TLS
+		// matches of external services; elsewhere it doubles the EDS size.
+		metadata := envoy.LbMetadata(ep.Tags)
+		if ep.ExternalService != nil && ep.ExternalService.TLSEnabled {
+			metadata = envoy.EndpointMetadata(ep.Tags)
+		}
 		lbEndpoint := &envoy_endpoint.LbEndpoint{
-			Metadata: envoy.EndpointMetadata(ep.Tags),
+			Metadata: metadata,
 			HostIdentifier: &envoy_endpoint.LbEndpoint_Endpoint{
 				Endpoint: &envoy_endpoint.Endpoint{
 					Address: address,

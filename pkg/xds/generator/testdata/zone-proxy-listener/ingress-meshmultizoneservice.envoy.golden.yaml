@@ -25,8 +25,6 @@ resources:
           filterMetadata:
             envoy.lb:
               kuma.io/display-name: backend
-            envoy.transport_socket_match:
-              kuma.io/display-name: backend
 - name: self_zoneingress_dp_zone-ingress-port
   resource:
     '@type': type.googleapis.com/envoy.config.listener.v3.Listener

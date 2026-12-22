@@ -77,14 +77,6 @@
                         "kuma.io/mesh": "envoyconfig-zoneproxies",
                         "kuma.io/origin": "zone",
                         "kuma.io/zone": "kuma-3"
-                      },
-                      "envoy.transport_socket_match": {
-                        "access": "external",
-                        "kuma.io/display-name": "mes-zone-proxy",
-                        "kuma.io/env": "universal",
-                        "kuma.io/mesh": "envoyconfig-zoneproxies",
-                        "kuma.io/origin": "zone",
-                        "kuma.io/zone": "kuma-3"
                       }
                     }
                   }
@@ -110,14 +102,6 @@
                   "metadata": {
                     "filterMetadata": {
                       "envoy.lb": {
-                        "access": "external",
-                        "kuma.io/display-name": "mes-zone-proxy",
-                        "kuma.io/env": "universal",
-                        "kuma.io/mesh": "envoyconfig-zoneproxies",
-                        "kuma.io/origin": "zone",
-                        "kuma.io/zone": "kuma-3"
-                      },
-                      "envoy.transport_socket_match": {
                         "access": "external",
                         "kuma.io/display-name": "mes-zone-proxy",
                         "kuma.io/env": "universal",
