@@ -112,7 +112,7 @@ func (d *DataplaneWatchdog) syncDataplane(ctx context.Context) (SyncResult, erro
 
 	syncForConfig := meshCtx.Hash != d.lastHash // check if we need to regenerate config because Kuma policies has changed.
 	identity := d.authorizeIdentity(ctx, d.EnvoyCpCtx.IdentityManager.SelectedIdentity(dpp, meshCtx.Resources.MeshIdentities().Items), dpp)
-	identityHash := base64.StdEncoding.EncodeToString(hashMeshIdentity(identity))
+	identityHash := base64.StdEncoding.EncodeToString(hashMeshIdentity(identity, d.renderSpiffeID(identity, dpp)))
 	syncIdentity := identityHash != d.lastIdentityHash ||
 		// check if is expired
 		(d.workloadIdentity != nil && d.workloadIdentity.ManagementMode == core_xds.KumaManagementMode && d.workloadIdentity.ExpiringSoon()) ||
@@ -239,12 +239,25 @@ func (d *DataplaneWatchdog) validateIdentityBinding(ctx context.Context, identit
 	return xds_auth.ValidateIdentityLabels(binding, dpp.Meta.GetLabels(), read)
 }
 
-func hashMeshIdentity(identity *meshidentity_api.MeshIdentityResource) []byte {
+// renderSpiffeID returns the SPIFFE ID the identity issues to dpp, or "" when
+// there is no identity or the render fails (issuance reports that error).
+func (d *DataplaneWatchdog) renderSpiffeID(identity *meshidentity_api.MeshIdentityResource, dpp *core_mesh.DataplaneResource) string {
+	if identity == nil {
+		return ""
+	}
+	spiffeID, _, _ := identity.RenderSpiffeID(dpp.GetMeta(), d.EnvoyCpCtx.Zone, d.Environment)
+	return spiffeID
+}
+
+func hashMeshIdentity(identity *meshidentity_api.MeshIdentityResource, spiffeID string) []byte {
 	hasher := fnv.New128a()
 	if identity != nil {
 		// XDSHash covers readiness, so dataplanes resync when a MeshIdentity
 		// becomes initialized and workload identity can finally be issued.
 		_, _ = hasher.Write(identity.XDSHash())
+		// The SPIFFE ID can be templated from Dataplane labels, so a label
+		// change has to reissue the certificate even if the MeshIdentity didn't change.
+		_, _ = hasher.Write([]byte(spiffeID))
 	}
 	return hasher.Sum(nil)
 }
