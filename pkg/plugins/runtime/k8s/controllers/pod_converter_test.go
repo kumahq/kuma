@@ -275,6 +275,13 @@ var _ = Describe("PodToDataplane(..)", func() {
 			existingDataplane: "reserved-pod-labels.existing-dataplane.yaml",
 			dataplane:         "reserved-pod-labels.dataplane.yaml",
 		}),
+		Entry("Dataplane labels that neither the Pod nor its Node has are dropped", testCase{
+			pod:               "27.pod.yaml",
+			node:              "27.node.yaml",
+			existingDataplane: "stale-labels.existing-dataplane.yaml",
+			dataplane:         "27.dataplane.yaml",
+			nodeLabelsToCopy:  []string{"topology.kubernetes.io/region"},
+		}),
 		Entry("Multiple services selecting a single port deduplicates overlapping inbounds", testCase{
 			pod:            "duplicated-inbounds.pod.yaml",
 			servicesForPod: "duplicated-inbounds.services-for-pod.yaml",

@@ -44,6 +44,12 @@ Check your `ContainerPatch` resources and custom probes or hooks, and switch the
 With native sidecars, the injected `preStop` hook now runs `/usr/bin/kuma-dp drain` instead of `killall -USR2 kuma-dp`, so a custom sidecar image must be at least this version.
 `cni.delayStartupSeconds` must be a whole number of seconds, values like `10s` or `1.5` are rejected when rendering the chart.
 
+### Reconciling a Pod drops stale labels from its `Dataplane`
+
+On Kubernetes, when the control plane reconciles a Pod, it now drops a user label from the generated `Dataplane` if neither the Pod nor the copied Node labels (`nodeLabelsToCopy`) have it.
+Before, a label removed from the Pod or the Node stayed on the `Dataplane`, so a `MeshService` or a policy that selects the label could keep matching it.
+Labels you added directly to a generated `Dataplane` are dropped too, so set them on the Pod instead.
+
 ## Upgrade to `3.0.0`
 
 ### System namespace is labeled on every Helm upgrade

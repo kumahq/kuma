@@ -1,0 +1,24 @@
+# 27.dataplane.yaml with labels that neither the Pod nor its Node has
+mesh: default
+metadata:
+  labels:
+    app: example
+    k8s.kuma.io/namespace: demo
+    kuma.io/display-name: example
+    kuma.io/mesh: default
+    # added to the Dataplane by hand
+    ops.example.com/team: blue
+    # removed from the Pod
+    serving: "true"
+    # removed from the Node
+    topology.kubernetes.io/region: us
+    version: "0.1"
+  name: example
+spec:
+  networking:
+    address: 192.168.0.1
+    inbound:
+    - health:
+        ready: true
+      port: 49151
+      protocol: tcp

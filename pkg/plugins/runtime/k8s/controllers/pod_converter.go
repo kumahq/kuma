@@ -68,7 +68,7 @@ func (p *PodConverter) PodToDataplane(
 		Namespace:      resource_labels.NewNamespace(pod.Namespace, pod.Namespace == p.SystemNamespace),
 		Mesh:           dataplane.Mesh,
 		DisplayName:    dataplane.Name,
-		Labels:         mergeLabels(dataplane.GetLabels(), pod.Labels, nodeLabels),
+		Labels:         mergeLabels(pod.Labels, nodeLabels),
 		ServiceAccount: pod.Spec.ServiceAccountName,
 		Workload:       workloadName,
 	}, resource_labels.ControlPlane{Mode: p.Mode, Zone: p.Zone, IsK8s: true})
@@ -279,16 +279,15 @@ func dropExcludedInbounds(
 	return kept
 }
 
-func mergeLabels(existingLabels map[string]string, labelSets ...map[string]string) map[string]string {
+// mergeLabels doesn't take the labels of the existing Dataplane: a label removed
+// from the Pod or the Node can't be told apart from one added to the Dataplane.
+func mergeLabels(labelSets ...map[string]string) map[string]string {
 	mergedLabels := map[string]string{}
-	if existingLabels != nil {
-		mergedLabels = maps.Clone(existingLabels)
-	}
 	for _, labels := range labelSets {
 		maps.Copy(mergedLabels, labels)
 	}
-	// Reserved keys are owned by the control plane: drop whatever the Pod or a
-	// stale Dataplane carried so Compute rebuilds them from scratch.
+	// Reserved keys are owned by the control plane: drop whatever the Pod carried
+	// so Compute rebuilds them from scratch.
 	for k := range mergedLabels {
 		if mesh_proto.IsReservedLabelKey(k) {
 			delete(mergedLabels, k)
