@@ -15,12 +15,12 @@ import (
 func NewKubernetesMapper() k8s.ResourceMapperFunc {
 	return func(resource model.Resource, namespace string) (k8s_model.KubernetesObject, error) {
 		res, err := DefaultConverter().ToKubernetesObject(resource)
+		if err != nil {
+			return nil, err
+		}
 		res.TypeMeta = metav1.TypeMeta{
 			APIVersion: "v1",
 			Kind:       "Secret",
-		}
-		if err != nil {
-			return nil, err
 		}
 		if namespace != "" {
 			res.SetNamespace(namespace)
