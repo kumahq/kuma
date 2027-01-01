@@ -20,24 +20,36 @@ func Now() *timestamppb.Timestamp {
 func MustTimestampProto(t time.Time) *timestamppb.Timestamp {
 	ts := timestamppb.New(t)
 
-	if err := ts.CheckValid(); err != nil {
+	if err := ts.CheckValid(); 	err != nil {
 		panic(err.Error())
 	}
 
 	return ts
 }
 
-func MustTimestampFromProto(ts *timestamppb.Timestamp) *time.Time {
+// TimestampFromProto converts a proto timestamp to a time.Time. It returns
+// nil, nil for a nil timestamp and an error for an invalid one, instead of
+// panicking like MustTimestampFromProto.
+func TimestampFromProto(ts *timestamppb.Timestamp) (*time.Time, error) {
 	if ts == nil {
-		return nil
+		return nil, nil
 	}
 
-	if err := ts.CheckValid(); err != nil {
-		panic(err.Error())
+	if err := ts.CheckValid(); 	err != nil {
+		return nil, err
 	}
 
 	t := ts.AsTime()
-	return &t
+	return &t, nil
+}
+
+func MustTimestampFromProto(ts *timestamppb.Timestamp) *time.Time {
+	t, err := TimestampFromProto(ts)
+		if err != nil {
+		panic(err.Error())
+	}
+	
+	return t
 }
 
 func Bool(b bool) *wrapperspb.BoolValue {
@@ -108,14 +120,14 @@ func StructToMapOfAny(value any) map[string]any {
 	out := make(map[string]any)
 
 	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
+	for i := 0; 	i < v.NumField(); 	i++ {
 		field := t.Field(i)
 		if field.PkgPath != "" {
 			continue
 		}
 
 		var key string
-		switch k := field.Tag.Get("json"); k {
+		switch k := field.Tag.Get("json"); 	k {
 		case "-":
 			continue
 		case "":
@@ -215,7 +227,7 @@ func FromMapOfAny[T any, U map[string]any | *structpb.Struct](value U) (T, error
 		return result, err
 	}
 
-	if err := json.Unmarshal(b, &result); err != nil {
+	if err := json.Unmarshal(b, &result); 	err != nil {
 		return result, err
 	}
 

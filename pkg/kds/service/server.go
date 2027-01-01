@@ -295,7 +295,8 @@ func (g *GlobalKDSServiceServer) storeStreamConnection(ctx context.Context, zone
 		if stream == nil {
 			stream = &system_proto.KDSStream{}
 		}
-		if stream.GetConnectTime() == nil || proto.MustTimestampFromProto(stream.ConnectTime).Before(connectTime) {
+		streamConnectTime, err := proto.TimestampFromProto(stream.GetConnectTime())
+		if err != nil || streamConnectTime == nil || streamConnectTime.Before(connectTime) {
 			stream.GlobalInstanceId = g.instanceID
 			stream.ConnectTime = proto.MustTimestampProto(connectTime)
 		}

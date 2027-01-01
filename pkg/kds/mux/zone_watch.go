@@ -198,7 +198,12 @@ func (zw *ZoneWatch) cleanupStaleConnections(zone zoneTenant, zoneInsight *syste
 		}
 		// If we have a connection that started before the one from insight, cancel the stream.
 		// There's no need to check globalId since the connection exists in the map, meaning it is local.
-		activeStreamConnTime := proto.MustTimestampFromProto(conf.GetConnectTime())
+		activeStreamConnTime, err := proto.TimestampFromProto(conf.GetConnectTime())
+		if err != nil || activeStreamConnTime == nil {
+			// Without a valid connect time we cannot tell whether the
+			// stream is stale, so skip it instead of panicking.
+			continue
+		}
 		if connOpenTime.Before(*activeStreamConnTime) {
 			ctx := multitenant.WithTenant(context.TODO(), zone.tenantID)
 			log := kuma_log.AddFieldsFromCtx(zw.log, ctx, zw.extensions)

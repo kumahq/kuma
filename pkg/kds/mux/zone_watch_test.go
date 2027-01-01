@@ -279,6 +279,39 @@ var _ = Describe("ZoneWatch", func() {
 			ConnTime: firstConnectTime,
 		})))
 	})
+	DescribeTable("should not cancel stream if connect time is nil or invalid",
+		func(connectTime *timestamppb.Timestamp) {
+			zoneInsight := system.NewZoneInsightResource()
+			Expect(rm.Get(
+				context.Background(),
+				zoneInsight,
+				store.GetByKey(zone, core_model.NoMesh),
+			)).To(Succeed())
+			zoneInsight.Spec.KdsStreams = &system_proto.KDSStreams{
+				GlobalToZone: &system_proto.KDSStream{
+					GlobalInstanceId: "1",
+					ConnectTime:      connectTime,
+				},
+			}
+			Expect(rm.Update(
+				context.Background(),
+				zoneInsight,
+			)).To(Succeed())
+
+			eventBus.Send(service.ZoneOpenedStream{
+				TenantID: "",
+				Zone:     zone,
+				Type:     service.GlobalToZone,
+				ConnTime: time.Now(),
+			})
+
+			time.Sleep(2 * pollInterval)
+			Expect(timeouts.Recv()).NotTo(Receive())
+		},
+		Entry("nil connect time", (*timestamppb.Timestamp)(nil)),
+		Entry("invalid connect time", &timestamppb.Timestamp{Seconds: -62135596801}),
+	)
+
 	It("should disconnect current stream when newer connection exists", func() {
 		stopPing := make(chan struct{})
 		oldConnection := time.Now()
